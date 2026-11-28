@@ -612,15 +612,16 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
     const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
     const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
     const double T = jmax (0.05, seconds) * rate;
-    const float fb = jlimit (0.0f, 0.95f, st[3]);
+    // (more repeats than the others: a word needs a few before the motion shows)
+    const float fb = jlimit (0.0f, 0.92f, 0.45f + 0.5f * jlimit (0.0f, 1.0f, st[3]));
     const float toneSet = jlimit (-1.0f, 1.0f, st[5]);
-    const float baseLp = (float) jmin (rate * 0.45, 16000.0 * std::pow (2.0, jmin (0.0f, toneSet) * 3.0));
+    const float baseLp = (float) jmin (rate * 0.45, 9000.0 * std::pow (2.0, jmin (0.0f, toneSet) * 3.0));
     const float hpHz = (float) (60.0 * std::pow (2.0, jmax (0.0f, toneSet) * 3.5));
     const float amt = jlimit (0.0f, 1.0f, st[6]);
     const float level = 1.4f * amt * amt;
     const float echoDuck = Decibels::decibelsToGain (-7.0f);
     auto coef = [rate] (float hz) { return 1.0f - (float) std::exp (-MathConstants<double>::twoPi * hz / rate); };
-    const float hc = coef (hpHz);
+    const float hc = coef (hpHz), dsC = coef (4500.0f), envC = coef (60.0f);
     const int capMax = (int) m.cap[0].size();
     float* oL = out.getWritePointer (0); float* oR = out.getWritePointer (1);
 
@@ -653,8 +654,14 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
         else if (m.capturing && ++m.quiet > (int) (0.08 * rate)) m.capturing = false;
         if (m.capturing)
         {
+            // the S's tamed in the take (up to 14 dB off above 4.5 kHz while the highs outweigh the body)
+            m.dsLp += dsC * (x - m.dsLp);
+            const float hi = x - m.dsLp;
+            m.dsHi += envC * (std::abs (hi) - m.dsHi); m.dsLo += envC * (std::abs (m.dsLp) - m.dsLo);
+            const float over = m.dsHi / (m.dsLo * 0.6f + 1.0e-6f);
+            const float hiGain = over > 1.0f ? jmax (0.2f, 1.0f / over) : 1.0f;
             auto& c = m.cap[(size_t) m.slot]; auto& len = m.capLen[(size_t) m.slot];
-            if (len < capMax) c[(size_t) len++] = x;
+            if (len < capMax) c[(size_t) len++] = m.dsLp + hi * hiGain;
         }
         // repeats due now
         for (int k = 0; k < m.planned; ++k)
@@ -675,7 +682,16 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
                     if (whole && k > 0 && ! pl.reverse && r > 0.62f && len > 0.25 * rate)
                     {
                         const double piece = jmin (len * 0.6, (0.12 + 0.23 * m.rng.nextDouble()) * rate);
-                        pl.begin = m.rng.nextDouble() * (len - piece);
+                        const auto& cw = m.cap[(size_t) m.slot];
+                        double best = -1;
+                        for (int tryN = 0; tryN < 4; ++tryN)
+                        {
+                            const double b = m.rng.nextDouble() * (len - piece);
+                            float e = 0, zc = 0, prev = 0;
+                            for (int q = (int) b; q < (int) (b + piece); q += 4) { const float y0 = cw[(size_t) q]; e += y0 * y0; if (y0 * prev < 0) ++zc; prev = y0; }
+                            const double score = e / (1.0 + zc);
+                            if (score > best) { best = score; pl.begin = b; }
+                        }
                         pl.end = pl.begin + piece;
                         pl.loops = r > 0.85f ? 2 : 1;
                     }

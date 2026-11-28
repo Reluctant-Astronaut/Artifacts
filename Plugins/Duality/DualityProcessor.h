@@ -166,6 +166,7 @@ private:
         int planned = 0;
         struct Player { bool on = false; int slot = 0; double pos = 0; float rate = 1, gain = 0, gl = 0, gr = 0, lpC = 0.5f, lp[2] {}, hp[2] {}, age = 0; bool reverse = false; double begin = 0, end = -1; int loops = 0; };
         std::array<Player, 14> players {};
+        float dsLp = 0, dsHi = 0, dsLo = 0;   // the de-esser on the take
         juce::Random rng { 3 };
         void prepare (int maxSamples)
         {
