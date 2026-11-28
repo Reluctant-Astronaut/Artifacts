@@ -17,7 +17,6 @@
 #include "DualityShared.h"
 #if DUALITY_WORDS
  #include "DualityWords.h"
- #include "SwellRender.h"
 #endif
 
 namespace DualityARA
@@ -122,10 +121,7 @@ namespace DualityARA
         {
             double t0, t1; int effects;
             int throwVoice = 0, echoVoice = 0;      // the voice its tail rings in (words in turn, so neighbours overlap)
-            std::array<float, 8> echo {}, thr {}, swl {};   // its own settings
-           #if DUALITY_WORDS
-            std::shared_ptr<const DualitySwell::Rendered> swell;   // its swell, rendered ahead (empty until it is)
-           #endif
+            std::array<float, 8> echo {}, thr {};   // its own settings
         };
         using Marks = std::vector<Mark>;
         // (audio thread: never waits; an empty pointer if the words are being changed this very moment)
@@ -157,15 +153,6 @@ namespace DualityARA
         void setHearing (const std::string& id, Hearing h, float progress, const juce::String& error = {});
         DualityWords::Ears ears;
         void publishMarks (const std::string& id);   // (wordsMutex held)
-        // the swells, rendered ahead in the background: each word's latest (by the settings it was made with)
-        struct SwellJob { std::string id, word, key; double t0 = 0, t1 = 0; std::array<float, 8> s {};
-                          std::shared_ptr<std::unique_ptr<juce::AudioFormatReader>> reader; double sampleRate = 48000; juce::int64 length = 0; int channels = 1; };
-        std::deque<SwellJob> swellJobs;
-        std::map<std::string, std::pair<std::string, std::shared_ptr<const DualitySwell::Rendered>>> swellByWord;
-        std::map<std::string, std::string> swellQueued;   // word -> the settings key being made for it
-        std::unique_ptr<juce::Thread> swellMaker;
-        void makeSwells (juce::Thread&);
-        std::shared_ptr<const DualitySwell::Rendered> swellFor (const std::string& id, const DualityWords::Word&);
         void writeLog (const std::string& id, const juce::String& note, const std::vector<DualityWords::Word>& words);
        #endif
         juce::SpinLock marksLock;

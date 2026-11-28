@@ -2256,14 +2256,6 @@ void WordsWindow::paintLive (juce::Graphics& g)
                     g.setGradientFill (ColourGradient (ox.withAlpha (0.30f), b, cy, ox.withAlpha (0.0f), e1, cy, false));
                     g.fillPath (p);
                 }
-                if (wd.effects & 4)   // a swell rising into the word from Length before it
-                {
-                    tag << (tag.isNotEmpty() ? String::fromUTF8 (" \xc2\xb7 ") : String()) << "SWELL";
-                    const float s0 = xAt (jmax (0.0, wd.t0 - (double) (wd.swellSet[0] > 0.0f ? wd.swellSet[0] : 1.5f)));
-                    Path p; p.startNewSubPath (s0, cy); p.lineTo (a, cy - maxA * 0.9f); p.lineTo (a, cy + maxA * 0.9f); p.closeSubPath();
-                    g.setGradientFill (ColourGradient (ox.withAlpha (0.0f), s0, cy, ox.withAlpha (0.30f), a, cy, false));
-                    g.fillPath (p);
-                }
                 if (wd.effects & 2)
                 {
                     tag << (tag.isNotEmpty() ? String::fromUTF8 (" \xc2\xb7 ") : String()) << "ECHO";
@@ -3788,7 +3780,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         };
         for (auto* k : { bias, tone, drift, flutter, wear, sag, vMix, hum, glue }) k->marks.clear();
         vType->name = "Type"; vType->stepLabels = { "TAPE", "PING-PONG" };
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { const auto pg = juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", ""); sp->setWordsPage (pg == "throw" ? 0 : pg == "swell" ? 2 : 1); } });
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) sp->setWordsPage (juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", "") == "throw" ? 0 : 1); });
         irWindow.setVisible (false);
         plateArea.addAndMakeVisible (wordsWindow);
         plateArea.addAndMakeVisible (applyKeys);
@@ -4028,14 +4020,13 @@ std::vector<float> ArtifactsEditor::wordsKnobValues (int effect) const
     };
     if (effect == DualityParams::echoFx) add (DualityParams::echoSet, DualityParams::numEcho);
     if (effect == DualityParams::throwFx) add (DualityParams::throwSet, DualityParams::numThrow);
-    if (effect == DualityParams::swellFx) add (DualityParams::swellSet, DualityParams::numSwell);
     return v;
 }
 
 void ArtifactsEditor::syncWordSettings()
 {
     using namespace DualityParams;
-    if (mockVariant != 3 || ! wordsWindow.live || (wordsPage != throwFx && wordsPage != echoFx && wordsPage != swellFx))
+    if (mockVariant != 3 || ! wordsWindow.live || (wordsPage != throwFx && wordsPage != echoFx))
     {
         wordsKnobKey.clear();
         if (wordsWindow.knobsFor.isNotEmpty()) { wordsWindow.knobsFor.clear(); wordsWindow.repaint(); }
@@ -4044,7 +4035,7 @@ void ArtifactsEditor::syncWordSettings()
     {   // say which words the knobs are setting
         juce::StringArray names;
         for (auto& w : wordsWindow.view.words) if (w.selected && (w.effects >> wordsPage & 1)) names.add (w.text.toUpperCase());
-        const juce::String page = wordsPage == echoFx ? "ECHO" : wordsPage == swellFx ? "SWELL" : "SPACE";
+        const juce::String page = wordsPage == echoFx ? "ECHO" : "SPACE";
         juce::String t = page + " KNOBS: " + (names.isEmpty() ? juce::String ("THE NEXT WORDS YOU GIVE " + page)
                                                               : names.size() <= 3 ? names.joinIntoString (", ") : names[0] + " AND " + juce::String (names.size() - 1) + " MORE");
         if (t != wordsWindow.knobsFor) { wordsWindow.knobsFor = t; wordsWindow.repaint(); }
@@ -4059,9 +4050,9 @@ void ArtifactsEditor::syncWordSettings()
         wordsKnobKey = key;
         if (firstWord != nullptr)   // the knobs show the (first) selected word's own settings
         {
-            const auto* ids = wordsPage == echoFx ? echoSet : wordsPage == swellFx ? swellSet : throwSet;
-            const int count = wordsPage == echoFx ? numEcho : wordsPage == swellFx ? numSwell : numThrow;
-            const auto& src = wordsPage == echoFx ? firstWord->echoSet : wordsPage == swellFx ? firstWord->swellSet : firstWord->throwSet;
+            const auto* ids = wordsPage == echoFx ? echoSet : throwSet;
+            const int count = wordsPage == echoFx ? numEcho : numThrow;
+            const auto& src = wordsPage == echoFx ? firstWord->echoSet : firstWord->throwSet;
             for (int i = 0; i < count; ++i)
                 if (auto* p = proc.apvts.getParameter (sharedIDs[ids[i]]))
                 {
@@ -4094,32 +4085,22 @@ void ArtifactsEditor::setWordsPage (int k)
 {
     if (mockVariant != 3) return;
     wordsPage = juce::jlimit (0, 5, k);
-    throwPage = wordsPage != 1;   // (Space and Swell: the same knobs in the same places)
+    throwPage = wordsPage == 0;
     applyKeys.edit = wordsPage; applyKeys.repaint();
     if (auto* v = proc.apvts.getRawParameterValue ("esync")) wordsSync = v->load() > 0.5f;
     auto show = [] (Knob* kn, bool on) { kn->slider.setVisible (on); kn->readout.setVisible (on); kn->printed = on; };
-    if (wordsPage == 2)
-    {
-        vDrive->name = "Length"; bias->name = "Source"; wear->name = "Size"; sag->name = "Tone"; vMix->name = "Amount";
-        show (vType, false); show (wear, true);
-        vDrive->slider.setTooltip ("Length: how long before the word the swell begins to rise");
-        bias->slider.setTooltip ("Source: how much of the word's opening the swell is made from (short: airy; long: more of the sung note)");
-    }
-    else if (throwPage)
+    if (throwPage)
     {
         vDrive->name = "Decay"; bias->name = "Pre-delay"; wear->name = "Size"; sag->name = "Tone"; vMix->name = "Amount";
         show (vType, false); show (wear, true);
-        noiseSwitch.setTooltip ("Freeze: the space's tail hangs on");
-        vDrive->slider.setTooltip ({}); bias->slider.setTooltip ({});
+        noiseSwitch.setTooltip ("Freeze: the bloom's tail hangs on");
     }
     else
     {
         vDrive->name = "Time"; bias->name = "Feedback"; sag->name = "Tone"; vMix->name = "Amount"; vType->name = "Type";
         show (vType, true); show (wear, false);
         noiseSwitch.setTooltip (wordsPage == 1 ? "Sync: echo time in note values from the song's tempo" : "This effect's settings arrive with it");
-        vDrive->slider.setTooltip ({}); bias->slider.setTooltip ({});
     }
-    noiseSwitch.setVisible (wordsPage != 2); noiseLamp.setVisible (wordsPage != 2);   // (Swell has no switch)
     for (auto* kn : { vDrive, bias, sag, vType, vMix, wear })
     {
         kn->attachment.reset();
@@ -4164,9 +4145,6 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
             if (wordsPage == 1)
                 return slot == "vdrive" ? (wordsSync ? "enote" : "etime") : slot == "bias" ? "efb" : slot == "sag" ? "etone"
                      : slot == "vtype" ? "etype" : slot == "vmix" ? "eamt" : slot == "noiseon" ? "esync" : "";
-            if (wordsPage == 2)
-                return slot == "vdrive" ? "slength" : slot == "bias" ? "ssource" : slot == "wear" ? "ssize" : slot == "sag" ? "stone"
-                     : slot == "vmix" ? "samt" : "";
             if (wordsPage == 0)
                 return slot == "vdrive" ? "tdecay" : slot == "bias" ? "tpre" : slot == "wear" ? "tsize" : slot == "sag" ? "ttone"
                      : slot == "vmix" ? "tamt" : slot == "noiseon" ? "tfreeze" : "";
@@ -5384,7 +5362,7 @@ void ArtifactsEditor::renderPlate()
         {
             const auto nb = noiseSwitch.getBounds();
             pg.setFont (KintsugiFonts::serif (13.0f).withExtraKerningFactor (0.2f));
-            if (wordsPage != 2) pg.drawText (wordsPage == 0 ? "FREEZE" : "SYNC", Rectangle<int> (noiseLamp.getBounds().getCentreX() - 60, nb.getBottom() + 4, 160, 18), Justification::centred, false);
+            pg.drawText (throwPage ? "FREEZE" : "SYNC", Rectangle<int> (noiseLamp.getBounds().getCentreX() - 60, nb.getBottom() + 4, 160, 18), Justification::centred, false);
         }
         if (mockVariant == 5)
         {

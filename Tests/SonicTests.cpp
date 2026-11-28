@@ -4,7 +4,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "ArtifactsProcessor.h"
-#include "../Plugins/Duality/SwellRender.h"
 #include <complex>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
@@ -1522,43 +1521,6 @@ static void processFile (double, const File& in, const File& out, const StringAr
     std::cout << "wrote " << out.getFullPathName() << "\n";
 }
 
-// Duality's Swell, offline: DualityTests <dir> swell in.wav out.wav <word start s>... [length= source= size= tone= amount=]
-static void swellFile (const File& in, const File& out, const StringArray& args)
-{
-    std::vector<Buf> ch; double rate = 48000.0;
-    if (! readWav (in, ch, rate)) { std::cout << "can't read\n"; return; }
-    DualitySwell::Settings st; float amount = 0.6f; std::vector<double> starts;
-    for (auto& a : args)
-    {
-        if (! a.contains ("=")) { starts.push_back (a.getDoubleValue()); continue; }
-        const auto k = a.upToFirstOccurrenceOf ("=", false, false); const float v = a.fromFirstOccurrenceOf ("=", false, false).getFloatValue();
-        if (k == "length") st.length = v; else if (k == "source") st.source = v; else if (k == "size") st.size = v;
-        else if (k == "tone") st.tone = v; else if (k == "amount") amount = v;
-    }
-    const int n = (int) ch[0].size();
-    Buf mono ((size_t) n); for (int i = 0; i < n; ++i) mono[(size_t) i] = 0.5f * (ch[0][(size_t) i] + (ch.size() > 1 ? ch[1][(size_t) i] : ch[0][(size_t) i]));
-    Buf oL = ch[0], oR = ch.size() > 1 ? ch[1] : ch[0];
-    for (double t : starts)
-    {
-        const int w = (int) (t * rate);
-        auto r = DualitySwell::render (mono.data() + w, n - w, rate, st);
-        for (size_t i = 0; i < r.l.size(); ++i)
-        {
-            const int at = w - r.wordAt + (int) i;
-            if (at < 0 || at >= n) continue;
-            oL[(size_t) at] += r.l[i] * amount * amount * 1.2f; oR[(size_t) at] += r.r[i] * amount * amount * 1.2f;
-        }
-    }
-    MemoryOutputStream m; const uint32 dataBytes = (uint32) n * 8u;
-    m.write ("RIFF", 4); m.writeInt ((int) (36 + dataBytes)); m.write ("WAVE", 4);
-    m.write ("fmt ", 4); m.writeInt (16); m.writeShort (3); m.writeShort (2); m.writeInt ((int) rate);
-    m.writeInt ((int) rate * 8); m.writeShort (8); m.writeShort (32);
-    m.write ("data", 4); m.writeInt ((int) dataBytes);
-    for (int i = 0; i < n; ++i) { m.writeFloat (oL[(size_t) i]); m.writeFloat (oR[(size_t) i]); }
-    out.replaceWithData (m.getData(), m.getDataSize());
-    std::cout << "wrote " << out.getFullPathName() << "\n";
-}
-
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI init;
@@ -1577,7 +1539,6 @@ int main (int argc, char** argv)
     if (argc > 2 && String (argv[2]) == "hiprobe") { hiProbe(); return 0; }
     if (argc > 2 && String (argv[2]) == "plateprobe") { plateProbe (sr); return 0; }
     if (argc > 2 && String (argv[2]) == "wordsprobe") { wordsProbe (sr); return 0; }
-    if (argc > 4 && String (argv[2]) == "swell") { StringArray a; for (int i = 5; i < argc; ++i) a.add (argv[i]); swellFile (File (argv[3]), File (argv[4]), a); return 0; }
     if (argc > 4 && String (argv[2]) == "process") { StringArray kv; for (int i = 5; i < argc; ++i) kv.add (argv[i]); processFile (sr, File (argv[3]), File (argv[4]), kv); return 0; }
     if (argc > 5 && String (argv[2]) == "plateir") { plateIR (sr, String (argv[3]).getFloatValue(), String (argv[4]).getFloatValue(), File (argv[5])); return 0; }
     if (gName.contains ("Equanimity")) { testEquanimity (sr); return 0; }
