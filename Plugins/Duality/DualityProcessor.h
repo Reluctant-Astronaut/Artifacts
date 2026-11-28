@@ -3,6 +3,7 @@
 #include "ArtifactsProcessor.h"
 #include "VocalPlate.h"
 #include "ThrowHall.h"
+#include "MotionEcho.h"
 #include "DualityShared.h"
 #include "DualityARA.h"
 #include <mutex>
@@ -154,31 +155,10 @@ private:
     // Motion: the word kept whole (captured as it is sung), then played back again and again, every repeat different:
     // its own place in the rhythm, in the stereo field and in colour; now and then reversed or an octave up; the last
     // ones slowing down like a tape machine stopping
-    struct Motion
-    {
-        std::array<std::vector<float>, 2> cap;   // two takes: a new word never overwrites one still being repeated
-        std::array<int, 2> capLen {};
-        int slot = 0, quiet = 0;
-        bool capturing = false;
-        juce::int64 clock = 0, capStart = 0;
-        struct Repeat { juce::int64 at = 0; float gain = 0, pan = 0.5f, cutoff = 1.0f; int index = 0; bool piece = false; bool used = true; };
-        std::array<Repeat, 14> plan {};
-        int planned = 0;
-        struct Player { bool on = false; int slot = 0; double pos = 0; float rate = 1, gain = 0, gl = 0, gr = 0, lpC = 0.5f, lp[2] {}, hp[2] {}, age = 0; bool reverse = false; double begin = 0, end = -1; int loops = 0; };
-        std::array<Player, 14> players {};
-        float dsLp = 0, dsHi = 0, dsLo = 0, dsGain = 1;   // the de-esser on the take
-        juce::Random rng { 3 };
-        void prepare (int maxSamples)
-        {
-            for (auto& c : cap) c.assign ((size_t) maxSamples, 0.0f);
-            capLen = { 0, 0 }; slot = 0; quiet = 0; capturing = false; clock = 0; planned = 0;
-            for (auto& p : players) p.on = false;
-        }
-    };
     struct EchoVoice
     {
         Echo echo;
-        Motion motion;
+        MotionEcho motion;
         std::vector<float> send;
         float env = 0;
         std::array<float, 8> set {};
@@ -190,6 +170,7 @@ private:
     float fxRet = 0;
     // the voice ducks the effects: while it sings they step back, in its gaps they bloom
     std::vector<float> fxDuck;
+    std::vector<float> motionL, motionR;
     float duckEnvDb = -120.0f, duckPeakDb = -120.0f, duckNow = 1.0f;
     double fxSampleRate = 48000.0;
    #if JucePlugin_Enable_ARA
