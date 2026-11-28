@@ -72,7 +72,7 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "enote", 1 }, "Echo Note", notes, 5));
     }
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "efb", 1 }, "Echo Feedback", NormalisableRange<float> (0.0f, 0.95f, 0.001f), 0.35f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Mosaic" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Motion" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "etone", 1 }, "Echo Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), -0.3f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eamt", 1 }, "Echo Amount", unit, 0.5f, pct));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "tfreeze", 1 }, "Bloom Freeze", StringArray { "Off", "On" }, 0));
@@ -177,6 +177,7 @@ void DualityProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& v : echoVoices)
     {
         v.echo.prepare ((int) (4.5 * sampleRate));
+        v.motion.prepare ((int) (4.0 * sampleRate));
         v.send.assign ((size_t) samplesPerBlock, 0.0f);
         v.env = 0; v.used = false;
     }
@@ -487,7 +488,8 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         auto& echo = v.echo;
         const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
         const int type = jlimit (0, 2, roundToInt (st[4]));
-        const bool tape = type == 0, pingPong = type == 1, mosaic = type == 2;
+        const bool tape = type == 0, pingPong = type == 1, mosaic = false;
+        if (type == 2) { processMotion (v, out, n, retStart, retEnd, og, bpm); continue; }
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
         const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
         const float target = (float) jlimit (16.0, (double) echo.l.size() * 0.4, seconds * rate);
@@ -595,6 +597,128 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
             oL[i] += outL * k;
             oR[i] += outR * k;
         }
+    }
+}
+
+// Motion (see DualityProcessor.h): the word captured whole while it is sung; when it starts, its repeats are planned
+// (when, how loud, where, how bright); each, as it comes, may be the word backwards, or a piece of it stuttered.
+// Never a change of pitch: every repeat stays in the key it was sung in
+void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int n, float retStart, float retEnd, float og, double bpm)
+{
+    using namespace DualityParams;
+    auto& m = v.motion;
+    const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
+    const double rate = fxSampleRate;
+    const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
+    const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
+    const double T = jmax (0.05, seconds) * rate;
+    const float fb = jlimit (0.0f, 0.95f, st[3]);
+    const float toneSet = jlimit (-1.0f, 1.0f, st[5]);
+    const float baseLp = (float) jmin (rate * 0.45, 16000.0 * std::pow (2.0, jmin (0.0f, toneSet) * 3.0));
+    const float hpHz = (float) (60.0 * std::pow (2.0, jmax (0.0f, toneSet) * 3.5));
+    const float amt = jlimit (0.0f, 1.0f, st[6]);
+    const float level = 1.4f * amt * amt;
+    const float echoDuck = Decibels::decibelsToGain (-7.0f);
+    auto coef = [rate] (float hz) { return 1.0f - (float) std::exp (-MathConstants<double>::twoPi * hz / rate); };
+    const float hc = coef (hpHz);
+    const int capMax = (int) m.cap[0].size();
+    float* oL = out.getWritePointer (0); float* oR = out.getWritePointer (1);
+
+    for (int i = 0; i < n; ++i, ++m.clock)
+    {
+        const float x = v.send[(size_t) i];
+        // the take: starts with the word, ends after 80 ms without it
+        if (std::abs (x) > 1.0e-7f)
+        {
+            if (! m.capturing)
+            {
+                m.capturing = true; m.slot = 1 - m.slot; m.capLen[(size_t) m.slot] = 0; m.capStart = m.clock; m.quiet = 0;
+                // the plan: the rhythm wanders (now a beat and a half, now half a beat), each repeat quieter
+                double t = 0; float g = 1.0f; m.planned = 0;
+                for (int k = 0; k < (int) m.plan.size(); ++k)
+                {
+                    const float r = m.rng.nextFloat();
+                    t += T * (k == 0 ? 1.0 : r < 0.18f ? 1.5 : r < 0.32f ? 0.5 : 1.0);
+                    if (k > 0) g *= fb;
+                    if (g < 0.02f) break;
+                    auto& p = m.plan[(size_t) k];
+                    p.at = m.capStart + (juce::int64) t; p.gain = g; p.index = k; p.used = false;
+                    p.pan = k == 0 ? 0.5f : m.rng.nextFloat();
+                    p.cutoff = k == 0 ? 1.0f : std::pow (2.0f, -2.2f * m.rng.nextFloat());   // its own colour
+                    ++m.planned;
+                }
+            }
+            m.quiet = 0;
+        }
+        else if (m.capturing && ++m.quiet > (int) (0.08 * rate)) m.capturing = false;
+        if (m.capturing)
+        {
+            auto& c = m.cap[(size_t) m.slot]; auto& len = m.capLen[(size_t) m.slot];
+            if (len < capMax) c[(size_t) len++] = x;
+        }
+        // repeats due now
+        for (int k = 0; k < m.planned; ++k)
+        {
+            auto& p = m.plan[(size_t) k];
+            if (p.used || p.at != m.clock) continue;
+            p.used = true;
+            for (auto& pl : m.players)
+                if (! pl.on)
+                {
+                    const bool whole = ! m.capturing;   // (special repeats need the whole word)
+                    const float r = m.rng.nextFloat();
+                    const double len = (double) m.capLen[(size_t) m.slot];
+                    pl.on = true; pl.slot = m.slot; pl.age = 0; pl.rate = 1.0f; pl.loops = 0;
+                    pl.reverse = whole && k > 0 && r < 0.12f;
+                    pl.begin = 0; pl.end = -1;
+                    // a piece of the word (120-350 ms from anywhere in it), stuttered two or three times
+                    if (whole && k > 0 && ! pl.reverse && r > 0.62f && len > 0.25 * rate)
+                    {
+                        const double piece = jmin (len * 0.6, (0.12 + 0.23 * m.rng.nextDouble()) * rate);
+                        pl.begin = m.rng.nextDouble() * (len - piece);
+                        pl.end = pl.begin + piece;
+                        pl.loops = r > 0.85f ? 2 : 1;
+                    }
+                    pl.pos = pl.reverse ? len - 1.0 : pl.begin;
+                    pl.gain = p.gain;
+                    pl.gl = std::cos (p.pan * MathConstants<float>::halfPi); pl.gr = std::sin (p.pan * MathConstants<float>::halfPi);
+                    pl.lpC = coef (jmax (400.0f, baseLp * p.cutoff));
+                    pl.lp[0] = pl.lp[1] = pl.hp[0] = pl.hp[1] = 0;
+                    break;
+                }
+        }
+        // the players
+        float sl = 0, sr2 = 0;
+        for (auto& pl : m.players)
+        {
+            if (! pl.on) continue;
+            const auto& c = m.cap[(size_t) pl.slot];
+            const int len = m.capLen[(size_t) pl.slot];
+            const bool growing = m.capturing && pl.slot == m.slot;
+            const double stop = pl.end > 0 ? pl.end : (double) len - 1.0;
+            if (pl.end > 0 && pl.pos >= stop && pl.loops > 0) { --pl.loops; pl.pos = pl.begin; pl.age = 0; }   // the stutter again
+            if (pl.pos < 0.0 || pl.pos >= stop) { if (! growing || pl.reverse || pl.end > 0 || pl.pos < 0.0) { pl.on = false; continue; } }
+            const int i0 = jlimit (0, jmax (0, len - 1), (int) pl.pos); const float fr = (float) (pl.pos - i0);
+            const int i1 = jmin (len - 1, i0 + 1);
+            float y = len > 0 ? c[(size_t) i0] + fr * (c[(size_t) i1] - c[(size_t) i0]) : 0.0f;
+            // short fades at its ends (5 ms)
+            const float fade = (float) (0.005 * rate);
+            const double remain = pl.reverse ? pl.pos : stop - pl.pos;
+            y *= jmin (1.0f, pl.age / fade) * (growing && ! pl.reverse ? 1.0f : jmin (1.0f, (float) remain / (fade * pl.rate)));
+            pl.pos += pl.reverse ? -pl.rate : pl.rate;
+            pl.age += 1.0f;
+            float s2[2] = { y * pl.gl, y * pl.gr };
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                pl.lp[ch] += pl.lpC * (s2[ch] - pl.lp[ch]); s2[ch] = pl.lp[ch];
+                pl.hp[ch] += hc * (s2[ch] - pl.hp[ch]); s2[ch] -= pl.hp[ch];
+            }
+            sl += s2[0] * pl.gain * 1.41f; sr2 += s2[1] * pl.gain * 1.41f;
+        }
+        const float duck = echoDuck + (1.0f - echoDuck) * fxDuck[(size_t) i];
+        const float ret = retStart + (retEnd - retStart) * (float) (i + 1) / (float) n;
+        const float k = level * ret * og * duck;
+        oL[i] += sl * k; oR[i] += sr2 * k;
     }
 }
 
