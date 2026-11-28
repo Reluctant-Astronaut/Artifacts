@@ -625,15 +625,17 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
     // a held note hides the cloud under it: after the word's first 0.4 s it steps back (to -12 dB), and when the word
     // ends it swells up again (over ~0.4 s), so on a long word the motion is heard where the word lets go
     const float rate = (float) fxSampleRate;
-    const float down = 1.0f - std::exp (-1.0f / (0.25f * rate)), up = 1.0f - std::exp (-1.0f / (0.4f * rate));
+    const float down = 1.0f - std::exp (-1.0f / (0.25f * rate)), up = 1.0f - std::exp (-1.0f / (0.8f * rate));
     const float under = Decibels::decibelsToGain (-12.0f);
-    const float settle = 1.0f - std::exp (-1.0f / (1.5f * rate));
+    const float settle = 1.0f - std::exp (-1.0f / (1.5f * rate)), rise = 1.0f - std::exp (-1.0f / (0.35f * rate));
     for (int i = 0; i < n; ++i)
     {
         const bool sounding = v.open[(size_t) i] > 0.5f;
-        if (! sounding && v.held > 0.4f) v.swell = 2.0f;   // a held word let go: the cloud swells up (+6 dB), then settles
+        // a held word let go: the cloud rises gently (over ~0.8 s, up to +4 dB), then settles back
+        if (! sounding && v.held > 0.4f) v.swellAim = 1.6f;
         v.held = sounding ? v.held + 1.0f / rate : 0.0f;
-        v.swell += settle * (1.0f - v.swell);
+        v.swellAim += settle * (1.0f - v.swellAim);
+        v.swell += rise * (v.swellAim - v.swell);
         const float aim = v.held > 0.4f ? under : 1.0f;
         v.hold += (aim < v.hold ? down : up) * (aim - v.hold);
         const float duck = (echoDuck + (1.0f - echoDuck) * (0.5f + 0.5f * fxDuck[(size_t) i])) * v.hold * v.swell;
