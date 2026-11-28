@@ -159,6 +159,8 @@ private:
     {
         Echo echo;
         MotionEcho motion;
+        std::vector<float> open;    // its word's gate, before it carries the voice (1 while the word sounds)
+        float held = 0, hold = 1, swell = 1;   // Motion: how long its word has sounded; the cloud's step back under a held note
         std::vector<float> send;
         float env = 0;
         std::array<float, 8> set {};

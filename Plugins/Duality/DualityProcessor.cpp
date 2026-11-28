@@ -378,7 +378,13 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
         }
     }
     for (auto& v : throwVoices) if (v.used) gate (v.send, v.env);
-    for (auto& v : echoVoices)  if (v.used) gate (v.send, v.env);
+    for (auto& v : echoVoices)
+        if (v.used)
+        {
+            if ((int) v.open.size() < n) v.open.resize ((size_t) n);
+            std::copy (v.send.begin(), v.send.begin() + n, v.open.begin());
+            gate (v.send, v.env);
+        }
 
     // the duck: how close the voice is to its own recent loudness (0 dB under: fully ducked; 20 dB under: free)
     if ((int) fxDuck.size() < n) fxDuck.resize ((size_t) n, 1.0f);
@@ -610,15 +616,27 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
     const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
     v.motion.set (seconds, jlimit (0.0f, 1.0f, st[3]), jlimit (-1.0f, 1.0f, st[5]));
     const float amt = jlimit (0.0f, 1.0f, st[6]);
-    const float echoDuck = Decibels::decibelsToGain (-7.0f);
+    const float echoDuck = Decibels::decibelsToGain (-3.0f);   // (the cloud is space: it steps back less than the other echoes)
     std::vector<float>& gl = motionL; std::vector<float>& gr = motionR;
     std::fill (gl.begin(), gl.begin() + n, 0.0f); std::fill (gr.begin(), gr.begin() + n, 0.0f);
     v.motion.process (v.send.data(), gl.data(), gr.data(), n, 1.0f);
     float* oL = out.getWritePointer (0); float* oR = out.getWritePointer (1);
     const float level = 1.4f * amt * amt;
+    // a held note hides the cloud under it: after the word's first 0.4 s it steps back (to -12 dB), and when the word
+    // ends it swells up again (over ~0.4 s), so on a long word the motion is heard where the word lets go
+    const float rate = (float) fxSampleRate;
+    const float down = 1.0f - std::exp (-1.0f / (0.25f * rate)), up = 1.0f - std::exp (-1.0f / (0.4f * rate));
+    const float under = Decibels::decibelsToGain (-12.0f);
+    const float settle = 1.0f - std::exp (-1.0f / (1.5f * rate));
     for (int i = 0; i < n; ++i)
     {
-        const float duck = echoDuck + (1.0f - echoDuck) * fxDuck[(size_t) i];
+        const bool sounding = v.open[(size_t) i] > 0.5f;
+        if (! sounding && v.held > 0.4f) v.swell = 2.0f;   // a held word let go: the cloud swells up (+6 dB), then settles
+        v.held = sounding ? v.held + 1.0f / rate : 0.0f;
+        v.swell += settle * (1.0f - v.swell);
+        const float aim = v.held > 0.4f ? under : 1.0f;
+        v.hold += (aim < v.hold ? down : up) * (aim - v.hold);
+        const float duck = (echoDuck + (1.0f - echoDuck) * (0.5f + 0.5f * fxDuck[(size_t) i])) * v.hold * v.swell;
         const float ret = retStart + (retEnd - retStart) * (float) (i + 1) / (float) n;
         const float k = level * ret * og * duck;
         oL[i] += gl[(size_t) i] * k; oR[i] += gr[(size_t) i] * k;

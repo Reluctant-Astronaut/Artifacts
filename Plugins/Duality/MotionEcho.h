@@ -54,7 +54,7 @@ public:
     void process (const float* in, float* outL, float* outR, int n, float gain)
     {
         const int sz = (int) line.size();
-        const float fbAmt = 0.42f + 0.45f * len;                 // what goes round again
+        const float fbAmt = 0.55f + 0.37f * len;                 // what goes round again
         const float decay = 0.55f + 0.4f * len;                 // later taps quieter (per echo time)
         std::array<float, 8> base {};
         for (size_t k = 0; k < taps.size(); ++k) base[k] = std::pow (decay, 0.6f * ((float) mult[k] - 0.5f));
