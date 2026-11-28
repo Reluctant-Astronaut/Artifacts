@@ -1,0 +1,40 @@
+# The MMS forced aligner (Meta, CC-BY-NC 4.0 weights via torchaudio's MMS_FA bundle), exported to ONNX for checks
+name: Export MMS aligner
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Export
+        run: |
+          pip install --quiet torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet onnx onnxscript
+          cat > export.py <<'PY'
+          import torch, torchaudio, json
+          b = torchaudio.pipelines.MMS_FA
+          print("sample rate", b.sample_rate)
+          labels = b.get_labels(star=None)
+          print("labels", labels)
+          m = b.get_model(with_star=False).eval()
+          print("normalize?", getattr(b, "_normalize_waveform", None))
+          class W(torch.nn.Module):
+              def __init__(s, m): super().__init__(); s.m = m
+              def forward(s, x):
+                  e, _ = s.m(x)
+                  return torch.log_softmax(e, dim=-1)
+          w = W(m)
+          x = torch.randn(1, 16000 * 4)
+          with torch.no_grad(): print("out", w(x).shape)
+          torch.onnx.export(w, (x,), "mms-fa.onnx", input_names=["input_values"], output_names=["logits"],
+                            dynamic_axes={"input_values": {1: "n"}, "logits": {1: "t"}}, opset_version=17, dynamo=False)
+          json.dump({"labels": list(labels), "normalize": bool(getattr(b, "_normalize_waveform", False))}, open("mms-fa.json", "w"))
+          PY
+          python export.py
+          ls -la mms-fa.*
+      - name: Keep it on the models release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload models mms-fa.onnx mms-fa.json -R ${{ github.repository }} --clobber
