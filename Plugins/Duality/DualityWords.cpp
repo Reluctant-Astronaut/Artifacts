@@ -153,7 +153,7 @@ static std::vector<float> framesDb (const float* a, int n)
     return db;
 }
 
-// The phrases of a vocal: sung stretches split at every pause of 0.3 s or more, each at most 12 s (longer ones split
+// The phrases of a vocal: sung stretches split at every pause of 0.25 s or more, each at most 12 s (longer ones split
 // at their quietest moment after 4 s). Short pieces keep the model's timing honest: over a long stretch of singing its
 // word times can wander by seconds.
 std::vector<std::pair<int, int>> sungStretches (const std::vector<float>& a)
@@ -165,13 +165,15 @@ std::vector<std::pair<int, int>> sungStretches (const std::vector<float>& a)
     if (frames == 0) return out;
     auto sorted = db; std::sort (sorted.begin(), sorted.end());
     const float loud = sorted[(size_t) ((frames - 1) * 95 / 100)];
-    const float thresh = jmax (-60.0f, loud - 30.0f);
+    // a pause: a quarter of a second at least 26 dB under the singing (a breath between lines, a fading held note,
+    // a little room sound all count; the stop of a "t" inside a line is too short to)
+    const float thresh = jmax (-60.0f, loud - 26.0f);
     std::vector<std::pair<int, int>> runs;   // sung frames, pauses under 0.3 s closed
     for (int f = 0; f < frames;)
     {
         if (db[(size_t) f] <= thresh) { ++f; continue; }
         int e = f; while (e < frames && db[(size_t) e] > thresh) ++e;
-        if (! runs.empty() && f - runs.back().second < 30) runs.back().second = e; else runs.push_back ({ f, e });
+        if (! runs.empty() && f - runs.back().second < 25) runs.back().second = e; else runs.push_back ({ f, e });
         f = e;
     }
     for (auto r : runs)
@@ -421,11 +423,37 @@ bool Aligner::align (std::vector<Word>& words, const float* audio, int n, double
         words[i].t0 = offset + first[i] * frame;
         words[i].t1 = offset + (last[i] + 1) * frame;
     }
-    // a word lasts as long as it is sung: its end runs on through held sound, up to the next word or the quiet
+    // two checks against what the aligner can get wrong on held notes, from the sound itself:
+    //  - a word does not start in the quiet: it starts where the singing after that quiet does
+    //  - a word does not wait through held singing after the word before: on a long held note ("those yeeeears") the
+    //    letters of the next word can all land at its very end; the word starts right after the last letter before it
+    // then a word lasts as long as it is sung: its end runs on through held sound, up to the next word or the quiet
     {
         const auto db = framesDb (audio, n);
         float loud = -200.0f; for (float v : db) loud = jmax (loud, v);
         auto voiced = [&] (double t) { const int f = (int) ((t - offset) * 100.0); return f >= 0 && f < (int) db.size() && db[(size_t) f] > loud - 30.0f; };
+        auto sung = [&] (double t) { const int f = (int) ((t - offset) * 100.0); return f >= 0 && f < (int) db.size() && db[(size_t) f] > loud - 26.0f; };
+        for (size_t i = 0; i < words.size(); ++i)
+        {
+            if (first[i] < 0) continue;
+            const double nextStart = i + 1 < words.size() && first[i + 1] >= 0 ? words[i + 1].t0 : offset + (double) n / 16000.0;
+            if (! sung (words[i].t0))   // starts in the quiet: on to where the singing begins
+            {
+                double t = words[i].t0;
+                while (t < nextStart - 0.05 && ! sung (t)) t += 0.01;
+                if (t < nextStart - 0.05) { words[i].t0 = t; words[i].t1 = jmax (words[i].t1, t + 0.05); }
+            }
+            if (i > 0 && first[i - 1] >= 0)
+            {
+                const double gapFrom = words[i - 1].t1, gapTo = words[i].t0;
+                if (gapTo - gapFrom > 1.2)   // (a long wait only: a held "Fooor" before "all" is the word before, held)
+                {
+                    int all = 0, held = 0;
+                    for (double t = gapFrom; t < gapTo; t += 0.01) { ++all; held += sung (t) ? 1 : 0; }
+                    if (held > all * 7 / 10) words[i].t0 = gapFrom + 0.02;   // held singing in between: it is this word
+                }
+            }
+        }
         for (size_t i = 0; i < words.size(); ++i)
         {
             if (first[i] < 0) continue;

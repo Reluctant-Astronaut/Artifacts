@@ -83,7 +83,7 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tsize", 1 }, "Bloom Size", NormalisableRange<float> (0.6f, 1.4f, 0.001f), 1.3f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ttone", 1 }, "Bloom Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Bloom Amount", unit, 0.7f, pct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Bloom Amount", unit, 0.5f, pct));
 
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", unit, 0.25f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output",
@@ -452,7 +452,9 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         v.hall.setParameters (decay, jlimit (-1.0f, 1.0f, st[4]));
         v.hall.process (v.send.data(), v.outL.data(), v.outR.data(), n);
         const float lc = coef (jmin ((float) rate * 0.45f, 12000.0f)), hc = coef (120.0f);
-        const float g = jlimit (0.0f, 1.0f, st[5]) * 0.8f;   // (at the default amount, a few dB under its word)
+        // Amount: on a curve (half way = a quarter of the level), so the useful settings get most of the knob
+        const float amtBloom = jlimit (0.0f, 1.0f, st[5]);
+        const float g = amtBloom * amtBloom * 0.45f;
         for (int i = 0; i < n; ++i)
         {
             float x[2] = { v.outL[(size_t) i], v.outR[(size_t) i] };
@@ -524,7 +526,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
             if (++echo.w >= size) echo.w = 0;
             // (Tape and Analog: what is heard is what goes round, so even the first repeat has their colour)
             const float duck = echoDuck + (1.0f - echoDuck) * fxDuck[(size_t) i];
-            const float k = (coloured ? 2.8f : 2.0f) * amt * ret (i) * og * duck;   // at the default (half) the first repeat about as loud as the word
+            const float k = (coloured ? 1.4f : 1.0f) * amt * amt * ret (i) * og * duck;   // (Amount on a curve, as the Bloom's)
             oL[i] += (coloured ? f[0] : yl) * k;
             oR[i] += (coloured ? f[1] : yr) * k;
         }
