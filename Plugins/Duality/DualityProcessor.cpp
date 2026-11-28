@@ -621,7 +621,7 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
     const float level = 1.4f * amt * amt;
     const float echoDuck = Decibels::decibelsToGain (-7.0f);
     auto coef = [rate] (float hz) { return 1.0f - (float) std::exp (-MathConstants<double>::twoPi * hz / rate); };
-    const float hc = coef (hpHz), dsC = coef (4500.0f), envC = coef (60.0f);
+    const float hc = coef (hpHz), dsC = coef (4500.0f), envC = coef (60.0f), atkC = coef (200.0f), relC = coef (15.0f);
     const int capMax = (int) m.cap[0].size();
     float* oL = out.getWritePointer (0); float* oR = out.getWritePointer (1);
 
@@ -643,7 +643,7 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
                     if (k > 0) g *= fb;
                     if (g < 0.02f) break;
                     auto& p = m.plan[(size_t) k];
-                    p.at = m.capStart + (juce::int64) t; p.gain = g; p.index = k; p.used = false;
+                    p.at = m.capStart + (juce::int64) t; p.gain = g; p.index = k; p.used = false; p.piece = false;
                     p.pan = k == 0 ? 0.5f : m.rng.nextFloat();
                     p.cutoff = k == 0 ? 1.0f : std::pow (2.0f, -2.2f * m.rng.nextFloat());   // its own colour
                     ++m.planned;
@@ -651,17 +651,42 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
             }
             m.quiet = 0;
         }
-        else if (m.capturing && ++m.quiet > (int) (0.08 * rate)) m.capturing = false;
+        else if (m.capturing && ++m.quiet > (int) (0.08 * rate))
+        {
+            m.capturing = false;
+            // a long word (a held note) hides its own repeats; so once it ends, the motion starts again from there:
+            // pieces of its sung part, scattered in time and space
+            if (m.capLen[(size_t) m.slot] > (int) (1.2 * rate))
+            {
+                double t = 0; float g = 0.85f; int planned = 0;
+                std::array<Motion::Repeat, 14> fresh {};
+                for (int k = 0; k < (int) fresh.size(); ++k)
+                {
+                    const float r = m.rng.nextFloat();
+                    t += T * (k == 0 ? 0.5 : r < 0.18f ? 1.5 : r < 0.32f ? 0.5 : 1.0);
+                    if (k > 0) g *= fb;
+                    if (g < 0.02f) break;
+                    auto& p = fresh[(size_t) k];
+                    p.at = m.clock + (juce::int64) t; p.gain = g; p.index = k + 1; p.used = false; p.piece = true;
+                    p.pan = m.rng.nextFloat();
+                    p.cutoff = std::pow (2.0f, -2.2f * m.rng.nextFloat());
+                    ++planned;
+                }
+                m.plan = fresh; m.planned = planned;
+            }
+        }
         if (m.capturing)
         {
-            // the S's tamed in the take (up to 14 dB off above 4.5 kHz while the highs outweigh the body)
+            // the S's left out of the take: while the hiss outweighs the sung body, the take goes nearly silent (-30 dB),
+            // so the repeats carry the vowels, never the S that ends a word
             m.dsLp += dsC * (x - m.dsLp);
             const float hi = x - m.dsLp;
             m.dsHi += envC * (std::abs (hi) - m.dsHi); m.dsLo += envC * (std::abs (m.dsLp) - m.dsLo);
-            const float over = m.dsHi / (m.dsLo * 0.6f + 1.0e-6f);
-            const float hiGain = over > 1.0f ? jmax (0.2f, 1.0f / over) : 1.0f;
+            const float over = m.dsHi / (m.dsLo * 0.5f + 1.0e-6f);
+            const float target = over > 1.0f ? jmax (0.03f, 1.0f / (over * over)) : 1.0f;
+            m.dsGain += (target < m.dsGain ? atkC : relC) * (target - m.dsGain);
             auto& c = m.cap[(size_t) m.slot]; auto& len = m.capLen[(size_t) m.slot];
-            if (len < capMax) c[(size_t) len++] = m.dsLp + hi * hiGain;
+            if (len < capMax) c[(size_t) len++] = x * m.dsGain;
         }
         // repeats due now
         for (int k = 0; k < m.planned; ++k)
@@ -679,9 +704,11 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
                     pl.reverse = whole && k > 0 && r < 0.12f;
                     pl.begin = 0; pl.end = -1;
                     // a piece of the word (120-350 ms from anywhere in it), stuttered two or three times
-                    if (whole && k > 0 && ! pl.reverse && r > 0.62f && len > 0.25 * rate)
+                    if (p.piece) pl.reverse = r < 0.1f;
+                    if (whole && ! pl.reverse && (p.piece || (k > 0 && r > 0.62f)) && len > 0.25 * rate)
                     {
-                        const double piece = jmin (len * 0.6, (0.12 + 0.23 * m.rng.nextDouble()) * rate);
+                        const double piece = p.piece ? jmin (len * 0.5, (0.25 + 0.45 * m.rng.nextDouble()) * rate)
+                                                     : jmin (len * 0.6, (0.12 + 0.23 * m.rng.nextDouble()) * rate);
                         const auto& cw = m.cap[(size_t) m.slot];
                         double best = -1;
                         for (int tryN = 0; tryN < 4; ++tryN)
@@ -693,7 +720,7 @@ void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int
                             if (score > best) { best = score; pl.begin = b; }
                         }
                         pl.end = pl.begin + piece;
-                        pl.loops = r > 0.85f ? 2 : 1;
+                        pl.loops = p.piece ? (r > 0.8f ? 1 : 0) : (r > 0.85f ? 2 : 1);
                     }
                     pl.pos = pl.reverse ? len - 1.0 : pl.begin;
                     pl.gain = p.gain;

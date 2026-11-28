@@ -161,12 +161,12 @@ private:
         int slot = 0, quiet = 0;
         bool capturing = false;
         juce::int64 clock = 0, capStart = 0;
-        struct Repeat { juce::int64 at = 0; float gain = 0, pan = 0.5f, cutoff = 1.0f; int index = 0; bool used = true; };
+        struct Repeat { juce::int64 at = 0; float gain = 0, pan = 0.5f, cutoff = 1.0f; int index = 0; bool piece = false; bool used = true; };
         std::array<Repeat, 14> plan {};
         int planned = 0;
         struct Player { bool on = false; int slot = 0; double pos = 0; float rate = 1, gain = 0, gl = 0, gr = 0, lpC = 0.5f, lp[2] {}, hp[2] {}, age = 0; bool reverse = false; double begin = 0, end = -1; int loops = 0; };
         std::array<Player, 14> players {};
-        float dsLp = 0, dsHi = 0, dsLo = 0;   // the de-esser on the take
+        float dsLp = 0, dsHi = 0, dsLo = 0, dsGain = 1;   // the de-esser on the take
         juce::Random rng { 3 };
         void prepare (int maxSamples)
         {
