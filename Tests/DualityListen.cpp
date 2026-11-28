@@ -105,6 +105,7 @@ int main (int argc, char** argv)
     const auto t = Time::getMillisecondCounterHiRes();
     auto words = ears.hear (a16, {}, abort, err);
     std::cout << "heard " << (int) words.size() << " words in " << String ((Time::getMillisecondCounterHiRes() - t) / 1000.0, 1) << " s" << (err.isNotEmpty() ? " (" + err + ")" : String()) << "\n";
+    std::cout << ears.report;
     std::cout << (ears.aligned ? "ALIGNED by the aligner" : "NOT ALIGNED (rough times)") << "\n";
     print (words);
     if (composite)

@@ -71,6 +71,7 @@ namespace DualityWords
         bool aligned = false;   // the last hearing was lined up by the aligner (not just the listening model's times)
         int phrasesAligned = 0, phrasesRough = 0;
         juce::String alignerError;   // why the aligner is not in use, if it is not
+        juce::String report;         // the last hearing, phrase by phrase: what was heard where, and where it was put
     private:
         whisper_context* ctx = nullptr;
         Aligner aligner;
@@ -85,6 +86,9 @@ namespace DualityWords
 
     // a phrase's words slid into place: the shift that puts the most of them on sung sound (in [from, to] seconds)
     void fitToVoice (std::vector<Word>& words, const std::vector<float>& audio16k, double from, double to);
+
+    // where sung notes begin in a stretch of 16 kHz audio (a rise in the spectrum, or a jump in pitch), in seconds
+    std::vector<double> noteOnsets (const float* audio16k, int numSamples, double offset);
 
     // each word's start moved back to where its sound begins (the quiet just before it, within 150 ms)
     void refineStarts (std::vector<Word>& words, const std::vector<float>& audio16k);

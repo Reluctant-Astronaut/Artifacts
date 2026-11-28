@@ -365,7 +365,18 @@ void DocumentController::listen (Thread& thread)
         const String note = ears.phrasesRough == 0 && ears.phrasesAligned > 0 ? String ("ALIGNED")
                           : ears.phrasesAligned > 0 ? "ALIGNED " + String (ears.phrasesAligned) + " OF " + String (ears.phrasesAligned + ears.phrasesRough) + " PHRASES"
                           : "NOT ALIGNED: " + ears.alignerError;
-        writeLog (job.id, note, words);
+        writeLog (job.id, note + "\n" + ears.report.trimEnd(), words);
+        // and the very audio it heard (16 kHz, one channel), to hear and check exactly the same case elsewhere
+        {
+            auto f = DualityWords::modelFile().getSiblingFile ("Duality last heard.wav");
+            MemoryOutputStream m;
+            const uint32 n = (uint32) a16.size(), bytes = n * 2u;
+            m.write ("RIFF", 4); m.writeInt ((int) (36 + bytes)); m.write ("WAVE", 4);
+            m.write ("fmt ", 4); m.writeInt (16); m.writeShort (1); m.writeShort (1); m.writeInt (16000); m.writeInt (32000); m.writeShort (2); m.writeShort (16);
+            m.write ("data", 4); m.writeInt ((int) bytes);
+            for (float v : a16) m.writeShort ((short) jlimit (-32767, 32767, roundToInt (v * 32767.0f)));
+            f.replaceWithData (m.getData(), m.getDataSize());
+        }
         std::lock_guard<std::mutex> w (wordsMutex);
         auto& e = wordsBySource[job.id];
         e.note = note;
@@ -383,7 +394,7 @@ void DocumentController::writeLog (const std::string& id, const String& note, co
     if (f.getSize() > 2 * 1024 * 1024) f.deleteFile();
     String s;
     s << "---- " << Time::getCurrentTime().toString (true, true) << "  recording " << String (id.c_str()).substring (0, 40)
-      << "  " << note << "  build " ARTIFACTS_BUILD "\n";
+      << "  build " ARTIFACTS_BUILD "\n" << note << "\nfinal:\n";
     for (auto& w : words) s << String (w.t0, 2) << "\t" << String (w.t1, 2) << "\t" << String (w.confidence, 2) << "\t" << w.text << "\n";
     f.appendText (s);
 }

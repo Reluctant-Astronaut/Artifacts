@@ -1,6 +1,7 @@
 #include "DualityWords.h"
 #include "whisper.h"
 #include "onnxruntime_c_api.h"
+#include <juce_dsp/juce_dsp.h>
 #include <algorithm>
 #include <cmath>
 
@@ -89,7 +90,9 @@ File alignerModelFile()
 {
     const auto env = SystemStats::getEnvironmentVariable ("DUALITY_ALIGNER", {});
     if (env.isNotEmpty()) return File (env);
-    return modelFile().getSiblingFile ("w2v-model.onnx");   // (full precision: the 8-bit one placed words differently from one run to the next)
+    // Meta's MMS forced aligner: made for lining text up with audio (and steady on sung, noisy, long takes, where the
+    // speech recogniser used before was not). Its weights are CC BY-NC 4.0: for use, not for sale
+    return modelFile().getSiblingFile ("mms-fa.onnx");
 }
 
 File alignerLibraryFile()
@@ -101,17 +104,18 @@ File alignerLibraryFile()
 
 bool alignerPresent()
 {
-    return alignerModelFile().getSize() > 300 * 1024 * 1024 && alignerLibraryFile().getSize() > 5 * 1024 * 1024;
+    return alignerModelFile().getSize() > 1200LL * 1024 * 1024 && alignerLibraryFile().getSize() > 5 * 1024 * 1024;
 }
 
 bool fetchAligner (std::function<void (float)> progress, const std::atomic<bool>& abort, String& error)
 {
     // the engine (a small part of the wait), then the model
     if (! fetchFile (alignerURL (libraryName()), alignerLibraryFile(), 5 * 1024 * 1024,
-                     [&] (float p) { if (progress) progress (p * 0.1f); }, abort, error, 55000000)) return false;
-    if (! fetchFile (alignerURL ("w2v-model.onnx"), alignerModelFile(), 300 * 1024 * 1024,
-                     [&] (float p) { if (progress) progress (0.1f + p * 0.9f); }, abort, error, 377600000)) return false;
-    alignerModelFile().getSiblingFile ("w2v-model_quantized.onnx").deleteFile();   // (the 8-bit one from before)
+                     [&] (float p) { if (progress) progress (p * 0.05f); }, abort, error, 55000000)) return false;
+    if (! fetchFile (alignerURL ("mms-fa.onnx"), alignerModelFile(), 1200LL * 1024 * 1024,
+                     [&] (float p) { if (progress) progress (0.05f + p * 0.95f); }, abort, error, 1262320796)) return false;
+    for (auto* old : { "w2v-model_quantized.onnx", "w2v-model.onnx" })   // (the aligners from before)
+        alignerModelFile().getSiblingFile (old).deleteFile();
     return true;
 }
 
@@ -273,13 +277,14 @@ void refineStarts (std::vector<Word>& words, const std::vector<float>& a)
 // (CTC alignment). A word starts at the first frame of its first letter and ends at the last frame of its last.
 static int letterIndex (juce_wchar c)
 {
-    // the model's letters (its vocab.json): 0 = nothing (blank), 4 = between words
-    static const char* order = "ETAONIHSRDLUMWCFGYPBVK'XJQZ";   // indices 5..31
-    c = CharacterFunctions::toUpperCase (c);
+    // the aligner's letters (MMS forced aligner, torchaudio's MMS_FA labels): 0 = nothing (blank), then these
+    static const char* order = "aienoutsrmkldghybpwcvjzf'qx";   // indices 1..27
+    c = CharacterFunctions::toLowerCase (c);
     if (c == 0x2019) c = '\'';
-    for (int i = 0; order[i] != 0; ++i) if ((juce_wchar) order[i] == c) return 5 + i;
+    for (int i = 0; order[i] != 0; ++i) if ((juce_wchar) order[i] == c) return 1 + i;
     return -1;
 }
+static constexpr int alignerClasses = 28;
 
 bool ctcAlign (const std::vector<float>& lp, int T, const std::vector<String>& words, std::vector<int>& firstFrame, std::vector<int>& lastFrame)
 {
@@ -288,7 +293,7 @@ bool ctcAlign (const std::vector<float>& lp, int T, const std::vector<String>& w
     for (int w = 0; w < (int) words.size(); ++w)
         for (auto c : words[(size_t) w])
             if (const int k = letterIndex (c); k >= 0) { S.push_back (k); wordOf.push_back (w); S.push_back (0); wordOf.push_back (-1); }
-    const int L = (int) S.size(), C = 32;
+    const int L = (int) S.size(), C = alignerClasses;
     if (L < 3 || T < (L - 1) / 2 + 1) return false;
     const float ninf = -1.0e30f;
     std::vector<float> prev ((size_t) L, ninf), cur ((size_t) L, ninf);
@@ -317,6 +322,62 @@ bool ctcAlign (const std::vector<float>& lp, int T, const std::vector<String>& w
         s -= back[(size_t) t * (size_t) L + (size_t) s];
     }
     return true;
+}
+
+// Where sung notes begin: a sudden rise in the spectrum (a consonant, a new vowel) or a jump in pitch of more than a
+// semitone (legato: a new note on the same vowel). Seconds, from `offset`.
+std::vector<double> noteOnsets (const float* a, int n, double offset)
+{
+    std::vector<double> out;
+    const int order = 10, size = 1 << order, hop = 160;
+    if (n < size * 2) return out;
+    juce::dsp::FFT fft (order);
+    std::vector<float> win ((size_t) size), buf ((size_t) size * 2), prev ((size_t) size / 2 + 1, 0.0f);
+    for (int i = 0; i < size; ++i) win[(size_t) i] = 0.5f - 0.5f * std::cos (MathConstants<float>::twoPi * (float) i / (float) size);
+    const int frames = (n - size) / hop;
+    std::vector<float> flux ((size_t) frames, 0.0f), semi ((size_t) frames, 0.0f);
+    std::vector<bool> pitched ((size_t) frames, false);
+    for (int f = 0; f < frames; ++f)
+    {
+        const float* x = a + f * hop;
+        for (int i = 0; i < size; ++i) buf[(size_t) i] = x[i] * win[(size_t) i];
+        std::fill (buf.begin() + size, buf.end(), 0.0f);
+        fft.performFrequencyOnlyForwardTransform (buf.data(), true);
+        float fl = 0;
+        for (int k = 0; k <= size / 2; ++k)
+        {
+            const float m = std::log1p (1000.0f * buf[(size_t) k] / (float) size * 2.0f);
+            fl += jmax (0.0f, m - prev[(size_t) k]); prev[(size_t) k] = m;
+        }
+        flux[(size_t) f] = f > 0 ? fl : 0.0f;
+        // pitch: the strongest repetition between 70 and 800 Hz (on the middle 768 samples)
+        const float* y = x + 128;
+        double e0 = 0; for (int i = 0; i < 768; ++i) e0 += (double) y[i] * y[i];
+        if (e0 / 768.0 < 1.0e-6) continue;
+        int best = -1; double bestR = 0;
+        for (int lag = 20; lag <= 228; ++lag)
+        {
+            double r = 0; for (int i = 0; i < 768 - lag; ++i) r += (double) y[i] * y[i + lag];
+            if (r > bestR) { bestR = r; best = lag; }
+        }
+        if (best > 0 && bestR > 0.3 * e0) { pitched[(size_t) f] = true; semi[(size_t) f] = (float) (12.0 * std::log2 (16000.0 / best / 440.0)); }
+    }
+    auto sorted = flux; std::sort (sorted.begin(), sorted.end());
+    const float p95 = jmax (1.0e-6f, sorted[(size_t) ((frames - 1) * 95 / 100)]);
+    std::vector<float> score ((size_t) frames, 0.0f);
+    for (int f = 1; f < frames; ++f)
+    {
+        float jump = 0.0f;
+        if (pitched[(size_t) f] && pitched[(size_t) f - 1]) jump = jmin (3.0f, std::abs (semi[(size_t) f] - semi[(size_t) f - 1])) / 3.0f;
+        score[(size_t) f] = flux[(size_t) f] / p95 + jump;
+    }
+    for (int f = 5; f < frames - 5; ++f)
+    {
+        bool peak = score[(size_t) f] > 0.8f;
+        for (int g = f - 5; g <= f + 5 && peak; ++g) if (score[(size_t) g] > score[(size_t) f]) peak = false;
+        if (peak) out.push_back (offset + f * 0.01 + 0.032);   // (a frame's centre)
+    }
+    return out;
 }
 
 struct Aligner::Impl
@@ -383,7 +444,7 @@ bool Aligner::align (std::vector<Word>& words, const float* audio, int n, double
     std::vector<float> x (audio, audio + n);
     double mean = 0; for (float v : x) mean += v; mean /= n;
     double var = 0; for (float v : x) var += (v - mean) * (v - mean); var /= n;
-    const float k = (float) (1.0 / std::sqrt (var + 1.0e-7));
+    const float k = (float) (1.0 / std::sqrt (var + 1.0e-5));
     for (auto& v : x) v = (float) ((v - mean) * k);
     int64_t shape[2] { 1, (int64_t) n };
     OrtValue* in = nullptr; OrtValue* out = nullptr;
@@ -401,16 +462,17 @@ bool Aligner::align (std::vector<Word>& words, const float* audio, int n, double
     bool got = impl->ok (api->GetTensorMutableData (out, (void**) &logits), err) && impl->ok (api->GetTensorTypeAndShape (out, &info), err);
     if (got) { got = impl->ok (api->GetDimensions (info, dims, 3), err); api->ReleaseTensorTypeAndShapeInfo (info); }
     const int T = (int) dims[1];
-    if (! got || dims[2] != 32 || T < 2) { api->ReleaseValue (out); return false; }
+    constexpr int C = alignerClasses;
+    if (! got || dims[2] != C || T < 2) { api->ReleaseValue (out); return false; }
     // log-probabilities of the letters, frame by frame
-    std::vector<float> lp ((size_t) T * 32);
+    std::vector<float> lp ((size_t) T * C);
     for (int t = 0; t < T; ++t)
     {
-        const float* r = logits + (size_t) t * 32;
-        float m = r[0]; for (int c = 1; c < 32; ++c) m = jmax (m, r[c]);
-        double sum = 0; for (int c = 0; c < 32; ++c) sum += std::exp (r[c] - m);
+        const float* r = logits + (size_t) t * C;
+        float m = r[0]; for (int c = 1; c < C; ++c) m = jmax (m, r[c]);
+        double sum = 0; for (int c = 0; c < C; ++c) sum += std::exp (r[c] - m);
         const float lse = m + (float) std::log (sum);
-        for (int c = 0; c < 32; ++c) lp[(size_t) t * 32 + (size_t) c] = r[c] - lse;
+        for (int c = 0; c < C; ++c) lp[(size_t) t * C + (size_t) c] = r[c] - lse;
     }
     api->ReleaseValue (out);
     std::vector<String> texts; for (auto& w : words) texts.push_back (w.text);
@@ -422,6 +484,20 @@ bool Aligner::align (std::vector<Word>& words, const float* audio, int n, double
         if (first[i] < 0) continue;   // (a word with no letters, e.g. "2": keeps its time, set below)
         words[i].t0 = offset + first[i] * frame;
         words[i].t1 = offset + (last[i] + 1) * frame;
+    }
+    // a second opinion, from the notes: a word whose note began a moment before the aligner's start (within 120 ms,
+    // after the word before) starts with its note - an effect then has the whole word, from its first sound
+    {
+        const auto onsets = noteOnsets (audio, n, offset);
+        for (size_t i = 0; i < words.size(); ++i)
+        {
+            if (first[i] < 0) continue;
+            const double floorT = i > 0 ? words[i - 1].t0 + 0.06 : offset;
+            double best = words[i].t0;
+            for (double o : onsets)
+                if (o < words[i].t0 && o >= words[i].t0 - 0.12 && o >= floorT) { best = o; break; }
+            words[i].t0 = best;
+        }
     }
     // two checks against what the aligner can get wrong on held notes, from the sound itself:
     //  - a word does not start in the quiet: it starts where the singing after that quiet does
@@ -535,6 +611,8 @@ std::vector<Word> Ears::hear (const std::vector<float>& audio, std::function<voi
     std::vector<Word> words;
     if (! load (error)) return words;
     aligned = false; phrasesAligned = phrasesRough = 0;
+    report.clear();
+    report << "audio " << String ((double) audio.size() / 16000.0, 2) << " s\n";
     const auto stretches = sungStretches (audio);
     double totalLen = 0; for (auto& s : stretches) totalLen += s.second - s.first;
     double done = 0;
@@ -596,6 +674,11 @@ std::vector<Word> Ears::hear (const std::vector<float>& audio, std::function<voi
         }
         // where each word is sung: the aligner when it is here (its times are exact), else the phrase's sound
         bool placed = false;
+        {
+            report << "phrase " << String (offset, 2) << "-" << String (end, 2) << " s, heard:";
+            for (auto& w : phraseWords) report << " " << w.text << "@" << String (w.t0, 2);
+            report << "\n";
+        }
         if (ensureAligner() && ! phraseWords.empty())
             placed = aligner.align (phraseWords, audio.data() + s.first, s.second - s.first, offset);
         if (! placed)
@@ -605,6 +688,9 @@ std::vector<Word> Ears::hear (const std::vector<float>& audio, std::function<voi
         }
         aligned = aligned || placed;
         if (! phraseWords.empty()) ++(placed ? phrasesAligned : phrasesRough);
+        report << "  " << (placed ? "aligned:" : "rough:  ");
+        for (auto& w : phraseWords) report << " " << w.text << "@" << String (w.t0, 2);
+        report << "\n";
         for (auto& w : phraseWords) words.push_back (w);
         done += s.second - s.first;
         if (progress) progress (totalLen > 0 ? (float) (done / totalLen) : 1.0f);
