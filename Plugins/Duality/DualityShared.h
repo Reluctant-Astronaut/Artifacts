@@ -2,28 +2,42 @@
 #include <array>
 
 // The settings of Duality that belong to a track (and are shared between Cubase's instances when it is an ARA extension):
-// the plate, and the words' Echo, Space (once called Throw) and Double. Their order is the order they are saved in; new ones go at the end.
+// the plate, and the words' Echo, Space (once called Throw), Double and EQ. Their order is the order they are saved in; new ones go at the end.
 namespace DualityParams
 {
-    inline constexpr int numShared = 28;
+    inline constexpr int numShared = 36;
     inline const char* const sharedIDs[numShared] {
         "pdecay", "pdamp", "ppre", "plowcut", "phighcut", "pduck", "perspective", "width", "mix", "output",
         "esync", "etime", "enote", "efb", "etype", "etone", "eamt",
         "tfreeze", "tdecay", "tpre", "tsize", "ttone", "tamt",
-        "dtime", "ddetune", "dvoices", "dspread", "damt" };
+        "dtime", "ddetune", "dvoices", "dspread", "damt",
+        "qlowg", "qlowf", "qmidg", "qmidf", "qhighg", "qhighf", "qmidq", "qpreset" };
     enum Index { pdecay, pdamp, ppre, plowcut, phighcut, pduck, perspective, width, mix, output,
                  esync, etime, enote, efb, etype, etone, eamt,
                  tfreeze, tdecay, tpre, tsize, ttone, tamt,
-                 dtime, ddetune, dvoices, dspread, damt };
+                 dtime, ddetune, dvoices, dspread, damt,
+                 qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset };
 
     // the Focus keys' effects, as bits of a word's effects
     enum Effect { throwFx = 0, echoFx = 1, eqFx = 2, doubleFx = 3 };   // (2 was Swell for a day: an EQ from now on)
 
     // each word's own settings for its effects (the Words knobs edit the selected words'): which settings, in what order
-    inline constexpr int numEcho = 7, numThrow = 6, numDouble = 5;
+    inline constexpr int numEcho = 7, numThrow = 6, numDouble = 5, numEq = 8;
     inline constexpr Index echoSet[numEcho]   { esync, etime, enote, efb, etype, etone, eamt };
     inline constexpr Index throwSet[numThrow] { tfreeze, tdecay, tpre, tsize, ttone, tamt };
     inline constexpr Index doubleSet[numDouble] { dtime, ddetune, dvoices, dspread, damt };
+    inline constexpr Index eqSet[numEq] { qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset };
+    // EQ's presets: a starting point for the three bands (low shelf, mid bell, high shelf) - in eqSet order. The
+    // middle band is broad in all of them (Q about 1 or under): musical curves, never a narrow honk
+    struct EqPreset { const char* name; float v[numEq]; };
+    inline constexpr EqPreset eqPresets[] {
+        { "Clean",         {   0.0f, 120.0f, 0.0f, 1000.0f,   0.0f, 8000.0f, 0.7f, 0 } },
+        { "Phone",         { -18.0f, 450.0f, 6.0f, 1700.0f, -18.0f, 3200.0f, 0.9f, 1 } },
+        { "Radio",         { -12.0f, 250.0f, 4.0f, 1800.0f, -10.0f, 4500.0f, 0.7f, 2 } },
+        { "Megaphone",     { -18.0f, 600.0f, 9.0f, 1500.0f, -18.0f, 3500.0f, 1.1f, 3 } },
+        { "Walkie-talkie", { -18.0f, 700.0f, 8.0f, 2000.0f, -18.0f, 2800.0f, 1.2f, 4 } },
+        { "Lo-fi",         {  -6.0f, 200.0f, -3.0f, 1000.0f, -14.0f, 3000.0f, 0.6f, 5 } } };
+    inline constexpr int numEqPresets = 6;
     inline constexpr int voices = 4;   // words whose tails overlap each ring in a voice of their own, up to this many at once
 
     // the settings a word starts with in a project from before words had their own (the parameters' defaults)

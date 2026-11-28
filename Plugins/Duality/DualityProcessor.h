@@ -4,6 +4,7 @@
 #include "VocalPlate.h"
 #include "ThrowHall.h"
 #include "DualityDouble.h"
+#include "DualityEq.h"
 #include "DualityShared.h"
 #include "DualityARA.h"
 #include <mutex>
@@ -151,6 +152,7 @@ private:
         std::vector<float> holdGain;
         std::array<float, 8> set {};   // the settings of the word that fed it last
         bool used = false;              // (a voice no word has fed yet stays silent and costs nothing)
+        WordEq weq; std::array<float, 8> eqSet {}; bool eqOn = false;   // EQ on its word's effect (if the word has one)
     };
     struct EchoVoice
     {
@@ -159,16 +161,18 @@ private:
         float env = 0;
         std::array<float, 8> set {};
         bool used = false;
+        WordEq weq; std::array<float, 8> eqSet {}; bool eqOn = false;   // EQ on its word's effect (if the word has one)
     };
     std::array<ThrowVoice, DualityParams::voices> throwVoices;
     std::array<EchoVoice, DualityParams::voices> echoVoices;
     struct DoubleVoice
     {
         DualityDouble dbl;
-        std::vector<float> send;
+        std::vector<float> send, outL, outR;
         float env = 0;
         std::array<float, 8> set {};
         bool used = false;
+        WordEq weq; std::array<float, 8> eqSet {}; bool eqOn = false;   // EQ on its word's effect (if the word has one)
     };
     std::array<DoubleVoice, DualityParams::voices> doubleVoices;
     float fxRet = 0;

@@ -92,6 +92,18 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "dvoices", 1 }, "Double Voices", StringArray { "One", "Two" }, 1));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dspread", 1 }, "Double Spread", unit, 0.8f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "damt", 1 }, "Double Amount", unit, 0.6f, pct));
+    // EQ: three bands on the word's echoes (and its Space and Double)
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qlowg", 1 }, "EQ Low", NormalisableRange<float> (-18.0f, 12.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qlowf", 1 }, "EQ Low Freq", skewed (40.0f, 800.0f, 180.0f), 120.0f, AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction (hzText)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qmidg", 1 }, "EQ Mid", NormalisableRange<float> (-18.0f, 12.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qmidf", 1 }, "EQ Mid Freq", skewed (200.0f, 6000.0f, 1200.0f), 1000.0f, AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction (hzText)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qhighg", 1 }, "EQ High", NormalisableRange<float> (-18.0f, 12.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qhighf", 1 }, "EQ High Freq", skewed (1500.0f, 16000.0f, 5000.0f), 8000.0f, AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction (hzText)));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qmidq", 1 }, "EQ Mid Q", skewed (0.3f, 6.0f, 1.2f), 0.7f));
+    {
+        StringArray names; for (auto& pr : DualityParams::eqPresets) names.add (pr.name);
+        p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "qpreset", 1 }, "EQ Preset", names, 0));
+    }
 
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", unit, 0.25f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output",
@@ -327,19 +339,19 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
                 {
                     auto& v = throwVoices[(size_t) m->throwVoice];
                     std::fill (v.send.begin() + (a - s0), v.send.begin() + (b - s0), 1.0f);
-                    v.set = m->thr; v.used = true;
+                    v.set = m->thr; v.used = true; v.eqOn = (m->effects >> eqFx & 1) != 0; v.eqSet = m->eq;
                 }
                 if (m->effects >> echoFx & 1)
                 {
                     auto& v = echoVoices[(size_t) m->echoVoice];
                     std::fill (v.send.begin() + (a - s0), v.send.begin() + (b - s0), 1.0f);
-                    v.set = m->echo; v.used = true;
+                    v.set = m->echo; v.used = true; v.eqOn = (m->effects >> eqFx & 1) != 0; v.eqSet = m->eq;
                 }
                 if (m->effects >> doubleFx & 1)
                 {
                     auto& v = doubleVoices[(size_t) m->doubleVoice];
                     std::fill (v.send.begin() + (a - s0), v.send.begin() + (b - s0), 1.0f);
-                    v.set = m->dbl; v.used = true;
+                    v.set = m->dbl; v.used = true; v.eqOn = (m->effects >> eqFx & 1) != 0; v.eqSet = m->eq;
                 }
             }
         }
@@ -350,23 +362,25 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
         int nt = 0, ne = 0, nd = 0;
         auto feed = [&] (int effects, int a, int b)
         {
+            std::array<float, 8> eqNow {}; for (int k = 0; k < numEq; ++k) eqNow[(size_t) k] = P (eqSet[k]);
+            const bool eqOn = (effects >> eqFx & 1) != 0;
             if (effects >> throwFx & 1)
             {
                 auto& t = throwVoices[(size_t) (nt++ % voices)];
                 for (int k = 0; k < numThrow; ++k) t.set[(size_t) k] = P (throwSet[k]);
-                std::fill (t.send.begin() + a, t.send.begin() + b, 1.0f); t.used = true;
+                std::fill (t.send.begin() + a, t.send.begin() + b, 1.0f); t.used = true; t.eqOn = eqOn; t.eqSet = eqNow;
             }
             if (effects >> echoFx & 1)
             {
                 auto& e = echoVoices[(size_t) (ne++ % voices)];
                 for (int k = 0; k < numEcho; ++k) e.set[(size_t) k] = P (echoSet[k]);
-                std::fill (e.send.begin() + a, e.send.begin() + b, 1.0f); e.used = true;
+                std::fill (e.send.begin() + a, e.send.begin() + b, 1.0f); e.used = true; e.eqOn = eqOn; e.eqSet = eqNow;
             }
             if (effects >> doubleFx & 1)
             {
                 auto& d = doubleVoices[(size_t) (nd++ % voices)];
                 for (int k = 0; k < numDouble; ++k) d.set[(size_t) k] = P (doubleSet[k]);
-                std::fill (d.send.begin() + a, d.send.begin() + b, 1.0f); d.used = true;
+                std::fill (d.send.begin() + a, d.send.begin() + b, 1.0f); d.used = true; d.eqOn = eqOn; d.eqSet = eqNow;
             }
         };
         if (testMarks.empty()) feed (testGates, 0, n);
@@ -487,6 +501,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         // Amount: on a curve (half way = a quarter of the level), so the useful settings get most of the knob
         const float amtBloom = jlimit (0.0f, 1.0f, st[5]);
         const float g = amtBloom * amtBloom * 1.0f;
+        if (v.eqOn) v.weq.set (v.eqSet, rate);
         for (int i = 0; i < n; ++i)
         {
             float x[2] = { v.outL[(size_t) i], v.outR[(size_t) i] };
@@ -494,6 +509,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
             {
                 v.lp[c] += lc * (x[c] - v.lp[c]); x[c] = v.lp[c];
                 v.hp[c] += hc * (x[c] - v.hp[c]); x[c] -= v.hp[c];
+                if (v.eqOn) x[c] = v.weq.process (c, x[c]);
             }
             // the throw is heard with its word, at once; it is the next words that push its tail back
             const float other = throwDuck + (1.0f - throwDuck) * fxDuck[(size_t) i];
@@ -515,6 +531,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         if (! v.used) continue;
         auto& echo = v.echo;
         const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
+        if (v.eqOn) v.weq.set (v.eqSet, rate);
         const int type = jlimit (0, 1, roundToInt (st[4]));   // (a word set to the old third type plays as Ping-Pong)
         const bool tape = type == 0, pingPong = type == 1, mosaic = false;
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
@@ -619,6 +636,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
                 echo.l[(size_t) echo.w] = x + fb * back; echo.r[(size_t) echo.w] = echo.l[(size_t) echo.w];
             }
             if (++echo.w >= size) echo.w = 0;
+            if (v.eqOn) { outL = v.weq.process (0, outL); outR = v.weq.process (1, outR); }
             const float duck = echoDuck + (1.0f - echoDuck) * fxDuck[(size_t) i];
             const float k = level * ret (i) * og * duck;
             oL[i] += outL * k;
@@ -632,7 +650,17 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         if (! v.used) continue;
         const auto& st = v.set;   // timing ms, detune cents, voices (0 one, 1 two), spread, amount
         const float amt = jlimit (0.0f, 1.0f, st[4]);
-        v.dbl.process (v.send.data(), oL, oR, n, st[0], st[1], st[2] > 0.5f, st[3], 1.2f * amt * amt * 0.5f * (retStart + retEnd) * og);
+        if ((int) v.outL.size() < n) { v.outL.resize ((size_t) n); v.outR.resize ((size_t) n); }
+        std::fill (v.outL.begin(), v.outL.begin() + n, 0.0f); std::fill (v.outR.begin(), v.outR.begin() + n, 0.0f);
+        v.dbl.process (v.send.data(), v.outL.data(), v.outR.data(), n, st[0], st[1], st[2] > 0.5f, st[3], 1.2f * amt * amt);
+        if (v.eqOn) v.weq.set (v.eqSet, rate);
+        for (int i = 0; i < n; ++i)
+        {
+            float l = v.outL[(size_t) i], r = v.outR[(size_t) i];
+            if (v.eqOn) { l = v.weq.process (0, l); r = v.weq.process (1, r); }
+            const float k = ret (i) * og;
+            oL[i] += l * k; oR[i] += r * k;
+        }
     }
 }
 

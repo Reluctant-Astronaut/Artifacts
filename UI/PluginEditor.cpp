@@ -3802,7 +3802,11 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         };
         for (auto* k : { bias, tone, drift, flutter, wear, sag, vMix, hum, glue }) k->marks.clear();
         vType->name = "Type"; vType->stepLabels = { "TAPE", "PING-PONG" };
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { const auto pg = juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", ""); sp->setWordsPage (pg == "throw" ? 0 : pg == "double" ? 3 : 1); } });
+        plateArea.addChildComponent (eqPresetHit);
+        eqPresetHit.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        eqPresetHit.setTooltip ("EQ presets: a starting point for the three bands");
+        eqPresetHit.onClick = [this] { chooseEqPreset(); };
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { const auto pg = juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", ""); sp->setWordsPage (pg == "throw" ? 0 : pg == "double" ? 3 : pg == "eq" ? 2 : 1); } });
         irWindow.setVisible (false);
         plateArea.addAndMakeVisible (wordsWindow);
         plateArea.addAndMakeVisible (applyKeys);
@@ -4043,13 +4047,14 @@ std::vector<float> ArtifactsEditor::wordsKnobValues (int effect) const
     if (effect == DualityParams::echoFx) add (DualityParams::echoSet, DualityParams::numEcho);
     if (effect == DualityParams::throwFx) add (DualityParams::throwSet, DualityParams::numThrow);
     if (effect == DualityParams::doubleFx) add (DualityParams::doubleSet, DualityParams::numDouble);
+    if (effect == DualityParams::eqFx) add (DualityParams::eqSet, DualityParams::numEq);
     return v;
 }
 
 void ArtifactsEditor::syncWordSettings()
 {
     using namespace DualityParams;
-    if (mockVariant != 3 || ! wordsWindow.live || (wordsPage != throwFx && wordsPage != echoFx && wordsPage != doubleFx))
+    if (mockVariant != 3 || ! wordsWindow.live || (wordsPage != throwFx && wordsPage != echoFx && wordsPage != doubleFx && wordsPage != eqFx))
     {
         wordsKnobKey.clear();
         if (wordsWindow.knobsFor.isNotEmpty()) { wordsWindow.knobsFor.clear(); wordsWindow.repaint(); }
@@ -4058,7 +4063,7 @@ void ArtifactsEditor::syncWordSettings()
     {   // say which words the knobs are setting
         juce::StringArray names;
         for (auto& w : wordsWindow.view.words) if (w.selected && (w.effects >> wordsPage & 1)) names.add (w.text.toUpperCase());
-        const juce::String page = wordsPage == echoFx ? "ECHO" : wordsPage == doubleFx ? "DOUBLE" : "SPACE";
+        const juce::String page = wordsPage == echoFx ? "ECHO" : wordsPage == doubleFx ? "DOUBLE" : wordsPage == eqFx ? "EQ" : "SPACE";
         juce::String t = page + " KNOBS: " + (names.isEmpty() ? juce::String ("THE NEXT WORDS YOU GIVE " + page)
                                                               : names.size() <= 3 ? names.joinIntoString (", ") : names[0] + " AND " + juce::String (names.size() - 1) + " MORE");
         if (t != wordsWindow.knobsFor) { wordsWindow.knobsFor = t; wordsWindow.repaint(); }
@@ -4073,9 +4078,9 @@ void ArtifactsEditor::syncWordSettings()
         wordsKnobKey = key;
         if (firstWord != nullptr)   // the knobs show the (first) selected word's own settings
         {
-            const auto* ids = wordsPage == echoFx ? echoSet : wordsPage == doubleFx ? doubleSet : throwSet;
-            const int count = wordsPage == echoFx ? numEcho : wordsPage == doubleFx ? numDouble : numThrow;
-            const auto& src = wordsPage == echoFx ? firstWord->echoSet : wordsPage == doubleFx ? firstWord->doubleSet : firstWord->throwSet;
+            const auto* ids = wordsPage == echoFx ? echoSet : wordsPage == doubleFx ? doubleSet : wordsPage == eqFx ? eqSet : throwSet;
+            const int count = wordsPage == echoFx ? numEcho : wordsPage == doubleFx ? numDouble : wordsPage == eqFx ? numEq : numThrow;
+            const auto& src = wordsPage == echoFx ? firstWord->echoSet : wordsPage == doubleFx ? firstWord->doubleSet : wordsPage == eqFx ? firstWord->eqSet : firstWord->throwSet;
             for (int i = 0; i < count; ++i)
                 if (auto* p = proc.apvts.getParameter (sharedIDs[ids[i]]))
                 {
@@ -4098,17 +4103,39 @@ void ArtifactsEditor::syncWordSettings()
     }
 }
 
+void ArtifactsEditor::chooseEqPreset()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("EQ presets");
+    int now = -1;
+    if (auto* v = proc.apvts.getRawParameterValue ("qpreset")) now = juce::roundToInt (v->load());
+    for (int i = 0; i < DualityParams::numEqPresets; ++i) m.addItem (1 + i, DualityParams::eqPresets[i].name, true, i == now);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&eqPresetHit), [safe = juce::Component::SafePointer<ArtifactsEditor> (this)] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        const auto& pr = DualityParams::eqPresets[r - 1];
+        for (int i = 0; i < DualityParams::numEq; ++i)
+            if (auto* p = safe->proc.apvts.getParameter (DualityParams::sharedIDs[DualityParams::eqSet[i]]))
+            { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (pr.v[i])); p->endChangeGesture(); }
+        safe->setWordsPage (DualityParams::eqFx);   // (the title shows the preset)
+    });
+}
+
 juce::String ArtifactsEditor::wordsPageTitle() const
 {
     static const char* names[] = { "Space", "Echo", "EQ", "Double", "", "" };
-    return juce::String::fromUTF8 ("Words \xc2\xb7 ") + names[juce::jlimit (0, 5, wordsPage)];
+    auto t = juce::String::fromUTF8 ("Words \xc2\xb7 ") + names[juce::jlimit (0, 5, wordsPage)];
+    if (wordsPage == DualityParams::eqFx)   // and the preset it started from
+        if (auto* v = proc.apvts.getRawParameterValue ("qpreset"))
+            t << juce::String::fromUTF8 (" \xc2\xb7 ") << DualityParams::eqPresets[juce::jlimit (0, DualityParams::numEqPresets - 1, juce::roundToInt (v->load()))].name;
+    return t;
 }
 
 void ArtifactsEditor::setWordsPage (int k)
 {
     if (mockVariant != 3) return;
     wordsPage = juce::jlimit (0, 5, k);
-    throwPage = wordsPage == 0;
+    throwPage = wordsPage == 0 || wordsPage == DualityParams::eqFx;   // (Space and EQ: Size / Low Freq bottom left, no Type)
     applyKeys.edit = wordsPage; applyKeys.repaint();
     if (auto* v = proc.apvts.getRawParameterValue ("esync")) wordsSync = v->load() > 0.5f;
     auto show = [] (Knob* kn, bool on) { kn->slider.setVisible (on); kn->readout.setVisible (on); kn->printed = on; };
@@ -4117,6 +4144,15 @@ void ArtifactsEditor::setWordsPage (int k)
         vDrive->name = "Decay"; bias->name = "Pre-delay"; wear->name = "Size"; sag->name = "Tone"; vMix->name = "Amount";
         show (vType, false); show (wear, true);
         noiseSwitch.setTooltip ("Freeze: the bloom's tail hangs on");
+    }
+    show (tSat, wordsPage == DualityParams::eqFx);
+    vDrive->slider.getProperties().set ("brass", wordsPage != DualityParams::eqFx);   // (the EQ's three gains look alike)
+    tSat->slider.getProperties().set ("brass", false);
+    eqPresetHit.setVisible (wordsPage == DualityParams::eqFx);
+    if (wordsPage == DualityParams::eqFx)
+    {
+        tSat->name = "Low"; vDrive->name = "Mid"; bias->name = "High"; wear->name = "Low Freq"; sag->name = "Mid Freq"; vMix->name = "High Freq";
+        show (vType, false); show (wear, true);
     }
     else if (wordsPage == DualityParams::doubleFx)
     {
@@ -4132,7 +4168,7 @@ void ArtifactsEditor::setWordsPage (int k)
         noiseSwitch.setTooltip (wordsPage == 1 ? "Sync: echo time in note values from the song's tempo" : "This effect's settings arrive with it");
     }
     noiseSwitch.setVisible (wordsPage <= 1); noiseLamp.setVisible (wordsPage <= 1);   // (Sync for Echo, Freeze for Space)
-    for (auto* kn : { vDrive, bias, sag, vType, vMix, wear })
+    for (auto* kn : { vDrive, bias, sag, vType, vMix, wear, tSat })
     {
         kn->attachment.reset();
         kn->slider.onValueChange = nullptr;
@@ -4170,9 +4206,12 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
     }
     if (mockVariant == 3)   // Duality's Words knobs: the settings of the effect on the page
     {
-        const bool wordsSlot = slot == "vdrive" || slot == "bias" || slot == "sag" || slot == "vtype" || slot == "vmix" || slot == "wear" || slot == "noiseon";
+        const bool wordsSlot = slot == "vdrive" || slot == "bias" || slot == "sag" || slot == "vtype" || slot == "vmix" || slot == "wear" || slot == "noiseon" || slot == "tsat";
         if (wordsSlot)
         {
+            if (wordsPage == DualityParams::eqFx)
+                return slot == "tsat" ? "qlowg" : slot == "vdrive" ? "qmidg" : slot == "bias" ? "qhighg" : slot == "wear" ? "qlowf"
+                     : slot == "sag" ? "qmidf" : slot == "vmix" ? "qhighf" : "";
             if (wordsPage == 1)
                 return slot == "vdrive" ? (wordsSync ? "enote" : "etime") : slot == "bias" ? "efb" : slot == "sag" ? "etone"
                      : slot == "vtype" ? "etype" : slot == "vmix" ? "eamt" : slot == "noiseon" ? "esync" : "";
@@ -4330,7 +4369,7 @@ void ArtifactsEditor::timerCallback()
         const int persp = juce::roundToInt (paramValue ("xfmr", 1.0f));   // 0 Object (algorithmic), 1 Kensho (both), 2 Subject (impulse response)
         cOn = persp <= 1; tOn = persp >= 1;
         for (auto* k : { cDrive, hum, glue, tone, drift, flutter }) k->slider.setEnabled (cOn);
-        for (auto* k : { vDrive, bias, sag, vType, vMix, wear }) k->slider.setEnabled (tOn && hasParam (k->slider.getName()));   // the words' settings arrive with ARA
+        for (auto* k : { vDrive, bias, sag, vType, vMix, wear, tSat }) k->slider.setEnabled (tOn && hasParam (k->slider.getName()));   // the words' settings arrive with ARA
         consoleLamp.setGlow (cOn ? 1.0f : 0.0f);
         tapeLamp.setGlow (tOn ? 1.0f : 0.0f);
         {   // Sync (Echo) / Freeze (Throw)
@@ -4666,6 +4705,8 @@ void ArtifactsEditor::layoutPanel()
         const auto ir = addSection (wordsPageTitle(), 3, wcw, &tapeLamp);
         placeKnob (*vDrive, 1, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
         placeKnob (throwPage ? *wear : *vType, 0, 1, ir, wcw); placeKnob (*sag, 1, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
+        placeKnob (*tSat, 0, 0, ir, wcw);   // (the EQ page's Low; hidden on the others)
+        eqPresetHit.setBounds (ir.x + (3 * wcw) / 2 - 170, bracketY - 16, 340, 32);
         {   // SYNC: lamp and lever, beside Time
             const int sx = ir.x + wcw / 2, sy = row1Y + knobSize / 2 - 4;
             noiseLamp.setBounds (sx - 24 - 6 - 4, sy - 24, 48, 48);

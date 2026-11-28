@@ -323,6 +323,13 @@ private:
     int wordsTick = 0;
     bool previewLive = false;
     ApplyKeys applyKeys;
+    struct ClickArea : juce::Component, juce::SettableTooltipClient
+    {
+        std::function<void()> onClick;
+        void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
+    };
+    ClickArea eqPresetHit;   // Duality's EQ page: the section's name opens the presets
+    void chooseEqPreset();
     DrumWindow dTime { juce::StringArray { "375 MS" } }, dDiv { juce::StringArray { "1/8" } }, dFeel { juce::StringArray { "DOTTED" } },
                dPat { juce::StringArray { "SCATTER" } }, dPitch { juce::StringArray { "+7 ST" } };
     ToggleSwitch meterSwitch;
