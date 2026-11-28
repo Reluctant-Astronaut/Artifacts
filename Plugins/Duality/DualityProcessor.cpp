@@ -72,7 +72,7 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "enote", 1 }, "Echo Note", notes, 5));
     }
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "efb", 1 }, "Echo Feedback", NormalisableRange<float> (0.0f, 0.95f, 0.001f), 0.35f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Digital", "Ping-Pong", "Analog" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Mosaic" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "etone", 1 }, "Echo Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), -0.3f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eamt", 1 }, "Echo Amount", unit, 0.5f, pct));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "tfreeze", 1 }, "Bloom Freeze", StringArray { "Off", "On" }, 0));
@@ -471,11 +471,13 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         }
     }
 
-    // Echo: a delay in note values of the song's tempo (Sync) or in ms, in one of four characters:
+    // Echo: a delay in note values of the song's tempo (Sync) or in ms, in one of three characters:
     //   Tape      - each repeat darker and rounder (saturating), wow and flutter, it bends when its time moves
-    //   Digital   - clean and exact, full range
-    //   Ping-Pong - clean, the repeats cross from side to side (on a stereo track)
-    //   Analog    - a bucket-brigade delay: dark, gritty, with a chorus-like shimmer in its repeats
+    //   Ping-Pong - the repeats cross from side to side, one side bright and one dark (so on a mono track too they
+    //               alternate, in colour)
+    //   Mosaic    - the echo, and pieces of the word cut from it and played back again: mostly as sung, some
+    //               reversed, now and then an octave away or a fifth up, scattered in time and across the stereo
+    //               field, through a filter that drifts; the echo goes round with Feedback, the pieces keep coming
     // Tone tilts every repeat darker or brighter on top. Ducked under the voice: the repeats speak in its gaps.
     const double bpm = jlimit (20.0, 400.0, blockPos.getBpm().orFallback (120.0));
     const float echoDuck = Decibels::decibelsToGain (-7.0f);
@@ -484,51 +486,114 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         if (! v.used) continue;
         auto& echo = v.echo;
         const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
-        const int type = jlimit (0, 3, roundToInt (st[4]));
-        const bool tape = type == 0, analog = type == 3, pingPong = type == 2;
+        const int type = jlimit (0, 2, roundToInt (st[4]));
+        const bool tape = type == 0, pingPong = type == 1, mosaic = type == 2;
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
         const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
-        const float target = (float) jlimit (16.0, (double) echo.l.size() - 8.0, seconds * rate);
+        const float target = (float) jlimit (16.0, (double) echo.l.size() * 0.4, seconds * rate);
         if (echo.time <= 0.0f) echo.time = target;
         const float glide = tape ? 1.0f - std::exp (-1.0f / (0.25f * (float) rate)) : 1.0f - std::exp (-1.0f / (0.02f * (float) rate));
         const float fb = jlimit (0.0f, 0.95f, st[3]);
         float lpHz, hpHz; tone (st[5], lpHz, hpHz);
-        if (tape)   { lpHz = jmin (lpHz, 3200.0f); hpHz = jmax (hpHz, 160.0f); }
-        if (analog) { lpHz = jmin (lpHz, 2400.0f); hpHz = jmax (hpHz, 110.0f); }
-        const float lc = coef (lpHz), hc = coef (hpHz);
-        const float drive = tape ? 2.2f : analog ? 1.6f : 0.0f;
+        if (tape) { lpHz = jmin (lpHz, 3200.0f); hpHz = jmax (hpHz, 160.0f); }
+        const float lc = coef (lpHz), hc = coef (hpHz), darkC = coef (jmin (lpHz, 2200.0f));
         const float amt = jlimit (0.0f, 1.0f, st[6]);
         const float wowInc = (float) (MathConstants<double>::twoPi * 0.5 / rate), wowDepth = (float) (0.0007 * rate);
         const float flutInc = (float) (MathConstants<double>::twoPi * 6.3 / rate), flutDepth = (float) (0.00009 * rate);
-        const float choInc = (float) (MathConstants<double>::twoPi * 0.9 / rate), choDepth = (float) (0.0011 * rate);
         const int size = (int) echo.l.size();
-        const bool coloured = tape || analog;
         auto wrap = [] (float& ph, float inc) { ph += inc; if (ph > MathConstants<float>::twoPi) ph -= MathConstants<float>::twoPi; };
+        const float level = (tape ? 1.4f : mosaic ? 1.6f : 1.1f) * amt * amt;   // (Amount on a curve, as the Bloom's)
         for (int i = 0; i < n; ++i)
         {
             echo.time += glide * (target - echo.time);
-            float dl = echo.time, dr = echo.time;
-            if (tape)   { wrap (echo.wow, wowInc); wrap (echo.flutter, flutInc); const float m = wowDepth * std::sin (echo.wow) + flutDepth * std::sin (echo.flutter); dl += m; dr += m; }
-            if (analog) { wrap (echo.chorus, choInc); dl += choDepth * std::sin (echo.chorus); dr += choDepth * std::cos (echo.chorus); }
-            const float yl = echo.read (echo.l, dl), yr = echo.read (echo.r, dr);
-            // the repeats' colour, in the feedback: each one passes the tone (and the tape, or the chips) again
-            float f[2] = { yl, yr };
-            for (int c = 0; c < 2; ++c)
-            {
-                echo.lp[c] += lc * (f[c] - echo.lp[c]); f[c] = echo.lp[c];
-                echo.hp[c] += hc * (f[c] - echo.hp[c]); f[c] -= echo.hp[c];
-                if (drive > 0.0f) f[c] = std::tanh (drive * f[c]) / drive;
-            }
+            float d = echo.time;
+            if (tape) { wrap (echo.wow, wowInc); wrap (echo.flutter, flutInc); d += wowDepth * std::sin (echo.wow) + flutDepth * std::sin (echo.flutter); }
+            const float yl = echo.read (echo.l, d), yr = echo.read (echo.r, d);
             float x = v.send[(size_t) i];
-            if (drive > 0.0f) x = std::tanh (drive * 0.7f * x) / (drive * 0.7f);   // (the first repeat is coloured too)
-            if (pingPong) { echo.l[(size_t) echo.w] = x + fb * f[1]; echo.r[(size_t) echo.w] = fb * f[0]; }
-            else          { echo.l[(size_t) echo.w] = x + fb * f[0]; echo.r[(size_t) echo.w] = x + fb * f[1]; }
+            float outL = 0, outR = 0;
+            if (tape)
+            {
+                float f[2] = { yl, yr };
+                for (int c = 0; c < 2; ++c)
+                {
+                    echo.lp[c] += lc * (f[c] - echo.lp[c]); f[c] = echo.lp[c];
+                    echo.hp[c] += hc * (f[c] - echo.hp[c]); f[c] -= echo.hp[c];
+                    f[c] = std::tanh (2.2f * f[c]) / 2.2f;
+                }
+                x = std::tanh (1.54f * x) / 1.54f;   // (the first repeat is coloured too)
+                echo.l[(size_t) echo.w] = x + fb * f[0]; echo.r[(size_t) echo.w] = x + fb * f[1];
+                outL = f[0]; outR = f[1];
+            }
+            else if (pingPong)
+            {
+                // left: the tone as set; right: darker. Each repeat crosses over
+                echo.lp[0] += lc * (yl - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
+                echo.lp[1] += darkC * (yr - echo.lp[1]); echo.hp[1] += hc * (echo.lp[1] - echo.hp[1]);
+                const float fl = echo.lp[0] - echo.hp[0], fr = echo.lp[1] - echo.hp[1];
+                echo.l[(size_t) echo.w] = x + fb * fr; echo.r[(size_t) echo.w] = fb * fl;
+                outL = fl; outR = fr;
+            }
+            else   // Mosaic
+            {
+                // the echo itself, quietly (so it starts as an echo), and the grains taken from it
+                echo.lp[0] += lc * (yl - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
+                const float plain = echo.lp[0] - echo.hp[0];
+                if (--echo.spawnIn <= 0.0f)
+                {
+                    for (auto& g : echo.grains)
+                        if (! g.on)
+                        {
+                            auto& R = echo.rng;
+                            // pieces of the word itself, long enough to hear what was sung: mostly as sung, some
+                            // reversed, now and then an octave away or a fifth up
+                            const float pick = R.nextFloat();
+                            g.rate = pick < 0.55f ? 1.0f : pick < 0.78f ? -1.0f : pick < 0.88f ? 0.5f : pick < 0.95f ? 2.0f : 1.5f;
+                            g.length = (0.15f + 0.35f * R.nextFloat()) * (float) rate;
+                            const float need = g.rate > 1.0f ? (g.rate - 1.0f) * g.length + 8.0f : 8.0f;   // (a faster grain catches up)
+                            g.delay = jmax (need, target * (1.0f + 2.0f * R.nextFloat()));
+                            g.age = 0;
+                            const float pan = R.nextFloat();
+                            g.gl = std::cos (pan * MathConstants<float>::halfPi) * (0.6f + 0.4f * R.nextFloat());
+                            g.gr = std::sin (pan * MathConstants<float>::halfPi) * (0.6f + 0.4f * R.nextFloat());
+                            g.on = true;
+                            break;
+                        }
+                    echo.spawnIn = target * (0.5f + 0.7f * echo.rng.nextFloat());
+                }
+                float gl = 0, gr = 0;
+                for (auto& g : echo.grains)
+                {
+                    if (! g.on) continue;
+                    // (a flat window with short fades: a fragment of a word, not a swell)
+                    const float ph = g.age / g.length, edge = 0.12f;
+                    const float win = ph < edge ? 0.5f - 0.5f * std::cos (MathConstants<float>::pi * ph / edge)
+                                    : ph > 1.0f - edge ? 0.5f - 0.5f * std::cos (MathConstants<float>::pi * (1.0f - ph) / edge) : 1.0f;
+                    const float dd = jlimit (2.0f, (float) size - 4.0f, g.delay);
+                    const float s0 = echo.read (echo.l, dd);
+                    gl += s0 * win * g.gl; gr += s0 * win * g.gr;
+                    g.delay += 1.0f - g.rate;   // (the write head moves on one sample; the grain reads at its own rate)
+                    if (++g.age >= g.length) g.on = false;
+                }
+                // the filter drifts: a new place every half second or so, glided to
+                if (--echo.driftIn <= 0)
+                {
+                    echo.cutoffTarget = jlimit (500.0f, jmin (lpHz, 9000.0f), 600.0f * std::pow (2.0f, echo.rng.nextFloat() * 4.0f));
+                    echo.driftIn = (int) (rate * (0.3 + 0.6 * echo.rng.nextFloat()));
+                }
+                echo.cutoff += 0.0002f * (echo.cutoffTarget - echo.cutoff);
+                const float gc = coef (echo.cutoff);
+                echo.glp[0] += gc * (gl - echo.glp[0]); echo.glp[1] += gc * (gr - echo.glp[1]);
+                outL = 0.6f * plain + 0.8f * echo.glp[0];
+                outR = 0.6f * plain + 0.8f * echo.glp[1];
+                // what goes round: the echo, with only a little of the fragments (more of them and the loop starts to ring)
+                const float back = std::tanh (plain + 0.25f * (echo.glp[0] + echo.glp[1]));
+                echo.l[(size_t) echo.w] = x + fb * back; echo.r[(size_t) echo.w] = echo.l[(size_t) echo.w];
+            }
             if (++echo.w >= size) echo.w = 0;
-            // (Tape and Analog: what is heard is what goes round, so even the first repeat has their colour)
             const float duck = echoDuck + (1.0f - echoDuck) * fxDuck[(size_t) i];
-            const float k = (coloured ? 1.4f : 1.0f) * amt * amt * ret (i) * og * duck;   // (Amount on a curve, as the Bloom's)
-            oL[i] += (coloured ? f[0] : yl) * k;
-            oR[i] += (coloured ? f[1] : yr) * k;
+            const float k = level * ret (i) * og * duck;
+            oL[i] += outL * k;
+            oR[i] += outR * k;
         }
     }
 }
