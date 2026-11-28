@@ -1,4 +1,5 @@
 #include "DualityProcessor.h"
+#include <juce_audio_formats/juce_audio_formats.h>
 #include "PluginEditor.h"
 
 using namespace juce;
@@ -84,6 +85,13 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ttone", 1 }, "Space Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Space Amount", unit, 0.5f, pct));
+    // Swell: the reversed reverb rising into the word
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "slength", 1 }, "Swell Length", skewed (0.3f, 4.0f, 1.2f), 1.5f, AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ssource", 1 }, "Swell Source", skewed (0.1f, 0.8f, 0.3f), 0.35f, AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ssize", 1 }, "Swell Size", NormalisableRange<float> (0.6f, 1.4f, 0.001f), 1.2f,
+        AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "stone", 1 }, "Swell Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "samt", 1 }, "Swell Amount", unit, 0.6f, pct));
 
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", unit, 0.25f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output",
@@ -262,6 +270,25 @@ void DualityProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     if (wordsBound) wordReturns (buffer, n);
 }
 
+// a swell laid in front of its word t0 (the recording's time): into this block's [first, last), whose sample `first` is
+// at the recording's time tFirst
+void DualityProcessor::laySwell (const DualitySwell::Rendered& sw, double t0, float amount, double tFirst, int first, int last)
+{
+    const float amt = jlimit (0.0f, 1.0f, amount), k = amt * amt * 1.2f;
+    const int end = (int) sw.l.size() - 1;
+    if (k <= 0.0f || end < 1) return;
+    const double sStart = t0 - (double) sw.wordAt / sw.rate;
+    for (int i = first; i < last; ++i)
+    {
+        const double pos = (tFirst + (double) (i - first) / fxSampleRate - sStart) * sw.rate;
+        if (pos < 0.0 || pos >= (double) end) continue;
+        const int i0 = (int) pos; const float f = (float) (pos - i0);
+        swellL[(size_t) i] += k * (sw.l[(size_t) i0] + f * (sw.l[(size_t) i0 + 1] - sw.l[(size_t) i0]));
+        swellR[(size_t) i] += k * (sw.r[(size_t) i0] + f * (sw.r[(size_t) i0 + 1] - sw.r[(size_t) i0]));
+        swellAny = true;
+    }
+}
+
 //==============================================================================
 // The words' effects. Each marked word feeds its effects while it is sung (with a breath before and after, so its
 // consonants are in), each in a voice of its own with the word's own settings: Throw into a plate, Echo into a delay;
@@ -279,6 +306,8 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
         if ((int) v.send.size() < n) v.send.resize ((size_t) n, 0.0f);
         std::fill (v.send.begin(), v.send.begin() + n, 0.0f);
     }
+    if ((int) swellL.size() < n) { swellL.resize ((size_t) n); swellR.resize ((size_t) n); }
+    if (swellAny) { std::fill (swellL.begin(), swellL.begin() + n, 0.0f); std::fill (swellR.begin(), swellR.begin() + n, 0.0f); swellAny = false; }
    #if JucePlugin_Enable_ARA
     auto* renderer = getPlaybackRenderer<DualityARA::PlaybackRenderer>();
     if (renderer != nullptr && araDoc != nullptr && blockPos.getIsPlaying() && testGates < 0)
@@ -317,6 +346,18 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
                     v.set = m->echo; v.used = true;
                 }
             }
+           #if DUALITY_WORDS
+            // the swells: rendered ahead, each laid in front of its word (it begins before the word does)
+            for (auto& mk : *marks)
+            {
+                if (mk.swell == nullptr || ! (mk.effects >> swellFx & 1)) continue;
+                const auto& sw = *mk.swell;
+                const double sStart = mk.t0 - (double) sw.wordAt / sw.rate, sEnd = sStart + (double) sw.l.size() / sw.rate;
+                if (sEnd < tFirst || sStart > tLast || sw.l.size() < 2) continue;
+                laySwell (sw, mk.t0, mk.swl[4], (double) (block.getStart() - onTimeline.getStart()) / rate + startInSource,
+                          (int) (block.getStart() - s0), (int) (block.getEnd() - s0));
+            }
+           #endif
         }
     }
    #endif
@@ -338,6 +379,32 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
                 std::fill (e.send.begin() + a, e.send.begin() + b, 1.0f); e.used = true;
             }
         };
+        if (std::any_of (testMarks.begin(), testMarks.end(), [] (const TestMark& m) { return (m.effects >> swellFx & 1) != 0; }))
+        {   // (the swells, made from the file DUALITY_TEST_SWELL_WAV is given, as the document makes them from the recording)
+            if (testSwells.empty())
+            {
+                AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<AudioFormatReader> r (fm.createReaderFor (File (SystemStats::getEnvironmentVariable ("DUALITY_TEST_SWELL_WAV", ""))));
+                for (auto& m : testMarks)
+                {
+                    std::shared_ptr<const DualitySwell::Rendered> made;
+                    if (r != nullptr && (m.effects >> swellFx & 1))
+                    {
+                        DualitySwell::Settings st; st.length = P (slength); st.source = P (ssource); st.size = P (ssize); st.tone = P (stone);
+                        const int64 from = (int64) (m.t0 * r->sampleRate);
+                        const int len = (int) jmin (r->lengthInSamples - from, (int64) ((jmax ((double) st.source, jmin (1.5, m.t1 - m.t0) + 0.15)) * r->sampleRate));
+                        AudioBuffer<float> part ((int) r->numChannels, len); r->read (&part, 0, len, from, true, true);
+                        std::vector<float> mono ((size_t) len, 0.0f);
+                        for (int c = 0; c < part.getNumChannels(); ++c) for (int i = 0; i < len; ++i) mono[(size_t) i] += part.getSample (c, i) / (float) part.getNumChannels();
+                        auto x = std::make_shared<DualitySwell::Rendered> (DualitySwell::render (mono.data(), len, r->sampleRate, st));
+                        x->rate = r->sampleRate; made = x;
+                    }
+                    testSwells.push_back (made);
+                }
+            }
+            for (size_t i = 0; i < testMarks.size() && i < testSwells.size(); ++i)
+                if (testSwells[i] != nullptr) laySwell (*testSwells[i], testMarks[i].t0, P (samt), (double) testPos / fxSampleRate, 0, n);
+        }
         if (testMarks.empty()) feed (testGates, 0, n);
         else
             for (auto& m : testMarks)
@@ -425,6 +492,10 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
     for (int i = 0; i < n; ++i) retEnd += fade * ((on ? 1.0f : 0.0f) - retEnd);
     auto ret = [&] (int i) { return retStart + (retEnd - retStart) * (float) (i + 1) / (float) n; };
     fxRet = retEnd;
+
+    // Swell: already made (see wordSends), only to be heard, not ducked: it rises while the words before it are sung
+    if (swellAny)
+        for (int i = 0; i < n; ++i) { const float k = ret (i) * og; oL[i] += swellL[(size_t) i] * k; oR[i] += swellR[(size_t) i] * k; }
 
     // Throw: pre-delay, a softened "s", then its own hall (Size, Decay, or Freeze: a tail that hangs on; Tone: how fast
     // its highs die); ducked under the voice, so it blooms in the gap after the word
@@ -842,7 +913,7 @@ WordsView DualityProcessor::getWordsView()
             const auto& w = words.words[(size_t) i];
             if (w.t1 <= startInSource || w.t0 >= end) continue;
             WordsView::Word x; x.text = w.text; x.t0 = w.t0 - startInSource; x.t1 = w.t1 - startInSource;
-            x.confidence = w.confidence; x.selected = w.selected; x.id = i; x.effects = w.effects; x.echoSet = w.echo; x.throwSet = w.thr;
+            x.confidence = w.confidence; x.selected = w.selected; x.id = i; x.effects = w.effects; x.echoSet = w.echo; x.throwSet = w.thr; x.swellSet = w.swl;
             v.words.push_back (x);
         }
         {   // the effects' times, for their tails in the window

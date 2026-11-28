@@ -3,6 +3,7 @@
 #include "ArtifactsProcessor.h"
 #include "VocalPlate.h"
 #include "ThrowHall.h"
+#include "SwellRender.h"
 #include "DualityShared.h"
 #include "DualityARA.h"
 #include <mutex>
@@ -164,6 +165,10 @@ private:
     float fxRet = 0;
     // the voice ducks the effects: while it sings they step back, in its gaps they bloom
     std::vector<float> fxDuck;
+    std::vector<float> swellL, swellR;   // the swells of this block (rendered ahead, laid in place)
+    bool swellAny = false;
+    void laySwell (const DualitySwell::Rendered&, double t0, float amount, double tFirst, int first, int last);
+    std::vector<std::shared_ptr<const DualitySwell::Rendered>> testSwells;
     float duckEnvDb = -120.0f, duckPeakDb = -120.0f, duckNow = 1.0f;
     double fxSampleRate = 48000.0;
    #if JucePlugin_Enable_ARA

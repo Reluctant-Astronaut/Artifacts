@@ -118,7 +118,7 @@ bool DocumentController::doStoreObjectsToStream (ARAOutputStream& out, const ARA
             rows.push_back ({ m->getPersistentID(), x });
             break;
         }
-    bool ok = out.writeInt (4);   // format version (1: the settings only; 2: and the words; 3: and their effects; 4: and each word's settings)
+    bool ok = out.writeInt (5);   // format version (1: the settings only; 2: and the words; 3: and their effects; 4: and each word's settings; 5: and its Swell's)
     ok = ok && out.writeInt ((int) rows.size());
     for (auto& r : rows)
     {
@@ -149,6 +149,8 @@ bool DocumentController::doStoreObjectsToStream (ARAOutputStream& out, const ARA
             for (float f : wd.echo) ok = ok && out.writeFloat (f);
             for (float f : wd.thr)  ok = ok && out.writeFloat (f);
         }
+        for (auto& wd : h.second)
+            for (float f : wd.swl) ok = ok && out.writeFloat (f);
     }
    #else
     ok = ok && out.writeInt (0);
@@ -160,7 +162,7 @@ bool DocumentController::doRestoreObjectsFromStream (ARAInputStream& in, const A
 {
     if (in.getNumBytesRemaining() <= 0) return true;   // a project from before Duality kept anything
     const int version = in.readInt();
-    if (version < 1 || version > 4) return true;
+    if (version < 1 || version > 5) return true;
     const int count = in.readInt();
     std::unique_lock<std::mutex> l (settingsMutex);
     for (int i = 0; i < count && ! in.failed(); ++i)
@@ -213,9 +215,20 @@ bool DocumentController::doRestoreObjectsFromStream (ARAInputStream& in, const A
                     if (k < (int) ws.size()) { ws[(size_t) k].echo = e; ws[(size_t) k].thr = t; }
                    #endif
                 }
+            if (version >= 5)   // and each word's Swell settings
+                for (int k = 0; k < n && ! in.failed(); ++k)
+                {
+                    std::array<float, 8> sw {};
+                    for (auto& f : sw) f = in.readFloat();
+                   #if DUALITY_WORDS
+                    if (k < (int) ws.size()) ws[(size_t) k].swl = sw;
+                   #endif
+                }
            #if DUALITY_WORDS
             if (version < 4)   // a project from before: its words take the defaults
                 for (auto& wd : ws) { wd.echo = DualityParams::defaultEchoSettings(); wd.thr = DualityParams::defaultThrowSettings(); }
+            if (version < 5)
+                for (auto& wd : ws) wd.swl = DualityParams::defaultSwellSettings();
             if (auto* src = filter->getAudioSourceToRestoreStateWithID<ARAAudioSource> (id.toRawUTF8()))
             {
                 std::lock_guard<std::mutex> w (wordsMutex);
@@ -234,6 +247,7 @@ DocumentController::~DocumentController()
    #if DUALITY_WORDS
     stopping.store (true);
     if (listener != nullptr) listener->stopThread (10000);
+    if (swellMaker != nullptr) swellMaker->stopThread (10000);
    #endif
 }
 
@@ -429,7 +443,7 @@ void DocumentController::editWord (ARAAudioSource* src, int index, const String&
     for (auto& x : now)
     {
         const double d = (old.t1 - old.t0) * (x.text.length() + 1) / (double) chars;
-        x.t0 = t; x.t1 = t + d * (now.size() > 1 ? 0.94 : 1.0); x.confidence = 1.0f; x.selected = old.selected; x.effects = old.effects; x.echo = old.echo; x.thr = old.thr; t += d;
+        x.t0 = t; x.t1 = t + d * (now.size() > 1 ? 0.94 : 1.0); x.confidence = 1.0f; x.selected = old.selected; x.effects = old.effects; x.echo = old.echo; x.thr = old.thr; x.swl = old.swl; t += d;
     }
     ws.insert (ws.begin() + index, now.begin(), now.end());
     publishMarks (src->getPersistentID());
@@ -464,7 +478,7 @@ void DocumentController::placeLyrics (ARAAudioSource* src, const String& lyrics)
 }
 static void putSettings (DualityWords::Word& wd, int effect, const std::vector<float>& v)
 {
-    auto& dst = effect == DualityParams::echoFx ? wd.echo : wd.thr;
+    auto& dst = effect == DualityParams::echoFx ? wd.echo : effect == DualityParams::swellFx ? wd.swl : wd.thr;
     for (size_t i = 0; i < v.size() && i < dst.size(); ++i) dst[i] = v[i];
 }
 
@@ -493,7 +507,7 @@ void DocumentController::setWordSettings (ARAAudioSource* src, int effect, doubl
         // (a line in the log, so a knob that seems to do nothing can be traced)
         String vals; for (float v : settings) vals << String (v, 3) << " ";
         DualityWords::modelFile().getSiblingFile ("Duality words log.txt")
-            .appendText ((effect == DualityParams::echoFx ? "echo" : "bloom") + String (" settings -> ") + String (changed) + " words (" + which.trim() + "): " + vals + "\n");
+            .appendText ((effect == DualityParams::echoFx ? "echo" : effect == DualityParams::swellFx ? "swell" : "space") + String (" settings -> ") + String (changed) + " words (" + which.trim() + "): " + vals + "\n");
     }
     publishMarks (src->getPersistentID());
 }
@@ -514,6 +528,83 @@ void DocumentController::retimeWord (ARAAudioSource* src, int index, double t0, 
     publishMarks (src->getPersistentID());
 }
 
+// a word's swell: the one made with its settings if there is one; else the last one made for it (until the new one is
+// ready) and the new one asked for. (wordsMutex held)
+std::shared_ptr<const DualitySwell::Rendered> DocumentController::swellFor (const std::string& id, const DualityWords::Word& wd)
+{
+    const std::string word = id + "|" + std::to_string (std::llround (wd.t0 * 1000.0)) + "|" + std::to_string (std::llround (wd.t1 * 1000.0));
+    std::string key = word;
+    for (int i = 0; i < DualityParams::numSwell; ++i) key += "|" + std::to_string (std::llround (wd.swl[(size_t) i] * 1000.0));
+    auto it = swellByWord.find (word);
+    if (it != swellByWord.end() && it->second.first == key) return it->second.second;
+    auto q = swellQueued.find (word);
+    if ((q == swellQueued.end() || q->second != key) && MessageManager::existsAndIsCurrentThread())
+    {
+        ARAAudioSource* src = nullptr;
+        for (auto* s : getDocument()->getAudioSources<ARAAudioSource>()) if (s->getPersistentID() == id) src = s;
+        if (src != nullptr && src->isSampleAccessEnabled())
+        {
+            SwellJob j; j.id = id; j.word = word; j.key = key; j.t0 = wd.t0; j.t1 = wd.t1; j.s = wd.swl;
+            j.reader = std::make_shared<std::unique_ptr<AudioFormatReader>> (std::make_unique<ARAAudioSourceReader> (src));
+            j.sampleRate = src->getSampleRate(); j.length = src->getSampleCount(); j.channels = src->getChannelCount();
+            swellJobs.push_back (std::move (j));
+            swellQueued[word] = key;
+            if (swellMaker == nullptr)
+            {
+                swellMaker = std::make_unique<ListenerThread> ([this] (Thread& t) { makeSwells (t); });
+                swellMaker->startThread (Thread::Priority::low);
+            }
+            swellMaker->notify();
+        }
+    }
+    return it != swellByWord.end() ? it->second.second : nullptr;
+}
+
+void DocumentController::makeSwells (Thread& thread)
+{
+    while (! thread.threadShouldExit())
+    {
+        SwellJob job;
+        {
+            std::lock_guard<std::mutex> w (wordsMutex);
+            while (! swellJobs.empty())
+            {
+                job = swellJobs.front(); swellJobs.pop_front();
+                bool newer = false;   // (a knob still turning: only its latest setting is made)
+                for (auto& o : swellJobs) newer = newer || o.word == job.word;
+                if (! newer) break;
+                MessageManager::callAsync ([r = job.reader] { r->reset(); });
+                job = {};
+            }
+        }
+        if (job.reader == nullptr) { thread.wait (500); continue; }
+        // the word's opening (and up to 1.5 s of it, which the swell goes on under), from the recording
+        DualitySwell::Settings st;
+        st.length = job.s[0]; st.source = job.s[1]; st.size = job.s[2]; st.tone = job.s[3];
+        const juce::int64 from = jlimit ((juce::int64) 0, job.length, (juce::int64) (job.t0 * job.sampleRate));
+        const int len = (int) jmin (job.length - from, (juce::int64) (jmax ((double) st.source, jmin (1.5, job.t1 - job.t0) + 0.15) * job.sampleRate) + 1);
+        std::shared_ptr<const DualitySwell::Rendered> made;
+        if (len > 16 && *job.reader != nullptr)
+        {
+            AudioBuffer<float> part (jmax (1, job.channels), len);
+            if ((*job.reader)->read (&part, 0, len, from, true, true))
+            {
+                std::vector<float> mono ((size_t) len, 0.0f);
+                for (int c = 0; c < part.getNumChannels(); ++c)
+                    for (int i = 0; i < len; ++i) mono[(size_t) i] += part.getSample (c, i) / (float) part.getNumChannels();
+                auto r = std::make_shared<DualitySwell::Rendered> (DualitySwell::render (mono.data(), len, job.sampleRate, st));
+                r->rate = job.sampleRate;
+                made = std::move (r);
+            }
+        }
+        MessageManager::callAsync ([r = job.reader] { r->reset(); });
+        std::lock_guard<std::mutex> w (wordsMutex);
+        auto q = swellQueued.find (job.word);
+        if (q != swellQueued.end() && q->second == job.key) swellQueued.erase (q);
+        if (made != nullptr) { swellByWord[job.word] = { job.key, made }; publishMarks (job.id); }
+    }
+}
+
 void DocumentController::publishMarks (const std::string& id)
 {
     auto m = std::make_shared<Marks>();
@@ -522,7 +613,8 @@ void DocumentController::publishMarks (const std::string& id)
         for (auto& wd : it->second.words)
             if (wd.effects != 0)
             {
-                Mark mk; mk.t0 = wd.t0; mk.t1 = wd.t1; mk.effects = wd.effects; mk.echo = wd.echo; mk.thr = wd.thr;
+                Mark mk; mk.t0 = wd.t0; mk.t1 = wd.t1; mk.effects = wd.effects; mk.echo = wd.echo; mk.thr = wd.thr; mk.swl = wd.swl;
+                if (wd.effects >> DualityParams::swellFx & 1) mk.swell = swellFor (id, wd);
                 m->push_back (mk);
             }
     // each effect's words take its voices in turn: a word's tail rings on while the next ones start
