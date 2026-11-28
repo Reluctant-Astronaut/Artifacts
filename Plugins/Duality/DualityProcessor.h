@@ -3,7 +3,6 @@
 #include "ArtifactsProcessor.h"
 #include "VocalPlate.h"
 #include "ThrowHall.h"
-#include "MotionEcho.h"
 #include "DualityShared.h"
 #include "DualityARA.h"
 #include <mutex>
@@ -152,27 +151,19 @@ private:
         std::array<float, 8> set {};   // the settings of the word that fed it last
         bool used = false;              // (a voice no word has fed yet stays silent and costs nothing)
     };
-    // Motion: the word kept whole (captured as it is sung), then played back again and again, every repeat different:
-    // its own place in the rhythm, in the stereo field and in colour; now and then reversed or an octave up; the last
-    // ones slowing down like a tape machine stopping
     struct EchoVoice
     {
         Echo echo;
-        MotionEcho motion;
-        std::vector<float> open;    // its word's gate, before it carries the voice (1 while the word sounds)
-        float held = 0, hold = 1, swell = 1, swellAim = 1;   // Motion: how long its word has sounded; the cloud's step back under a held note
         std::vector<float> send;
         float env = 0;
         std::array<float, 8> set {};
         bool used = false;
     };
     std::array<ThrowVoice, DualityParams::voices> throwVoices;
-    void processMotion (EchoVoice&, juce::AudioBuffer<float>& out, int n, float retStart, float retEnd, float og, double bpm);
     std::array<EchoVoice, DualityParams::voices> echoVoices;
     float fxRet = 0;
     // the voice ducks the effects: while it sings they step back, in its gaps they bloom
     std::vector<float> fxDuck;
-    std::vector<float> motionL, motionR;
     float duckEnvDb = -120.0f, duckPeakDb = -120.0f, duckNow = 1.0f;
     double fxSampleRate = 48000.0;
    #if JucePlugin_Enable_ARA

@@ -72,18 +72,18 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "enote", 1 }, "Echo Note", notes, 5));
     }
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "efb", 1 }, "Echo Feedback", NormalisableRange<float> (0.0f, 0.95f, 0.001f), 0.35f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Motion" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "etone", 1 }, "Echo Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), -0.3f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eamt", 1 }, "Echo Amount", unit, 0.5f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "tfreeze", 1 }, "Bloom Freeze", StringArray { "Off", "On" }, 0));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tdecay", 1 }, "Bloom Decay", skewed (0.5f, 20.0f, 4.0f), 4.5f,
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "tfreeze", 1 }, "Space Freeze", StringArray { "Off", "On" }, 0));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tdecay", 1 }, "Space Decay", skewed (0.5f, 20.0f, 4.0f), 4.5f,
         AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " s"; })));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tpre", 1 }, "Bloom Pre-delay", skewed (0.0f, 250.0f, 50.0f), 20.0f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tpre", 1 }, "Space Pre-delay", skewed (0.0f, 250.0f, 50.0f), 20.0f,
         AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tsize", 1 }, "Bloom Size", NormalisableRange<float> (0.6f, 1.4f, 0.001f), 1.3f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tsize", 1 }, "Space Size", NormalisableRange<float> (0.6f, 1.4f, 0.001f), 1.3f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ttone", 1 }, "Bloom Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Bloom Amount", unit, 0.5f, pct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ttone", 1 }, "Space Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Space Amount", unit, 0.5f, pct));
 
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", unit, 0.25f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output",
@@ -177,13 +177,11 @@ void DualityProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& v : echoVoices)
     {
         v.echo.prepare ((int) (4.5 * sampleRate));
-        v.motion.prepare (sampleRate);
         v.send.assign ((size_t) samplesPerBlock, 0.0f);
         v.env = 0; v.used = false;
     }
     fxRet = 0;
     fxDuck.assign ((size_t) samplesPerBlock, 1.0f);
-    motionL.assign ((size_t) samplesPerBlock, 0.0f); motionR.assign ((size_t) samplesPerBlock, 0.0f);
     duckEnvDb = duckPeakDb = -120.0f; duckNow = 1.0f;
     setLatencySamples (0);
 }
@@ -378,17 +376,10 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
         }
     }
     for (auto& v : throwVoices) if (v.used) gate (v.send, v.env);
-    for (auto& v : echoVoices)
-        if (v.used)
-        {
-            if ((int) v.open.size() < n) v.open.resize ((size_t) n);
-            std::copy (v.send.begin(), v.send.begin() + n, v.open.begin());
-            gate (v.send, v.env);
-        }
+    for (auto& v : echoVoices)  if (v.used) gate (v.send, v.env);
 
     // the duck: how close the voice is to its own recent loudness (0 dB under: fully ducked; 20 dB under: free)
     if ((int) fxDuck.size() < n) fxDuck.resize ((size_t) n, 1.0f);
-    if ((int) motionL.size() < n) { motionL.resize ((size_t) n); motionR.resize ((size_t) n); }
     const float envA = std::exp (-1.0f / (0.005f * (float) fxSampleRate)), envR = std::exp (-1.0f / (0.120f * (float) fxSampleRate));
     const float peakR = std::exp (-1.0f / (3.0f * (float) fxSampleRate));
     const float gA = 1.0f - std::exp (-1.0f / (0.030f * (float) fxSampleRate)), gR = 1.0f - std::exp (-1.0f / (0.300f * (float) fxSampleRate));
@@ -463,7 +454,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         const float lc = coef (jmin ((float) rate * 0.45f, 12000.0f)), hc = coef (120.0f);
         // Amount: on a curve (half way = a quarter of the level), so the useful settings get most of the knob
         const float amtBloom = jlimit (0.0f, 1.0f, st[5]);
-        const float g = amtBloom * amtBloom * 0.45f;
+        const float g = amtBloom * amtBloom * 1.0f;
         for (int i = 0; i < n; ++i)
         {
             float x[2] = { v.outL[(size_t) i], v.outR[(size_t) i] };
@@ -484,8 +475,6 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
     //   Tape      - each repeat darker and rounder (saturating), wow and flutter, it bends when its time moves
     //   Ping-Pong - the repeats cross from side to side, one side bright and one dark (so on a mono track too they
     //               alternate, in colour)
-    //   Motion    - a cloud of echoes blooming out of the word: eight taps whose levels, places in the stereo
-    //               field, colours and room keep changing at random; smeared more on every pass (MotionEcho.h)
     // Tone tilts every repeat darker or brighter on top. Ducked under the voice: the repeats speak in its gaps.
     const double bpm = jlimit (20.0, 400.0, blockPos.getBpm().orFallback (120.0));
     const float echoDuck = Decibels::decibelsToGain (-7.0f);
@@ -494,9 +483,8 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         if (! v.used) continue;
         auto& echo = v.echo;
         const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
-        const int type = jlimit (0, 2, roundToInt (st[4]));
+        const int type = jlimit (0, 1, roundToInt (st[4]));   // (a word set to the old third type plays as Ping-Pong)
         const bool tape = type == 0, pingPong = type == 1, mosaic = false;
-        if (type == 2) { processMotion (v, out, n, retStart, retEnd, og, bpm); continue; }
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
         const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
         const float target = (float) jlimit (16.0, (double) echo.l.size() * 0.4, seconds * rate);
@@ -604,44 +592,6 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
             oL[i] += outL * k;
             oR[i] += outR * k;
         }
-    }
-}
-
-// Motion (see MotionEcho.h): a cloud of echoes blooming out of the word
-void DualityProcessor::processMotion (EchoVoice& v, AudioBuffer<float>& out, int n, float retStart, float retEnd, float og, double bpm)
-{
-    using namespace DualityParams;
-    const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
-    const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
-    const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
-    v.motion.set (seconds, jlimit (0.0f, 1.0f, st[3]), jlimit (-1.0f, 1.0f, st[5]));
-    const float amt = jlimit (0.0f, 1.0f, st[6]);
-    const float echoDuck = Decibels::decibelsToGain (-3.0f);   // (the cloud is space: it steps back less than the other echoes)
-    std::vector<float>& gl = motionL; std::vector<float>& gr = motionR;
-    std::fill (gl.begin(), gl.begin() + n, 0.0f); std::fill (gr.begin(), gr.begin() + n, 0.0f);
-    v.motion.process (v.send.data(), gl.data(), gr.data(), n, 1.0f);
-    float* oL = out.getWritePointer (0); float* oR = out.getWritePointer (1);
-    const float level = 1.4f * amt * amt;
-    // a held note hides the cloud under it: after the word's first 0.4 s it steps back (to -12 dB), and when the word
-    // ends it swells up again (over ~0.4 s), so on a long word the motion is heard where the word lets go
-    const float rate = (float) fxSampleRate;
-    const float down = 1.0f - std::exp (-1.0f / (0.25f * rate)), up = 1.0f - std::exp (-1.0f / (0.8f * rate));
-    const float under = Decibels::decibelsToGain (-12.0f);
-    const float settle = 1.0f - std::exp (-1.0f / (1.5f * rate)), rise = 1.0f - std::exp (-1.0f / (0.35f * rate));
-    for (int i = 0; i < n; ++i)
-    {
-        const bool sounding = v.open[(size_t) i] > 0.5f;
-        // a held word let go: the cloud rises gently (over ~0.8 s, up to +4 dB), then settles back
-        if (! sounding && v.held > 0.4f) v.swellAim = 1.6f;
-        v.held = sounding ? v.held + 1.0f / rate : 0.0f;
-        v.swellAim += settle * (1.0f - v.swellAim);
-        v.swell += rise * (v.swellAim - v.swell);
-        const float aim = v.held > 0.4f ? under : 1.0f;
-        v.hold += (aim < v.hold ? down : up) * (aim - v.hold);
-        const float duck = (echoDuck + (1.0f - echoDuck) * (0.5f + 0.5f * fxDuck[(size_t) i])) * v.hold * v.swell;
-        const float ret = retStart + (retEnd - retStart) * (float) (i + 1) / (float) n;
-        const float k = level * ret * og * duck;
-        oL[i] += gl[(size_t) i] * k; oR[i] += gr[(size_t) i] * k;
     }
 }
 

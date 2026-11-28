@@ -2140,7 +2140,7 @@ WordsWindow::WordsWindow()
               { "into", 1.86f, 2.16f, "" }, { "the", 2.20f, 2.36f, "" }, { "quiet", 2.42f, 3.50f, "HARMONY +3RD" },
               { "hold", 4.10f, 4.52f, "DOUBLE" }, { "on", 4.56f, 4.80f, "DOUBLE" }, { "to", 4.86f, 5.02f, "" },
               { "me", 5.06f, 5.70f, "ECHO 1/8" }, { "I'm", 5.98f, 6.24f, "" }, { "almost", 6.30f, 6.86f, "" },
-              { "home", 6.96f, 8.05f, juce::String::fromUTF8 ("HARMONY \xc2\xb7 BLOOM \xc2\xb7 ECHO"), true } };
+              { "home", 6.96f, 8.05f, juce::String::fromUTF8 ("HARMONY \xc2\xb7 SPACE \xc2\xb7 ECHO"), true } };
 }
 
 // the live view: the vocal event's own waveform, ten seconds of it at a time, the song's place a third of the way in
@@ -2248,7 +2248,7 @@ void WordsWindow::paintLive (juce::Graphics& g)
                 String tag;
                 if (wd.effects & 1)
                 {
-                    tag << "BLOOM";
+                    tag << "SPACE";
                     const double thrSec = wd.throwSet[0] > 0.5f ? 12.0 : (wd.throwSet[1] > 0.0f ? (double) wd.throwSet[1] : view.throwSeconds);
                     const float e1 = xAt (wd.t1 + jmin (3.0, thrSec * 0.5));
                     Path p; p.startNewSubPath (b, cy - maxA * 0.8f); p.quadraticTo (b + (e1 - b) * 0.3f, cy - maxA * 0.2f, e1, cy);
@@ -2727,7 +2727,7 @@ void WordsWindow::paint (juce::Graphics& g)
             g.setGradientFill (ColourGradient (oxblood.withAlpha (0.0f), s0, cy, oxblood.withAlpha (0.28f), a, cy, false));
             g.fillPath (p);
         }
-        if (wd.tag.contains ("BLOOM"))
+        if (wd.tag.contains ("SPACE"))
         {
             Path p; const float e1 = jmin (x0 + w, b + (x0 + w - b));
             p.startNewSubPath (b - 6.0f, cy - maxA * 0.85f); p.quadraticTo (b + (e1 - b) * 0.35f, cy - maxA * 0.25f, e1, cy);
@@ -2869,7 +2869,7 @@ void ApplyKeys::paint (juce::Graphics& g)
     g.drawText ("FOCUS", Rectangle<float> (0.0f, 14.0f, (float) getWidth(), 22.0f), Justification::centred);
     g.setColour (brassDeep.withAlpha (0.75f));
     g.fillRect (14.0f, 40.0f, (float) getWidth() - 28.0f, 0.9f);
-    const char* labels[6] = { "BLOOM", "ECHO", "SWELL", "DOUBLE", "HARMONY", "SHIFT" };
+    const char* labels[6] = { "SPACE", "ECHO", "SWELL", "DOUBLE", "HARMONY", "SHIFT" };
     for (int k = 0; k < 6; ++k)
     {
         const auto r = keyBounds (k);
@@ -3779,7 +3779,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
             setWordsPage (k);
         };
         for (auto* k : { bias, tone, drift, flutter, wear, sag, vMix, hum, glue }) k->marks.clear();
-        vType->name = "Type"; vType->stepLabels = { "TAPE", "PING-PONG", "MOTION" };
+        vType->name = "Type"; vType->stepLabels = { "TAPE", "PING-PONG" };
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) sp->setWordsPage (juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", "") == "throw" ? 0 : 1); });
         irWindow.setVisible (false);
         plateArea.addAndMakeVisible (wordsWindow);
@@ -4035,7 +4035,7 @@ void ArtifactsEditor::syncWordSettings()
     {   // say which words the knobs are setting
         juce::StringArray names;
         for (auto& w : wordsWindow.view.words) if (w.selected && (w.effects >> wordsPage & 1)) names.add (w.text.toUpperCase());
-        const juce::String page = wordsPage == echoFx ? "ECHO" : "BLOOM";
+        const juce::String page = wordsPage == echoFx ? "ECHO" : "SPACE";
         juce::String t = page + " KNOBS: " + (names.isEmpty() ? juce::String ("THE NEXT WORDS YOU GIVE " + page)
                                                               : names.size() <= 3 ? names.joinIntoString (", ") : names[0] + " AND " + juce::String (names.size() - 1) + " MORE");
         if (t != wordsWindow.knobsFor) { wordsWindow.knobsFor = t; wordsWindow.repaint(); }
@@ -4077,7 +4077,7 @@ void ArtifactsEditor::syncWordSettings()
 
 juce::String ArtifactsEditor::wordsPageTitle() const
 {
-    static const char* names[] = { "Bloom", "Echo", "Swell", "Double", "Harmony", "Shift" };
+    static const char* names[] = { "Space", "Echo", "Swell", "Double", "Harmony", "Shift" };
     return juce::String::fromUTF8 ("Words \xc2\xb7 ") + names[juce::jlimit (0, 5, wordsPage)];
 }
 
