@@ -2136,11 +2136,13 @@ WordsWindow::WordsWindow()
 {
     setMouseCursor (juce::MouseCursor::IBeamCursor);
     // a demo take until a vocal is analysed (ARA): one sung line, with effects on some of its words
-    words = { { "I", 0.20f, 0.42f, "" }, { "keep", 0.46f, 0.84f, "" }, { "falling", 0.90f, 1.78f, "SWELL" },
-              { "into", 1.86f, 2.16f, "" }, { "the", 2.20f, 2.36f, "" }, { "quiet", 2.42f, 3.50f, "HARMONY +3RD" },
+    words = { { "I", 0.20f, 0.42f, "" }, { "keep", 0.46f, 0.84f, "" }, { "falling", 0.90f, 1.78f, "SPACE" },
+              { "into", 1.86f, 2.16f, "" }, { "the", 2.20f, 2.36f, "" }, { "quiet", 2.42f, 3.50f, juce::String::fromUTF8 ("ECHO \xc2\xb7 EQ PHONE") },
               { "hold", 4.10f, 4.52f, "DOUBLE" }, { "on", 4.56f, 4.80f, "DOUBLE" }, { "to", 4.86f, 5.02f, "" },
               { "me", 5.06f, 5.70f, "ECHO 1/8" }, { "I'm", 5.98f, 6.24f, "" }, { "almost", 6.30f, 6.86f, "" },
-              { "home", 6.96f, 8.05f, juce::String::fromUTF8 ("HARMONY \xc2\xb7 SPACE \xc2\xb7 ECHO"), true } };
+              { "home", 6.96f, 8.05f, juce::String::fromUTF8 ("DOUBLE \xc2\xb7 SPACE \xc2\xb7 ECHO"), true },
+              { "and", 8.70f, 8.92f, "" }, { "the", 8.96f, 9.10f, "" }, { "light", 9.16f, 9.70f, "" }, { "is", 9.78f, 9.98f, "" },
+              { "on", 10.04f, 11.20f, juce::String::fromUTF8 ("ECHO \xc2\xb7 EQ RADIO") } };
 }
 
 // the live view: the vocal event's own waveform, ten seconds of it at a time, the song's place a third of the way in
@@ -2256,6 +2258,14 @@ void WordsWindow::paintLive (juce::Graphics& g)
                     g.setGradientFill (ColourGradient (ox.withAlpha (0.30f), b, cy, ox.withAlpha (0.0f), e1, cy, false));
                     g.fillPath (p);
                 }
+                if (wd.effects & 8)   // a second take: the word's shadow, a moment late
+                {
+                    tag << (tag.isNotEmpty() ? String::fromUTF8 (" \xc2\xb7 ") : String()) << "DOUBLE";
+                    const float off = jmax (2.0f, xAt (wd.t0 + jmax (0.02, (double) wd.doubleSet[0] * 0.001) * 3.0) - a);
+                    g.setColour (ox.withAlpha (0.22f));
+                    g.fillRoundedRectangle (Rectangle<float> (a + off, cy - maxA * 0.55f, jmax (3.0f, b - a), maxA * 1.1f), 2.0f);
+                }
+                if (wd.effects & 4) tag << (tag.isNotEmpty() ? String::fromUTF8 (" \xc2\xb7 ") : String()) << "EQ";
                 if (wd.effects & 2)
                 {
                     tag << (tag.isNotEmpty() ? String::fromUTF8 (" \xc2\xb7 ") : String()) << "ECHO";
@@ -2817,15 +2827,22 @@ void WordsWindow::paint (juce::Graphics& g)
 // Duality: the Apply plate
 juce::Rectangle<float> ApplyKeys::keyBounds (int k) const
 {
+    if (row)   // the name on the left, then the keys side by side across the rest
+    {
+        const float label = 150.0f, gx = 18.0f, kh = 30.0f, n = (float) keys.size();
+        const float kw = ((float) getWidth() - label - 18.0f - (n - 1.0f) * gx) / n;
+        return { label + (float) k * (kw + gx), ((float) getHeight() - kh) * 0.5f, kw, kh };
+    }
     const float kw = 80.0f, kh = 30.0f, gx = 12.0f, gy = 10.0f;
     const float x0 = ((float) getWidth() - 2.0f * kw - gx) * 0.5f, y0 = 50.0f;
     return { x0 + (float) (k % 2) * (kw + gx), y0 + (float) (k / 2) * (kh + gy), kw, kh };
 }
 void ApplyKeys::mouseDown (const juce::MouseEvent& e)
 {
-    for (int k = 0; k < 6; ++k)   // a key puts its effect on the selection and opens its settings; again turns it off
-        if (keyBounds (k).contains (e.position))
+    for (int i = 0; i < (int) keys.size(); ++i)   // a key puts its effect on the selection and opens its settings; again turns it off
+        if (keyBounds (i).contains (e.position))
         {
+            const int k = keys[(size_t) i].second;
             if (edit == k && (onMask >> k & 1)) onMask &= ~(1 << k); else onMask |= 1 << k;
             edit = k; repaint(); if (onKey) onKey (k);
         }
@@ -2863,16 +2880,21 @@ void ApplyKeys::paint (juce::Graphics& g)
         g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre (pt));
     }
     g.setFont (KintsugiFonts::serif (17.0f).withExtraKerningFactor (0.34f));
-    g.setColour (brassLite.withAlpha (0.8f));
-    g.drawText ("FOCUS", Rectangle<float> (0.0f, 14.7f, (float) getWidth(), 22.0f), Justification::centred);
-    g.setColour (brassDeep);
-    g.drawText ("FOCUS", Rectangle<float> (0.0f, 14.0f, (float) getWidth(), 22.0f), Justification::centred);
-    g.setColour (brassDeep.withAlpha (0.75f));
-    g.fillRect (14.0f, 40.0f, (float) getWidth() - 28.0f, 0.9f);
-    const char* labels[6] = { "SPACE", "ECHO", "SWELL", "DOUBLE", "HARMONY", "SHIFT" };
-    for (int k = 0; k < 6; ++k)
     {
-        const auto r = keyBounds (k);
+        const auto title = row ? Rectangle<float> (18.0f, 0.0f, 112.0f, (float) getHeight()) : Rectangle<float> (0.0f, 14.0f, (float) getWidth(), 22.0f);
+        g.setColour (brassLite.withAlpha (0.8f));
+        g.drawText ("FOCUS", title.translated (0.0f, 0.7f), Justification::centred);
+        g.setColour (brassDeep);
+        g.drawText ("FOCUS", title, Justification::centred);
+        g.setColour (brassDeep.withAlpha (0.75f));
+        if (row) g.fillRect (138.0f, 12.0f, 0.9f, (float) getHeight() - 24.0f);
+        else g.fillRect (14.0f, 40.0f, (float) getWidth() - 28.0f, 0.9f);
+    }
+    for (int i = 0; i < (int) keys.size(); ++i)
+    {
+        const int k = keys[(size_t) i].second;
+        const char* label = keys[(size_t) i].first;
+        const auto r = keyBounds (i);
         const bool on = (onMask >> k & 1) != 0;
         const auto cap = r.reduced (1.0f).translated (on ? 0.0f : -0.5f, on ? 1.4f : 0.0f);
         g.setColour (Colours::black.withAlpha (0.55f));
@@ -2899,9 +2921,9 @@ void ApplyKeys::paint (juce::Graphics& g)
         }
         g.setFont (KintsugiFonts::serif (10.5f, true).withExtraKerningFactor (0.12f));
         g.setColour (Colours::black.withAlpha (0.4f));
-        g.drawText (labels[k], cap.translated (0.5f, 0.7f), Justification::centred);
+        g.drawText (label, cap.translated (0.5f, 0.7f), Justification::centred);
         g.setColour (on ? Colour (0xff2a1208) : Colour (0xffeae1c4).withAlpha (0.92f));
-        g.drawText (labels[k], cap, Justification::centred);
+        g.drawText (label, cap, Justification::centred);
     }
 }
 
@@ -3594,7 +3616,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
     {
         Layout::colW = 94; Layout::sectionGap = 36; Layout::outColW = 130;
         Layout::W = Layout::marginX * 2 + 3 * Layout::colW + (90 + 36) + (2 * Layout::colW + 16 + 130 + 18) + 2 * Layout::outColW + 2 * Layout::sectionGap;
-        Layout::H = 700;   // room under the knobs for the Words window
+        Layout::H = 768;   // room under the knobs for the Words window, and the Focus keys under it
     }
     else if (mockVariant == 4)
     {
@@ -3780,7 +3802,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         };
         for (auto* k : { bias, tone, drift, flutter, wear, sag, vMix, hum, glue }) k->marks.clear();
         vType->name = "Type"; vType->stepLabels = { "TAPE", "PING-PONG" };
-        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) sp->setWordsPage (juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", "") == "throw" ? 0 : 1); });
+        juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { const auto pg = juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", ""); sp->setWordsPage (pg == "throw" ? 0 : pg == "double" ? 3 : 1); } });
         irWindow.setVisible (false);
         plateArea.addAndMakeVisible (wordsWindow);
         plateArea.addAndMakeVisible (applyKeys);
@@ -4020,13 +4042,14 @@ std::vector<float> ArtifactsEditor::wordsKnobValues (int effect) const
     };
     if (effect == DualityParams::echoFx) add (DualityParams::echoSet, DualityParams::numEcho);
     if (effect == DualityParams::throwFx) add (DualityParams::throwSet, DualityParams::numThrow);
+    if (effect == DualityParams::doubleFx) add (DualityParams::doubleSet, DualityParams::numDouble);
     return v;
 }
 
 void ArtifactsEditor::syncWordSettings()
 {
     using namespace DualityParams;
-    if (mockVariant != 3 || ! wordsWindow.live || (wordsPage != throwFx && wordsPage != echoFx))
+    if (mockVariant != 3 || ! wordsWindow.live || (wordsPage != throwFx && wordsPage != echoFx && wordsPage != doubleFx))
     {
         wordsKnobKey.clear();
         if (wordsWindow.knobsFor.isNotEmpty()) { wordsWindow.knobsFor.clear(); wordsWindow.repaint(); }
@@ -4035,7 +4058,7 @@ void ArtifactsEditor::syncWordSettings()
     {   // say which words the knobs are setting
         juce::StringArray names;
         for (auto& w : wordsWindow.view.words) if (w.selected && (w.effects >> wordsPage & 1)) names.add (w.text.toUpperCase());
-        const juce::String page = wordsPage == echoFx ? "ECHO" : "SPACE";
+        const juce::String page = wordsPage == echoFx ? "ECHO" : wordsPage == doubleFx ? "DOUBLE" : "SPACE";
         juce::String t = page + " KNOBS: " + (names.isEmpty() ? juce::String ("THE NEXT WORDS YOU GIVE " + page)
                                                               : names.size() <= 3 ? names.joinIntoString (", ") : names[0] + " AND " + juce::String (names.size() - 1) + " MORE");
         if (t != wordsWindow.knobsFor) { wordsWindow.knobsFor = t; wordsWindow.repaint(); }
@@ -4050,9 +4073,9 @@ void ArtifactsEditor::syncWordSettings()
         wordsKnobKey = key;
         if (firstWord != nullptr)   // the knobs show the (first) selected word's own settings
         {
-            const auto* ids = wordsPage == echoFx ? echoSet : throwSet;
-            const int count = wordsPage == echoFx ? numEcho : numThrow;
-            const auto& src = wordsPage == echoFx ? firstWord->echoSet : firstWord->throwSet;
+            const auto* ids = wordsPage == echoFx ? echoSet : wordsPage == doubleFx ? doubleSet : throwSet;
+            const int count = wordsPage == echoFx ? numEcho : wordsPage == doubleFx ? numDouble : numThrow;
+            const auto& src = wordsPage == echoFx ? firstWord->echoSet : wordsPage == doubleFx ? firstWord->doubleSet : firstWord->throwSet;
             for (int i = 0; i < count; ++i)
                 if (auto* p = proc.apvts.getParameter (sharedIDs[ids[i]]))
                 {
@@ -4077,7 +4100,7 @@ void ArtifactsEditor::syncWordSettings()
 
 juce::String ArtifactsEditor::wordsPageTitle() const
 {
-    static const char* names[] = { "Space", "Echo", "Swell", "Double", "Harmony", "Shift" };
+    static const char* names[] = { "Space", "Echo", "EQ", "Double", "", "" };
     return juce::String::fromUTF8 ("Words \xc2\xb7 ") + names[juce::jlimit (0, 5, wordsPage)];
 }
 
@@ -4095,12 +4118,20 @@ void ArtifactsEditor::setWordsPage (int k)
         show (vType, false); show (wear, true);
         noiseSwitch.setTooltip ("Freeze: the bloom's tail hangs on");
     }
+    else if (wordsPage == DualityParams::doubleFx)
+    {
+        vDrive->name = "Timing"; bias->name = "Detune"; sag->name = "Spread"; vMix->name = "Amount"; vType->name = "Voices";
+        vType->stepLabels = { "ONE", "TWO" };
+        show (vType, true); show (wear, false);
+    }
     else
     {
         vDrive->name = "Time"; bias->name = "Feedback"; sag->name = "Tone"; vMix->name = "Amount"; vType->name = "Type";
+        vType->stepLabels = { "TAPE", "PING-PONG" };
         show (vType, true); show (wear, false);
         noiseSwitch.setTooltip (wordsPage == 1 ? "Sync: echo time in note values from the song's tempo" : "This effect's settings arrive with it");
     }
+    noiseSwitch.setVisible (wordsPage <= 1); noiseLamp.setVisible (wordsPage <= 1);   // (Sync for Echo, Freeze for Space)
     for (auto* kn : { vDrive, bias, sag, vType, vMix, wear })
     {
         kn->attachment.reset();
@@ -4145,6 +4176,9 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
             if (wordsPage == 1)
                 return slot == "vdrive" ? (wordsSync ? "enote" : "etime") : slot == "bias" ? "efb" : slot == "sag" ? "etone"
                      : slot == "vtype" ? "etype" : slot == "vmix" ? "eamt" : slot == "noiseon" ? "esync" : "";
+            if (wordsPage == DualityParams::doubleFx)
+                return slot == "vdrive" ? "dtime" : slot == "bias" ? "ddetune" : slot == "vtype" ? "dvoices" : slot == "sag" ? "dspread"
+                     : slot == "vmix" ? "damt" : "";
             if (wordsPage == 0)
                 return slot == "vdrive" ? "tdecay" : slot == "bias" ? "tpre" : slot == "wear" ? "tsize" : slot == "sag" ? "ttone"
                      : slot == "vmix" ? "tamt" : slot == "noiseon" ? "tfreeze" : "";
@@ -4638,10 +4672,12 @@ void ArtifactsEditor::layoutPanel()
             noiseSwitch.setBounds (sx + 8, sy - 17, 22, 34);
         }
         {   // under the knobs, the whole width: the Apply keys, then the Words window
-            const int top = row1Y + 2 * rowH + 22, h = ApplyKeys::panelH;   // centred between the fader's label and the maker's name
-            applyKeys.setBounds (marginX + 6, top, ApplyKeys::panelW, h);
-            const int wx = applyKeys.getRight() + 34;
-            wordsWindow.setBounds (wx, top + 8, W - marginX - 10 - wx, h - 16);
+            // the Words window as wide as the panel (longer phrases), the Focus keys in a row under it
+            const int top = row1Y + 2 * rowH + 26, wh = 160;
+            wordsWindow.setBounds (marginX + 6, top, W - 2 * marginX - 16, wh);
+            applyKeys.row = true;
+            applyKeys.keys = { { "SPACE", DualityParams::throwFx }, { "ECHO", DualityParams::echoFx }, { "DOUBLE", DualityParams::doubleFx }, { "EQ", DualityParams::eqFx } };
+            applyKeys.setBounds (marginX + 6 - 9, top + wh + 9 + 18, W - 2 * marginX - 16 + 18, ApplyKeys::rowH);   // (as wide as the window's frame)
         }
         const auto out = addSection ("Output", 2, outColW, &peakLamp);
         placeKnob (*mix, 0, 0, out, outColW);
@@ -5362,7 +5398,7 @@ void ArtifactsEditor::renderPlate()
         {
             const auto nb = noiseSwitch.getBounds();
             pg.setFont (KintsugiFonts::serif (13.0f).withExtraKerningFactor (0.2f));
-            pg.drawText (throwPage ? "FREEZE" : "SYNC", Rectangle<int> (noiseLamp.getBounds().getCentreX() - 60, nb.getBottom() + 4, 160, 18), Justification::centred, false);
+            if (wordsPage <= 1) pg.drawText (throwPage ? "FREEZE" : "SYNC", Rectangle<int> (noiseLamp.getBounds().getCentreX() - 60, nb.getBottom() + 4, 160, 18), Justification::centred, false);
         }
         if (mockVariant == 5)
         {

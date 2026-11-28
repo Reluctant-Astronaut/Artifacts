@@ -84,6 +84,14 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + " %"; })));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ttone", 1 }, "Space Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Space Amount", unit, 0.5f, pct));
+    // Double: a second take of the word
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dtime", 1 }, "Double Timing", skewed (5.0f, 60.0f, 25.0f), 25.0f,
+        AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ddetune", 1 }, "Double Detune", NormalisableRange<float> (0.0f, 40.0f, 0.1f), 12.0f,
+        AudioParameterFloatAttributes().withLabel ("ct").withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ct"; })));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "dvoices", 1 }, "Double Voices", StringArray { "One", "Two" }, 1));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dspread", 1 }, "Double Spread", unit, 0.8f, pct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "damt", 1 }, "Double Amount", unit, 0.6f, pct));
 
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "mix", 1 }, "Mix", unit, 0.25f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "output", 1 }, "Output",
@@ -177,6 +185,12 @@ void DualityProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& v : echoVoices)
     {
         v.echo.prepare ((int) (4.5 * sampleRate));
+        v.send.assign ((size_t) samplesPerBlock, 0.0f);
+        v.env = 0; v.used = false;
+    }
+    for (auto& v : doubleVoices)
+    {
+        v.dbl.prepare (sampleRate);
         v.send.assign ((size_t) samplesPerBlock, 0.0f);
         v.env = 0; v.used = false;
     }
@@ -279,6 +293,11 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
         if ((int) v.send.size() < n) v.send.resize ((size_t) n, 0.0f);
         std::fill (v.send.begin(), v.send.begin() + n, 0.0f);
     }
+    for (auto& v : doubleVoices)
+    {
+        if ((int) v.send.size() < n) v.send.resize ((size_t) n, 0.0f);
+        std::fill (v.send.begin(), v.send.begin() + n, 0.0f);
+    }
    #if JucePlugin_Enable_ARA
     auto* renderer = getPlaybackRenderer<DualityARA::PlaybackRenderer>();
     if (renderer != nullptr && araDoc != nullptr && blockPos.getIsPlaying() && testGates < 0)
@@ -316,13 +335,19 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
                     std::fill (v.send.begin() + (a - s0), v.send.begin() + (b - s0), 1.0f);
                     v.set = m->echo; v.used = true;
                 }
+                if (m->effects >> doubleFx & 1)
+                {
+                    auto& v = doubleVoices[(size_t) m->doubleVoice];
+                    std::fill (v.send.begin() + (a - s0), v.send.begin() + (b - s0), 1.0f);
+                    v.set = m->dbl; v.used = true;
+                }
             }
         }
     }
    #endif
     if (testGates >= 0)   // (the offline tests: every sample a marked word, or the given marks; the knobs' settings)
     {
-        int nt = 0, ne = 0;
+        int nt = 0, ne = 0, nd = 0;
         auto feed = [&] (int effects, int a, int b)
         {
             if (effects >> throwFx & 1)
@@ -337,6 +362,12 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
                 for (int k = 0; k < numEcho; ++k) e.set[(size_t) k] = P (echoSet[k]);
                 std::fill (e.send.begin() + a, e.send.begin() + b, 1.0f); e.used = true;
             }
+            if (effects >> doubleFx & 1)
+            {
+                auto& d = doubleVoices[(size_t) (nd++ % voices)];
+                for (int k = 0; k < numDouble; ++k) d.set[(size_t) k] = P (doubleSet[k]);
+                std::fill (d.send.begin() + a, d.send.begin() + b, 1.0f); d.used = true;
+            }
         };
         if (testMarks.empty()) feed (testGates, 0, n);
         else
@@ -344,7 +375,7 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
             {
                 const int64 a = (int64) ((m.t0 - 0.06) * fxSampleRate) - testPos, b = (int64) ((m.t1 + 0.12) * fxSampleRate) - testPos;
                 if (b > 0 && a < n) feed (m.effects, (int) std::max<int64> (0, a), (int) std::min<int64> (n, b));
-                else { if (m.effects >> throwFx & 1) ++nt; if (m.effects >> echoFx & 1) ++ne; }
+                else { if (m.effects >> throwFx & 1) ++nt; if (m.effects >> echoFx & 1) ++ne; if (m.effects >> doubleFx & 1) ++nd; }
             }
         testPos += n;
     }
@@ -377,6 +408,7 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
     }
     for (auto& v : throwVoices) if (v.used) gate (v.send, v.env);
     for (auto& v : echoVoices)  if (v.used) gate (v.send, v.env);
+    for (auto& v : doubleVoices) if (v.used) gate (v.send, v.env);
 
     // the duck: how close the voice is to its own recent loudness (0 dB under: fully ducked; 20 dB under: free)
     if ((int) fxDuck.size() < n) fxDuck.resize ((size_t) n, 1.0f);
@@ -592,6 +624,15 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
             oL[i] += outL * k;
             oR[i] += outR * k;
         }
+    }
+
+    // Double: a second take of the word beside it (not ducked: it is sung with the word)
+    for (auto& v : doubleVoices)
+    {
+        if (! v.used) continue;
+        const auto& st = v.set;   // timing ms, detune cents, voices (0 one, 1 two), spread, amount
+        const float amt = jlimit (0.0f, 1.0f, st[4]);
+        v.dbl.process (v.send.data(), oL, oR, n, st[0], st[1], st[2] > 0.5f, st[3], 1.2f * amt * amt * 0.5f * (retStart + retEnd) * og);
     }
 }
 
@@ -842,7 +883,7 @@ WordsView DualityProcessor::getWordsView()
             const auto& w = words.words[(size_t) i];
             if (w.t1 <= startInSource || w.t0 >= end) continue;
             WordsView::Word x; x.text = w.text; x.t0 = w.t0 - startInSource; x.t1 = w.t1 - startInSource;
-            x.confidence = w.confidence; x.selected = w.selected; x.id = i; x.effects = w.effects; x.echoSet = w.echo; x.throwSet = w.thr;
+            x.confidence = w.confidence; x.selected = w.selected; x.id = i; x.effects = w.effects; x.echoSet = w.echo; x.throwSet = w.thr; x.doubleSet = w.dbl; x.eqSet = w.eq;
             v.words.push_back (x);
         }
         {   // the effects' times, for their tails in the window

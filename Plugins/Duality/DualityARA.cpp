@@ -118,7 +118,8 @@ bool DocumentController::doStoreObjectsToStream (ARAOutputStream& out, const ARA
             rows.push_back ({ m->getPersistentID(), x });
             break;
         }
-    bool ok = out.writeInt (4);   // format version (1: the settings only; 2: and the words; 3: and their effects; 4: and each word's settings)
+    bool ok = out.writeInt (6);   // format version (1: the settings only; 2: and the words; 3: and their effects; 4: and each word's settings;
+                                  // 5: and its Swell's (for a day); 6: and its Double's and EQ's)
     ok = ok && out.writeInt ((int) rows.size());
     for (auto& r : rows)
     {
@@ -149,6 +150,11 @@ bool DocumentController::doStoreObjectsToStream (ARAOutputStream& out, const ARA
             for (float f : wd.echo) ok = ok && out.writeFloat (f);
             for (float f : wd.thr)  ok = ok && out.writeFloat (f);
         }
+        for (auto& wd : h.second)
+        {
+            for (float f : wd.dbl) ok = ok && out.writeFloat (f);
+            for (float f : wd.eq)  ok = ok && out.writeFloat (f);
+        }
     }
    #else
     ok = ok && out.writeInt (0);
@@ -160,7 +166,7 @@ bool DocumentController::doRestoreObjectsFromStream (ARAInputStream& in, const A
 {
     if (in.getNumBytesRemaining() <= 0) return true;   // a project from before Duality kept anything
     const int version = in.readInt();
-    if (version < 1 || version > 5) return true;
+    if (version < 1 || version > 6) return true;
     const int count = in.readInt();
     std::unique_lock<std::mutex> l (settingsMutex);
     for (int i = 0; i < count && ! in.failed(); ++i)
@@ -213,10 +219,20 @@ bool DocumentController::doRestoreObjectsFromStream (ARAInputStream& in, const A
                     if (k < (int) ws.size()) { ws[(size_t) k].echo = e; ws[(size_t) k].thr = t; }
                    #endif
                 }
-            if (version >= 5)   // (a project saved while Duality had Swell: its settings, no longer used)
+            if (version == 5)   // (a project saved while Duality had Swell: its settings, no longer used)
                 for (int k = 0; k < n * 8 && ! in.failed(); ++k) in.readFloat();
+            if (version >= 6)   // each word's Double and EQ settings
+                for (int k = 0; k < n && ! in.failed(); ++k)
+                {
+                    std::array<float, 8> d {}, q {};
+                    for (auto& f : d) f = in.readFloat();
+                    for (auto& f : q) f = in.readFloat();
+                   #if DUALITY_WORDS
+                    if (k < (int) ws.size()) { ws[(size_t) k].dbl = d; ws[(size_t) k].eq = q; }
+                   #endif
+                }
            #if DUALITY_WORDS
-            for (auto& wd : ws) wd.effects &= ~(1 << DualityParams::swellFx);
+            if (version == 5) for (auto& wd : ws) wd.effects &= ~(1 << DualityParams::eqFx);   // (that bit was Swell then)
             if (version < 4)   // a project from before: its words take the defaults
                 for (auto& wd : ws) { wd.echo = DualityParams::defaultEchoSettings(); wd.thr = DualityParams::defaultThrowSettings(); }
             if (auto* src = filter->getAudioSourceToRestoreStateWithID<ARAAudioSource> (id.toRawUTF8()))
@@ -432,7 +448,7 @@ void DocumentController::editWord (ARAAudioSource* src, int index, const String&
     for (auto& x : now)
     {
         const double d = (old.t1 - old.t0) * (x.text.length() + 1) / (double) chars;
-        x.t0 = t; x.t1 = t + d * (now.size() > 1 ? 0.94 : 1.0); x.confidence = 1.0f; x.selected = old.selected; x.effects = old.effects; x.echo = old.echo; x.thr = old.thr; t += d;
+        x.t0 = t; x.t1 = t + d * (now.size() > 1 ? 0.94 : 1.0); x.confidence = 1.0f; x.selected = old.selected; x.effects = old.effects; x.echo = old.echo; x.thr = old.thr; x.dbl = old.dbl; x.eq = old.eq; t += d;
     }
     ws.insert (ws.begin() + index, now.begin(), now.end());
     publishMarks (src->getPersistentID());
@@ -467,7 +483,7 @@ void DocumentController::placeLyrics (ARAAudioSource* src, const String& lyrics)
 }
 static void putSettings (DualityWords::Word& wd, int effect, const std::vector<float>& v)
 {
-    auto& dst = effect == DualityParams::echoFx ? wd.echo : wd.thr;
+    auto& dst = effect == DualityParams::echoFx ? wd.echo : effect == DualityParams::doubleFx ? wd.dbl : effect == DualityParams::eqFx ? wd.eq : wd.thr;
     for (size_t i = 0; i < v.size() && i < dst.size(); ++i) dst[i] = v[i];
 }
 
@@ -496,7 +512,7 @@ void DocumentController::setWordSettings (ARAAudioSource* src, int effect, doubl
         // (a line in the log, so a knob that seems to do nothing can be traced)
         String vals; for (float v : settings) vals << String (v, 3) << " ";
         DualityWords::modelFile().getSiblingFile ("Duality words log.txt")
-            .appendText ((effect == DualityParams::echoFx ? "echo" : "bloom") + String (" settings -> ") + String (changed) + " words (" + which.trim() + "): " + vals + "\n");
+            .appendText ((effect == DualityParams::echoFx ? "echo" : effect == DualityParams::doubleFx ? "double" : effect == DualityParams::eqFx ? "eq" : "space") + String (" settings -> ") + String (changed) + " words (" + which.trim() + "): " + vals + "\n");
     }
     publishMarks (src->getPersistentID());
 }
@@ -525,15 +541,16 @@ void DocumentController::publishMarks (const std::string& id)
         for (auto& wd : it->second.words)
             if (wd.effects != 0)
             {
-                Mark mk; mk.t0 = wd.t0; mk.t1 = wd.t1; mk.effects = wd.effects; mk.echo = wd.echo; mk.thr = wd.thr;
+                Mark mk; mk.t0 = wd.t0; mk.t1 = wd.t1; mk.effects = wd.effects; mk.echo = wd.echo; mk.thr = wd.thr; mk.dbl = wd.dbl; mk.eq = wd.eq;
                 m->push_back (mk);
             }
     // each effect's words take its voices in turn: a word's tail rings on while the next ones start
-    int nThrow = 0, nEcho = 0;
+    int nThrow = 0, nEcho = 0, nDouble = 0;
     for (auto& mk : *m)
     {
         if (mk.effects >> DualityParams::throwFx & 1) mk.throwVoice = nThrow++ % DualityParams::voices;
         if (mk.effects >> DualityParams::echoFx & 1)  mk.echoVoice = nEcho++ % DualityParams::voices;
+        if (mk.effects >> DualityParams::doubleFx & 1) mk.doubleVoice = nDouble++ % DualityParams::voices;
     }
     std::shared_ptr<const Marks> c = std::move (m);
     const SpinLock::ScopedLockType l (marksLock);

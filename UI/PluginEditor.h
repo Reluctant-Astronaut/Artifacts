@@ -116,7 +116,7 @@ class WordsWindow : public juce::Component, public juce::SettableTooltipClient
 public:
     struct Word { juce::String text; float t0, t1; juce::String tag; bool selected = false; };
     std::vector<Word> words;
-    float length = 9.6f, playhead = 6.45f;
+    float length = 12.0f, playhead = 6.45f;
     juce::String source { juce::String::fromUTF8 ("LEAD VOX  \xc2\xb7  TAKE 3") }, status { juce::String::fromUTF8 ("DEMO  \xc2\xb7  THE WORDS ARRIVE WITH ARA") };
     WordsWindow();
     void paint (juce::Graphics&) override;
@@ -143,7 +143,7 @@ private:
     juce::Rectangle<float> transcribeKey, lyricsKey, wordRow, waveArea;
     double shownT0 = 0.0, shownSpan = 10.0; float shownX0 = 0, shownW = 1;
     double scrollT0 = -1.0;   // the song stopped: where the window was scrolled to (-1: following the song)
-    double zoomSpan = 8.0;    // seconds across the window (Cmd/Ctrl + scroll, or pinch, zooms)
+    double zoomSpan = 13.0;    // seconds across the window (Cmd/Ctrl + scroll, or pinch, zooms)
     void mouseMagnify (const juce::MouseEvent&, float scale) override;
     int anchor = -1;          // the word a drag started on
     bool dragged = false;
@@ -187,6 +187,10 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     static constexpr int panelW = 196, panelH = 172;
     juce::Rectangle<float> keyBounds (int k) const;
+    // Duality: one long row under the Words window, its keys in this order (each key's effect: the bit it sets)
+    bool row = false;
+    std::vector<std::pair<const char*, int>> keys { { "SPACE", 0 }, { "ECHO", 1 }, { "SWELL", 2 }, { "DOUBLE", 3 }, { "HARMONY", 4 }, { "SHIFT", 5 } };
+    static constexpr int rowH = 50;
 };
 
 // Equanimity: which bank of settings is in use. L/R mode has one (0); M/S mode has Mid (1) and Side (2), and the panel

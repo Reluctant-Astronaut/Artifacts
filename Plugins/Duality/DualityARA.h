@@ -120,8 +120,8 @@ namespace DualityARA
         struct Mark
         {
             double t0, t1; int effects;
-            int throwVoice = 0, echoVoice = 0;      // the voice its tail rings in (words in turn, so neighbours overlap)
-            std::array<float, 8> echo {}, thr {};   // its own settings
+            int throwVoice = 0, echoVoice = 0, doubleVoice = 0;   // the voice its tail rings in (words in turn, so neighbours overlap)
+            std::array<float, 8> echo {}, thr {}, dbl {}, eq {};   // its own settings
         };
         using Marks = std::vector<Mark>;
         // (audio thread: never waits; an empty pointer if the words are being changed this very moment)

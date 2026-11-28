@@ -3,6 +3,7 @@
 #include "ArtifactsProcessor.h"
 #include "VocalPlate.h"
 #include "ThrowHall.h"
+#include "DualityDouble.h"
 #include "DualityShared.h"
 #include "DualityARA.h"
 #include <mutex>
@@ -161,6 +162,15 @@ private:
     };
     std::array<ThrowVoice, DualityParams::voices> throwVoices;
     std::array<EchoVoice, DualityParams::voices> echoVoices;
+    struct DoubleVoice
+    {
+        DualityDouble dbl;
+        std::vector<float> send;
+        float env = 0;
+        std::array<float, 8> set {};
+        bool used = false;
+    };
+    std::array<DoubleVoice, DualityParams::voices> doubleVoices;
     float fxRet = 0;
     // the voice ducks the effects: while it sings they step back, in its gaps they bloom
     std::vector<float> fxDuck;

@@ -17,7 +17,7 @@ struct WordsView
 {
     bool ara = false;                 // bound to an event (otherwise the window shows its demo line)
     struct Word { juce::String text; double t0 = 0, t1 = 0; float confidence = 1.0f; bool selected = false, editing = false; int id = -1; int effects = 0;
-                  std::array<float, 8> echoSet {}, throwSet {}; };   // (Duality: the word's own effect settings)
+                  std::array<float, 8> echoSet {}, throwSet {}, doubleSet {}, eqSet {}; };   // (Duality: the word's own effect settings)
     std::vector<Word> words;          // the event's words, at their times in the event (seconds)
     float progress = -1.0f;           // transcribing: 0..1 (the words come in as they are heard); -1 when not
     juce::String status;              // instead of the word count: what the listening is doing, or what went wrong
