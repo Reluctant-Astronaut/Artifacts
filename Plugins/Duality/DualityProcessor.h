@@ -112,7 +112,7 @@ private:
     float P (DualityParams::Index i) const { return cur[(size_t) i]->load(); }
 
     // the words' effects (ARA): the marked words of the event that plays, Throw (a plate of its own) and Echo
-    void wordSends (const juce::AudioBuffer<float>& dry, int numSamples);   // (before the plate) which words feed which effect
+    void wordSends (juce::AudioBuffer<float>& dry, int numSamples);   // (before the plate) which words feed which effect
     void wordReturns (juce::AudioBuffer<float>& out, int numSamples);        // (after the plate) the effects, added in
     juce::AudioPlayHead::PositionInfo blockPos;
     bool wordsBound = false;
@@ -175,6 +175,7 @@ private:
         WordEq weq; std::array<float, 8> eqSet {}; bool eqOn = false;   // EQ on its word's effect (if the word has one)
     };
     std::array<DoubleVoice, DualityParams::voices> doubleVoices;
+    float dblRet = 0.0f;   // (the doubles fade in and out with the perspective, as the returns do)
     float fxRet = 0;
     // the voice ducks the effects: while it sings they step back, in its gaps they bloom
     std::vector<float> fxDuck;

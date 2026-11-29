@@ -4145,7 +4145,7 @@ void ArtifactsEditor::setWordsPage (int k)
         show (vType, false); show (wear, true);
         noiseSwitch.setTooltip ("Freeze: the bloom's tail hangs on");
     }
-    show (tSat, wordsPage == DualityParams::eqFx);
+    show (tSat, wordsPage == DualityParams::eqFx || wordsPage == DualityParams::doubleFx);   // (EQ's Low, Double's Fade)
     vDrive->slider.getProperties().set ("brass", wordsPage != DualityParams::eqFx);   // (the EQ's three gains look alike)
     tSat->slider.getProperties().set ("brass", false);
     eqPresetHit.setVisible (wordsPage == DualityParams::eqFx);
@@ -4156,7 +4156,7 @@ void ArtifactsEditor::setWordsPage (int k)
     }
     else if (wordsPage == DualityParams::doubleFx)
     {
-        vDrive->name = "Timing"; bias->name = "Detune"; sag->name = "Spread"; vMix->name = "Amount"; vType->name = "Voices";
+        vDrive->name = "Timing"; bias->name = "Detune"; sag->name = "Spread"; vMix->name = "Amount"; vType->name = "Voices"; tSat->name = "Fade";
         vType->stepLabels = { "ONE", "TWO" };
         show (vType, true); show (wear, false);
     }
@@ -4217,7 +4217,7 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
                      : slot == "vtype" ? "etype" : slot == "vmix" ? "eamt" : slot == "noiseon" ? "esync" : "";
             if (wordsPage == DualityParams::doubleFx)
                 return slot == "vdrive" ? "dtime" : slot == "bias" ? "ddetune" : slot == "vtype" ? "dvoices" : slot == "sag" ? "dspread"
-                     : slot == "vmix" ? "damt" : "";
+                     : slot == "vmix" ? "damt" : slot == "tsat" ? "dfade" : "";
             if (wordsPage == 0)
                 return slot == "vdrive" ? "tdecay" : slot == "bias" ? "tpre" : slot == "wear" ? "tsize" : slot == "sag" ? "ttone"
                      : slot == "vmix" ? "tamt" : slot == "noiseon" ? "tfreeze" : "";

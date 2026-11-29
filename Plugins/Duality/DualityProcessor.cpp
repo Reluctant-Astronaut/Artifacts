@@ -92,6 +92,8 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "dvoices", 1 }, "Double Voices", StringArray { "One", "Two" }, 1));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dspread", 1 }, "Double Spread", unit, 0.8f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "damt", 1 }, "Double Amount", unit, 0.6f, pct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dfade", 1 }, "Double Fade", skewed (0.05f, 2.0f, 0.4f), 0.3f,
+        AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
     // EQ: three bands on the word's echoes (and its Space and Double)
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qlowg", 1 }, "EQ Low", NormalisableRange<float> (-18.0f, 12.0f, 0.1f), 0.0f, AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float v, int) { return (v > 0.05f ? "+" : "") + String (v, 1) + " dB"; })));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "qlowf", 1 }, "EQ Low Freq", skewed (40.0f, 800.0f, 180.0f), 120.0f, AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction (hzText)));
@@ -292,7 +294,7 @@ void DualityProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
 // The words' effects. Each marked word feeds its effects while it is sung (with a breath before and after, so its
 // consonants are in), each in a voice of its own with the word's own settings: Throw into a plate, Echo into a delay;
 // their tails ring on past the word, and a word's tail goes on while the next marked words start in other voices.
-void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
+void DualityProcessor::wordSends (AudioBuffer<float>& dry, int n)
 {
     using namespace DualityParams;
     for (auto& v : throwVoices)
@@ -396,12 +398,12 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
     // the gates open in 15 ms and close in 60 ms (no clicks where a word is cut), and carry the voice
     const float* l = dry.getReadPointer (0); const float* r = dry.getReadPointer (1);
     const float att = 1.0f - std::exp (-1.0f / (0.015f * (float) fxSampleRate)), rel = 1.0f - std::exp (-1.0f / (0.060f * (float) fxSampleRate));
-    auto gate = [&] (std::vector<float>& send, float& env)
+    auto gate = [&] (std::vector<float>& send, float& env, float release)
     {
         for (int i = 0; i < n; ++i)
         {
             const float g = send[(size_t) i];
-            env += (g > env ? att : rel) * (g - env);
+            env += (g > env ? att : release) * (g - env);
             send[(size_t) i] = 0.5f * (l[i] + r[i]) * env;
         }
     };
@@ -420,9 +422,37 @@ void DualityProcessor::wordSends (const AudioBuffer<float>& dry, int n)
             }
         }
     }
-    for (auto& v : throwVoices) if (v.used) gate (v.send, v.env);
-    for (auto& v : echoVoices)  if (v.used) gate (v.send, v.env);
-    for (auto& v : doubleVoices) if (v.used) gate (v.send, v.env);
+    for (auto& v : throwVoices) if (v.used) gate (v.send, v.env, rel);
+    for (auto& v : echoVoices)  if (v.used) gate (v.send, v.env, rel);
+    // a double lets go of its word slowly (Fade): it fades as a second singer would, not cut where the word ends
+    for (auto& v : doubleVoices)
+        if (v.used) gate (v.send, v.env, 1.0f - std::exp (-3.0f / (jlimit (0.05f, 2.0f, v.set[5] > 0.0f ? v.set[5] : 0.4f) * (float) fxSampleRate)));
+    // and the doubles are sung into the voice itself, before the plate: they ring in the EMT as the word does
+    {
+        const bool on = roundToInt (P (perspective)) >= 1;
+        const float fadeC = 1.0f - std::exp (-1.0f / (0.05f * (float) fxSampleRate));
+        const float r0 = dblRet; float r1 = dblRet;
+        for (int i = 0; i < n; ++i) r1 += fadeC * ((on ? 1.0f : 0.0f) - r1);
+        dblRet = r1;
+        float* dL = dry.getWritePointer (0); float* dR = dry.getWritePointer (1);
+        for (auto& v : doubleVoices)
+        {
+            if (! v.used) continue;
+            const auto& st = v.set;   // timing ms, detune cents, voices (0 one, 1 two), spread, amount, fade s
+            const float amt = jlimit (0.0f, 1.0f, st[4]);
+            if ((int) v.outL.size() < n) { v.outL.resize ((size_t) n); v.outR.resize ((size_t) n); }
+            std::fill (v.outL.begin(), v.outL.begin() + n, 0.0f); std::fill (v.outR.begin(), v.outR.begin() + n, 0.0f);
+            v.dbl.process (v.send.data(), v.outL.data(), v.outR.data(), n, st[0], st[1], st[2] > 0.5f, st[3], 1.2f * amt * amt);
+            if (v.eqOn) v.weq.set (v.eqSet, fxSampleRate);
+            for (int i = 0; i < n; ++i)
+            {
+                float a = v.outL[(size_t) i], b = v.outR[(size_t) i];
+                if (v.eqOn) { a = v.weq.process (0, a); b = v.weq.process (1, b); }
+                const float k = r0 + (r1 - r0) * (float) (i + 1) / (float) n;
+                dL[i] += a * k; dR[i] += b * k;
+            }
+        }
+    }
 
     // the duck: how close the voice is to its own recent loudness (0 dB under: fully ducked; 20 dB under: free)
     if ((int) fxDuck.size() < n) fxDuck.resize ((size_t) n, 1.0f);
@@ -644,24 +674,6 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         }
     }
 
-    // Double: a second take of the word beside it (not ducked: it is sung with the word)
-    for (auto& v : doubleVoices)
-    {
-        if (! v.used) continue;
-        const auto& st = v.set;   // timing ms, detune cents, voices (0 one, 1 two), spread, amount
-        const float amt = jlimit (0.0f, 1.0f, st[4]);
-        if ((int) v.outL.size() < n) { v.outL.resize ((size_t) n); v.outR.resize ((size_t) n); }
-        std::fill (v.outL.begin(), v.outL.begin() + n, 0.0f); std::fill (v.outR.begin(), v.outR.begin() + n, 0.0f);
-        v.dbl.process (v.send.data(), v.outL.data(), v.outR.data(), n, st[0], st[1], st[2] > 0.5f, st[3], 1.2f * amt * amt);
-        if (v.eqOn) v.weq.set (v.eqSet, rate);
-        for (int i = 0; i < n; ++i)
-        {
-            float l = v.outL[(size_t) i], r = v.outR[(size_t) i];
-            if (v.eqOn) { l = v.weq.process (0, l); r = v.weq.process (1, r); }
-            const float k = ret (i) * og;
-            oL[i] += l * k; oR[i] += r * k;
-        }
-    }
 }
 
 void DualityProcessor::processStereo (AudioBuffer<float>& buffer)

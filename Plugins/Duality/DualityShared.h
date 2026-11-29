@@ -5,27 +5,27 @@
 // the plate, and the words' Echo, Space (once called Throw), Double and EQ. Their order is the order they are saved in; new ones go at the end.
 namespace DualityParams
 {
-    inline constexpr int numShared = 36;
+    inline constexpr int numShared = 37;
     inline const char* const sharedIDs[numShared] {
         "pdecay", "pdamp", "ppre", "plowcut", "phighcut", "pduck", "perspective", "width", "mix", "output",
         "esync", "etime", "enote", "efb", "etype", "etone", "eamt",
         "tfreeze", "tdecay", "tpre", "tsize", "ttone", "tamt",
         "dtime", "ddetune", "dvoices", "dspread", "damt",
-        "qlowg", "qlowf", "qmidg", "qmidf", "qhighg", "qhighf", "qmidq", "qpreset" };
+        "qlowg", "qlowf", "qmidg", "qmidf", "qhighg", "qhighf", "qmidq", "qpreset", "dfade" };
     enum Index { pdecay, pdamp, ppre, plowcut, phighcut, pduck, perspective, width, mix, output,
                  esync, etime, enote, efb, etype, etone, eamt,
                  tfreeze, tdecay, tpre, tsize, ttone, tamt,
                  dtime, ddetune, dvoices, dspread, damt,
-                 qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset };
+                 qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset, dfade };
 
     // the Focus keys' effects, as bits of a word's effects
     enum Effect { throwFx = 0, echoFx = 1, eqFx = 2, doubleFx = 3 };   // (2 was Swell for a day: an EQ from now on)
 
     // each word's own settings for its effects (the Words knobs edit the selected words'): which settings, in what order
-    inline constexpr int numEcho = 7, numThrow = 6, numDouble = 5, numEq = 8;
+    inline constexpr int numEcho = 7, numThrow = 6, numDouble = 6, numEq = 8;
     inline constexpr Index echoSet[numEcho]   { esync, etime, enote, efb, etype, etone, eamt };
     inline constexpr Index throwSet[numThrow] { tfreeze, tdecay, tpre, tsize, ttone, tamt };
-    inline constexpr Index doubleSet[numDouble] { dtime, ddetune, dvoices, dspread, damt };
+    inline constexpr Index doubleSet[numDouble] { dtime, ddetune, dvoices, dspread, damt, dfade };
     inline constexpr Index eqSet[numEq] { qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset };
     // EQ's presets: a starting point for the three bands (low shelf, mid bell, high shelf) - in eqSet order. The
     // middle band is broad in all of them (Q about 1 or under): musical curves, never a narrow honk
@@ -43,7 +43,7 @@ namespace DualityParams
     // the settings a word starts with in a project from before words had their own (the parameters' defaults)
     inline std::array<float, 8> defaultEchoSettings()  { return { 1.0f, 375.0f, 5.0f, 0.35f, 0.0f, -0.3f, 0.5f, 0.0f }; }
     inline std::array<float, 8> defaultThrowSettings() { return { 0.0f, 4.5f, 20.0f, 1.3f, 0.0f, 0.5f, 0.0f, 0.0f }; }
-    inline std::array<float, 8> defaultDoubleSettings() { return { 25.0f, 12.0f, 1.0f, 0.8f, 0.6f, 0.0f, 0.0f, 0.0f }; }
+    inline std::array<float, 8> defaultDoubleSettings() { return { 25.0f, 12.0f, 1.0f, 0.8f, 0.6f, 0.3f, 0.0f, 0.0f }; }
 
     // echo times in note values (Sync): name and length in quarter notes
     inline const char* const noteNames[] { "1/32", "1/16T", "1/16", "1/16D", "1/8T", "1/8", "1/8D", "1/4T", "1/4", "1/4D", "1/2", "1/2D", "1/1" };
