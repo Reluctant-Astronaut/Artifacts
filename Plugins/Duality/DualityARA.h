@@ -126,6 +126,7 @@ namespace DualityARA
         using Marks = std::vector<Mark>;
         // (audio thread: never waits; an empty pointer if the words are being changed this very moment)
         std::shared_ptr<const Marks> marksOf (const std::string& sourceID);
+        std::atomic<int> safetyResets { 0 }; int safetyLogged = 0;   // (the players' safety net: how often it caught a broken block)
 
     protected:
     protected:

@@ -175,6 +175,11 @@ private:
         WordEq weq; std::array<float, 8> eqSet {}; bool eqOn = false;   // EQ on its word's effect (if the word has one)
     };
     std::array<DoubleVoice, DualityParams::voices> doubleVoices;
+    // the safety net: a block that comes out broken (not a number, or far past full scale) is silenced and every
+    // effect started afresh, so nothing can run away; counted, and noted in the words log
+    void resetEffects();
+    void safetyNet (juce::AudioBuffer<float>&, int n);
+    std::atomic<int> safetyResets { 0 }; int safetyLogged = 0;
     float dblRet = 0.0f;   // (the doubles fade in and out with the perspective, as the returns do)
     float fxRet = 0;
     // the voice ducks the effects: while it sings they step back, in its gaps they bloom

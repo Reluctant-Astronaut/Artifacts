@@ -21,26 +21,27 @@ public:
     void reset() { for (auto& b : bands) for (auto& z : b.z) z = {}; }
     float process (int ch, float x)
     {
+        double v = x;   // (in double: a low shelf at 40 Hz is a filter whose poles sit close to the edge)
         for (auto& b : bands)
         {
             auto& z = b.z[(size_t) ch];
-            const float y = b.b0 * x + z[0];
-            z[0] = b.b1 * x - b.a1 * y + z[1];
-            z[1] = b.b2 * x - b.a2 * y;
-            x = y;
+            const double y = b.b0 * v + z[0];
+            z[0] = b.b1 * v - b.a1 * y + z[1];
+            z[1] = b.b2 * v - b.a2 * y;
+            v = y;
         }
-        return x;
+        return (float) v;
     }
 
 private:
-    struct Band { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; std::array<std::array<float, 2>, 2> z {}; };
+    struct Band { double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0; std::array<std::array<double, 2>, 2> z {}; };
     std::array<Band, 3> bands;
     std::array<float, 8> now { -1000.0f };
     double sr = 0;
 
     void norm (Band& b, double b0, double b1, double b2, double a0, double a1, double a2)
     {
-        b.b0 = (float) (b0 / a0); b.b1 = (float) (b1 / a0); b.b2 = (float) (b2 / a0); b.a1 = (float) (a1 / a0); b.a2 = (float) (a2 / a0);
+        b.b0 = b0 / a0; b.b1 = b1 / a0; b.b2 = b2 / a0; b.a1 = a1 / a0; b.a2 = a2 / a0;
     }
     // (the Audio EQ Cookbook's filters)
     void shelf (Band& b, bool high, float hz, float db)

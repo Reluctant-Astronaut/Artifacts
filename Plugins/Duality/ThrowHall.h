@@ -85,9 +85,10 @@ public:
                 const float d = len[l] + depth * wk.now;
                 auto& line = lines[l];
                 const int sz = (int) line.buf.size();
-                float pos = (float) line.w - d;
-                while (pos < 0) pos += (float) sz;
-                const int i0 = (int) pos; const float f = pos - (float) i0;
+                double pos = (double) line.w - (double) d;
+                if (pos < 0) pos += sz;
+                int i0 = (int) pos; const float f = (float) (pos - i0);
+                if (i0 >= sz) i0 -= sz;   // (never one past the end)
                 const int i1 = i0 + 1 >= sz ? 0 : i0 + 1;
                 float v = line.buf[(size_t) i0] + f * (line.buf[(size_t) i1] - line.buf[(size_t) i0]);
                 v *= gain[l];

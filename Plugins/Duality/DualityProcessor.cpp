@@ -282,12 +282,44 @@ void DualityProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
         processStereo (st);
         if (wordsBound) wordReturns (st, n);
         buffer.copyFrom (0, 0, st, 0, 0, n); buffer.addFrom (0, 0, st, 1, 0, n); buffer.applyGain (0, 0, n, 0.5f);
+        safetyNet (buffer, n);
         return;
     }
     if (getTotalNumInputChannels() == 1) buffer.copyFrom (1, 0, buffer, 0, 0, n);
     if (wordsBound) wordSends (buffer, n);
     processStereo (buffer);
     if (wordsBound) wordReturns (buffer, n);
+    safetyNet (buffer, n);
+}
+
+// the safety net (see DualityProcessor.h): +24 dBFS is never music
+void DualityProcessor::safetyNet (AudioBuffer<float>& buffer, int n)
+{
+    bool broken = false;
+    for (int c = 0; c < buffer.getNumChannels() && ! broken; ++c)
+    {
+        const float* p = buffer.getReadPointer (c);
+        for (int i = 0; i < n; ++i) if (! (std::abs (p[i]) < 16.0f)) { broken = true; break; }   // (a NaN fails this too)
+    }
+    if (broken)
+    {
+        buffer.clear(); resetEffects(); safetyResets.fetch_add (1);
+       #if JucePlugin_Enable_ARA
+        if (araDoc != nullptr) araDoc->safetyResets.fetch_add (1);
+       #endif
+    }
+}
+
+void DualityProcessor::resetEffects()
+{
+    plate.reset();
+    for (auto& v : throwVoices)
+    {
+        v.hall.reset(); std::fill (v.pre.begin(), v.pre.end(), 0.0f);
+        v.env = v.hpz = v.esLp = v.hold = 0; v.lp[0] = v.lp[1] = v.hp[0] = v.hp[1] = 0; v.weq.reset();
+    }
+    for (auto& v : echoVoices) { v.echo.prepare ((int) v.echo.l.size()); v.env = 0; v.weq.reset(); }
+    for (auto& v : doubleVoices) { v.dbl.reset(); v.env = 0; v.weq.reset(); }
 }
 
 //==============================================================================
@@ -473,10 +505,14 @@ void DualityProcessor::wordSends (AudioBuffer<float>& dry, int n)
 
 float DualityProcessor::Echo::read (const std::vector<float>& b, float d) const
 {
+    // (in double, and the index kept inside the buffer: a float position just under 0, wrapped, can round up to the
+    // buffer's end - one sample past it - and what lies there is not audio. That was the noise storm.)
     const int size = (int) b.size();
-    float pos = (float) w - d;
-    while (pos < 0) pos += (float) size;
-    const int i0 = (int) pos; const float f = pos - (float) i0;
+    if (! std::isfinite (d)) return 0.0f;
+    double pos = (double) w - (double) d;
+    pos -= std::floor (pos / size) * size;
+    int i0 = (int) pos; const float f = (float) (pos - i0);
+    if (i0 >= size) i0 -= size; if (i0 < 0) i0 += size;
     const int i1 = i0 + 1 >= size ? 0 : i0 + 1;
     return b[(size_t) i0] + f * (b[(size_t) i1] - b[(size_t) i0]);
 }
@@ -868,6 +904,16 @@ WordsView DualityProcessor::getWordsView()
     ARAPlaybackRegion* region = nullptr;
     DualityARA::DocumentController* doc = nullptr;
     if (! pickRegion (region, doc)) return v;
+   #if DUALITY_WORDS
+    // the safety net caught something: noted in the words log (when and with which build), to find what broke
+    if (const int caught = doc->safetyResets.load(); caught != doc->safetyLogged)
+    {
+        doc->safetyLogged = caught;
+        DualityWords::modelFile().getSiblingFile ("Duality words log.txt")
+            .appendText ("---- " + Time::getCurrentTime().toString (true, true) + "  build " ARTIFACTS_BUILD "\nSAFETY: a broken block was silenced and the effects reset ("
+                         + String (caught) + " so far)\n");
+    }
+   #endif
 
     // the knobs and the document agree: the track's settings on a new track, then whichever side moved
     {

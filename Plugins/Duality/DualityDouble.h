@@ -52,7 +52,8 @@ public:
                                                base * (1.0 + 0.15 * t.walk) + depth * std::sin (juce::MathConstants<double>::twoPi * t.phase));
                 t.buf[(size_t) t.w] = in[i];
                 double pos = (double) t.w - d; if (pos < 0) pos += sz;
-                const int i0 = (int) pos; const float f = (float) (pos - i0); const int i1 = i0 + 1 >= sz ? 0 : i0 + 1;
+                int i0 = (int) pos; if (i0 >= sz) i0 -= sz;   // (never one past the end)
+                const float f = (float) (pos - std::floor (pos)); const int i1 = i0 + 1 >= sz ? 0 : i0 + 1;
                 float y = t.buf[(size_t) i0] + f * (t.buf[(size_t) i1] - t.buf[(size_t) i0]);
                 if (++t.w >= sz) t.w = 0;
                 t.lp += lpC * (y - t.lp); y = t.lp;   // (a second take a touch softer)
@@ -66,6 +67,8 @@ public:
             for (int i = 0; i < n; ++i) { t.buf[(size_t) t.w] = in[i]; if (++t.w >= sz) t.w = 0; }
         }
     }
+
+    void reset() { for (auto& t : takes) { std::fill (t.buf.begin(), t.buf.end(), 0.0f); t.lp = 0; } }
 
 private:
     struct Take { std::vector<float> buf; int w = 0; double phase = 0, rate = 0.3; float walk = 0, walkT = 0, lp = 0; int walkCount = 0; };
