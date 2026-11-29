@@ -40,8 +40,14 @@ public:
             auto& t = takes[(size_t) k];
             const double depth = (std::pow (2.0, juce::jlimit (0.0f, 50.0f, cents) / 1200.0) - 1.0) * sr / (juce::MathConstants<double>::twoPi * t.rate);
             // where it sits: one double to the right of centre; two, one each side
-            const float pan = 0.5f + (k == 0 ? (two ? -0.5f : 0.5f) : 0.5f) * juce::jlimit (0.0f, 1.0f, spread);
-            const float gl = std::cos (pan * juce::MathConstants<float>::halfPi), gr = std::sin (pan * juce::MathConstants<float>::halfPi);
+            // Spread: the first three quarters take a double from the middle to the edge; the last quarter takes it past
+            // the speaker (a little of it, turned upside down, on the other side: the ear hears it beyond the edge)
+            const float sp = juce::jlimit (0.0f, 1.0f, spread);
+            const float pan = 0.5f + (k == 0 ? (two ? -0.5f : 0.5f) : 0.5f) * juce::jmin (1.0f, sp / 0.75f);
+            const float beyond = 0.3f * juce::jmax (0.0f, (sp - 0.75f) / 0.25f);
+            const bool leftSide = pan < 0.5f;
+            float gl = std::cos (pan * juce::MathConstants<float>::halfPi), gr = std::sin (pan * juce::MathConstants<float>::halfPi);
+            if (leftSide) gr -= beyond * gl; else gl -= beyond * gr;
             const int sz = (int) t.buf.size();
             for (int i = 0; i < n; ++i)
             {

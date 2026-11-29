@@ -85,12 +85,12 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ttone", 1 }, "Space Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tamt", 1 }, "Space Amount", unit, 0.5f, pct));
     // Double: a second take of the word
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dtime", 1 }, "Double Timing", skewed (5.0f, 60.0f, 25.0f), 25.0f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dtime", 1 }, "Double Timing", skewed (5.0f, 120.0f, 35.0f), 25.0f,
         AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ddetune", 1 }, "Double Detune", NormalisableRange<float> (0.0f, 40.0f, 0.1f), 12.0f,
         AudioParameterFloatAttributes().withLabel ("ct").withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ct"; })));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "dvoices", 1 }, "Double Voices", StringArray { "One", "Two" }, 1));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dspread", 1 }, "Double Spread", unit, 0.8f, pct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dspread", 1 }, "Double Spread", unit, 0.6f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "damt", 1 }, "Double Amount", unit, 0.6f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "dfade", 1 }, "Double Fade", skewed (0.05f, 2.0f, 0.4f), 0.3f,
         AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float v, int) { return String (v, 2) + " s"; })));
