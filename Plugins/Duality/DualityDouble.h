@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include "SincRead.h"
 #include <array>
 #include <cmath>
 #include <vector>
@@ -54,13 +55,10 @@ public:
                 if (++t.walkCount > (int) (sr * 0.5)) { t.walkCount = 0; t.walkT = rng.nextFloat() * 2.0f - 1.0f; }
                 t.walk += wc * (t.walkT - t.walk);
                 t.phase += t.rate / sr; if (t.phase >= 1.0) t.phase -= 1.0;
-                const double d = juce::jlimit (2.0, (double) sz - 4.0,
+                const double d = juce::jlimit (12.0, (double) sz - 12.0,
                                                base * (1.0 + 0.15 * t.walk) + depth * std::sin (juce::MathConstants<double>::twoPi * t.phase));
                 t.buf[(size_t) t.w] = in[i];
-                double pos = (double) t.w - d; if (pos < 0) pos += sz;
-                int i0 = (int) pos; if (i0 >= sz) i0 -= sz;   // (never one past the end)
-                const float f = (float) (pos - std::floor (pos)); const int i1 = i0 + 1 >= sz ? 0 : i0 + 1;
-                float y = t.buf[(size_t) i0] + f * (t.buf[(size_t) i1] - t.buf[(size_t) i0]);
+                float y = SincRead::read (t.buf, t.w, d);   // (see SincRead.h: the sway bends the pitch, nothing else)
                 if (++t.w >= sz) t.w = 0;
                 t.lp += lpC * (y - t.lp); y = t.lp;   // (a second take a touch softer)
                 outL[i] += y * gl * gain; outR[i] += y * gr * gain;

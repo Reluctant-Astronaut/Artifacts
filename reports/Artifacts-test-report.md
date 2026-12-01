@@ -1,6 +1,6 @@
 # Artifacts: test report
 
-Plugins: Console RA-1, Kintsugi, Duality, Anemoia, Equanimity (v1.0.0, JUCE 8.0.9). Tested on Linux x86-64, VST3, at 44.1, 48 and 96 kHz, stereo.
+Plugins: Console RA-1, Kintsugi, Duality, Anemoia, Equanimity (v1.0.0, JUCE 8.0.9). Re-run on 1 December 2026; Duality's word effects added (section 7). Sections 3-5 describe Duality as it was before it became the EMT plate with word effects (its Room/Hall/IR modes are gone). Tested on Linux x86-64, VST3, at 44.1, 48 and 96 kHz, stereo.
 Raw numbers: `reports/data/*.tsv` (one row per measurement: plugin, test, metric, value, verdict). Spectra: `reports/data/*.csv`. Plots: `reports/img/`.
 
 ## 1. pluginval (strictness 10, in-process, GUI tests skipped)
@@ -21,7 +21,7 @@ Verdict counts from the final run (PASS / WARN / FAIL; INFO rows are plain measu
 |---|---|---|---|
 | Console RA-1 | 81 | 4 | 0 |
 | Kintsugi | 80 | 4 | 1 |
-| Duality | 76 | 2 | 0 |
+| Duality | 123 | 1 | 0 |
 | Anemoia | 58 | 0 | 0 |
 | Equanimity | 72 | 0 | 0 |
 
@@ -83,3 +83,23 @@ Checked against the published EQP-1A specification (EQ in, reference +10 dBm tak
 - Auto gain: with pink noise, bass boost, air boost, mid dip, high cut and a mixed setting all stay within about 1 dB of the unprocessed level (off, they move by -1.7 to +7 dB); a flat EQ is untouched.
 Not modelled: the 600 ohm / 50 ohm impedances and the hardware noise floor (92 dB below +10 dBm); the plugin is digital-quiet.
 The EQ is a coupled set of biquads (resonant boost shelf and gentle atten shelf that give way to each other, three midrange bells, peak, high shelf) tuned to the hardware curves, not a component-level circuit simulation.
+
+## 7. Duality's word effects (December 2026)
+Space, Echo (Tape and Ping-Pong), Double and EQ, each on marked "words", tested in Subject with Mix at 0 so the effect can be measured alone, at 44.1, 48 and 96 kHz (`reports/data/Duality-words.tsv`; run with `DualityTests <dir> wordtests`). 140 PASS, 1 WARN, 0 FAIL.
+
+| Test | Result |
+|---|---|
+| Extremes: every effect at maximum (Feedback 0.95, Space 20 s, Freeze, Double 120 ms / 40 cents / full spread, EQ +12 dB on all bands), 12 hot words, then 30 s of silence | No NaN or Inf. Peaks 1.6-5.9 dB over the input's own peak (Double at max with two voices: 6.5 dB at 44.1 kHz, the one WARN). Every tail keeps falling (Echo Tape to -126 dBFS, Ping-Pong to -79 dBFS 26 s after the last word: Feedback 0.95 is meant to ring long). |
+| Amount at 0 | Identical to no effect at all (bit-exact) for Space, Echo and Double. |
+| A word's edges (220 Hz tone, the effect coming in and going out) | No clicks: the largest jolt at the edges is 0.6-1.4x the largest in the steady middle. |
+| Aliasing (an 8.16 kHz tone as the word) | Anything that is not the tone, its harmonics or the intended pitch sway: Space -84 dB, Echo Tape -104 dB, Ping-Pong -128 dB, Double -81 dB, Echo with EQ -112 dB (all against the tone going in). |
+| Mono fold-down | Tape echo and EQ'd echo: mono. Space and Ping-Pong: uncorrelated left/right (-3 dB in mono, as a wide reverb). Double at default: correlation 0.63, -0.9 dB in mono; Spread at maximum (past the speakers): -0.2, the doubles about 3 dB quieter in mono. |
+| Timing | Echo 1/8 at 120 bpm: 250.06 ms (set: 250). Double at default: 23.5 ms (set 25 ms, drifting +-15 %). |
+| EQ presets (Echo's repeat, EQ on vs off) | Phone: -17.7 dB at 125 Hz, -6 at 500, +3.0 at 1.7 kHz, -9 at 4 kHz, -17 at 8 kHz. Radio: -10.7 / -0.3 / +3.4 / -1.9 / -8.4. Walkie-talkie: -17.9 / -12 / +1.9 / -10 / -17. |
+| Silence in | Silence out (no noise, no DC) with every effect on a word. |
+| pluginval, strictness 10 | SUCCESS. |
+
+### What the tests found, and what was fixed
+1. **Double buzzed on bright words.** Its delay sways (that is how a second take drifts in pitch), and it read between samples with a straight line, which dulls the highs by an amount that depends on where it reads. As the delay swayed, that came and went a few hundred times a second: stray content 27-49 dB under an 8 kHz tone, a rough edge on S's and air. Now a 16-point windowed-sinc read (`SincRead.h`): -81 dB, only the intended pitch sway remains.
+2. **The tape echo's saturation folded back** (-64 to -71 dB): the word was saturated before the tape's high roll-off, so its overtones folded back below Nyquist. The roll-off now comes first, as in a tape machine's record path: -91 to -108 dB. The echo's sound on the test vocal is the same within 2 dB in every band. Echo also reads with the windowed sinc now (its wow and flutter sway the delay too).
+3. **The noise storm** (found in use, not by these tests): an echo read could land one sample past its buffer. Fixed, with a safety net that silences and resets a broken block and notes it in the words log.

@@ -505,17 +505,11 @@ void DualityProcessor::wordSends (AudioBuffer<float>& dry, int n)
 
 float DualityProcessor::Echo::read (const std::vector<float>& b, float d) const
 {
-    // (in double, and the index kept inside the buffer: a float position just under 0, wrapped, can round up to the
-    // buffer's end - one sample past it - and what lies there is not audio. That was the noise storm.)
-    const int size = (int) b.size();
+    // (a windowed sinc between samples, SincRead.h: the tape's wow and flutter sway the delay, and a straight line
+    // between samples would put a buzz on the highs as it does; every index kept inside the buffer - one past its end,
+    // once, was the noise storm)
     if (! std::isfinite (d)) return 0.0f;
-    double pos = (double) w - (double) d;
-    pos -= std::floor (pos / size) * size;
-    int i0 = (int) pos; const float f = (float) (pos - i0);
-    if (i0 >= size) i0 -= size;
-    if (i0 < 0) i0 += size;
-    const int i1 = i0 + 1 >= size ? 0 : i0 + 1;
-    return b[(size_t) i0] + f * (b[(size_t) i1] - b[(size_t) i0]);
+    return SincRead::read (b, w, juce::jlimit (12.0, (double) b.size() - 12.0, (double) d));
 }
 
 void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
@@ -610,6 +604,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         float lpHz, hpHz; tone (st[5], lpHz, hpHz);
         if (tape) { lpHz = jmin (lpHz, 3200.0f); hpHz = jmax (hpHz, 160.0f); }
         const float lc = coef (lpHz), hc = coef (hpHz), darkC = coef (jmin (lpHz, 2200.0f));
+        const float inC = coef (jmin (lpHz * 1.6f, 9000.0f));   // (the tape's record path: above its playback tone)
         const float amt = jlimit (0.0f, 1.0f, st[6]);
         const float wowInc = (float) (MathConstants<double>::twoPi * 0.5 / rate), wowDepth = (float) (0.0007 * rate);
         const float flutInc = (float) (MathConstants<double>::twoPi * 6.3 / rate), flutDepth = (float) (0.00009 * rate);
@@ -633,7 +628,10 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
                     echo.hp[c] += hc * (f[c] - echo.hp[c]); f[c] -= echo.hp[c];
                     f[c] = std::tanh (2.2f * f[c]) / 2.2f;
                 }
-                x = std::tanh (1.54f * x) / 1.54f;   // (the first repeat is coloured too)
+                // (the first repeat is coloured too; its highs rolled off before the saturation, as a tape machine's record
+                // path does, so the saturation's overtones of a bright word do not fold back down as noise)
+                echo.inLp[0] += inC * (x - echo.inLp[0]); echo.inLp[1] += inC * (echo.inLp[0] - echo.inLp[1]);
+                x = std::tanh (1.54f * echo.inLp[1]) / 1.54f;
                 echo.l[(size_t) echo.w] = x + fb * f[0]; echo.r[(size_t) echo.w] = x + fb * f[1];
                 outL = f[0]; outR = f[1];
             }

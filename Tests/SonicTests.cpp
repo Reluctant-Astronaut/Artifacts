@@ -4,6 +4,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "ArtifactsProcessor.h"
+#include "DualityShared.h"
 #include <complex>
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter();
@@ -1357,6 +1358,177 @@ static void wordsProbe (double sr)
     }
 }
 
+//==============================================================================
+// Duality's word effects (Space, Echo, Double, EQ), each on marked "words" (DUALITY_TEST_MARKS), in Subject with Mix 0
+// so that out minus dry is the effect alone. Stability at the extremes, silence afterwards, nulling when off, clicks at a
+// word's edges, aliasing, mono fold-down, timing and the EQ's curves.
+static void testWords (double sr)
+{
+    if (! isReverb()) return;
+    struct Out { Buf l, r; };
+    auto run = [sr] (const String& marks, const Buf& in, std::function<void (Rig&)> setup)
+    {
+        if (marks.isNotEmpty()) setenv ("DUALITY_TEST_MARKS", marks.toRawUTF8(), 1); else unsetenv ("DUALITY_TEST_MARKS");
+        Out o;
+        {
+            Rig r (sr); r.set ("perspective", 2); r.norm ("mix", 0.0f); setup (r);
+            r.process (in, in, o.l, o.r);
+        }
+        unsetenv ("DUALITY_TEST_MARKS");
+        return o;
+    };
+    auto wet = [&] (const String& marks, const Buf& in, std::function<void (Rig&)> setup)
+    {
+        auto a = run (marks, in, setup), d = run ({}, in, setup);
+        for (size_t i = 0; i < a.l.size(); ++i) { a.l[i] -= d.l[i]; a.r[i] -= d.r[i]; }
+        return a;
+    };
+    auto rmsDb = [sr] (const Buf& b, double t0, double t1) { double s = 0; int c = 0; for (int i = (int) (t0 * sr); i < (int) (t1 * sr) && i < (int) b.size(); ++i) { s += (double) b[(size_t) i] * b[(size_t) i]; ++c; } return 10.0 * std::log10 (s / std::max (1, c) + 1e-24); };
+    auto peakDb = [] (const Out& o) { double p = 0; for (auto& b : { &o.l, &o.r }) for (float v : *b) p = std::max (p, (double) std::abs (v)); return db (p); };
+    auto broken = [] (const Out& o) { return bad (o.l) || bad (o.r); };
+    struct Fx { const char* name; int mask; std::function<void (Rig&)> maxed, normal; };
+    const std::vector<Fx> fx {
+        { "Space", 1, [] (Rig& r) { r.set ("tamt", 1); r.set ("tdecay", 20); r.set ("tsize", 1.4f); }, [] (Rig& r) { r.set ("tamt", 0.5f); } },
+        { "Space_freeze", 1, [] (Rig& r) { r.set ("tamt", 1); r.set ("tfreeze", 1); }, [] (Rig& r) { r.set ("tamt", 0.5f); r.set ("tfreeze", 1); } },
+        { "Echo_tape", 2, [] (Rig& r) { r.set ("eamt", 1); r.set ("efb", 0.95f); r.set ("etype", 0); }, [] (Rig& r) { r.set ("etype", 0); } },
+        { "Echo_pingpong", 2, [] (Rig& r) { r.set ("eamt", 1); r.set ("efb", 0.95f); r.set ("etype", 1); }, [] (Rig& r) { r.set ("etype", 1); } },
+        { "Double", 8, [] (Rig& r) { r.set ("damt", 1); r.set ("dtime", 120); r.set ("ddetune", 40); r.set ("dspread", 1); r.set ("dfade", 2); }, [] (Rig&) {} },
+        { "Echo_EQ_phone", 6, [] (Rig& r) { r.set ("eamt", 1); r.set ("efb", 0.95f); r.set ("qlowg", 12); r.set ("qmidg", 12); r.set ("qhighg", 12); r.set ("qmidq", 6); },
+                              [] (Rig& r) { r.set ("qlowg", -18); r.set ("qlowf", 450); r.set ("qmidg", 6); r.set ("qmidf", 1700); r.set ("qhighg", -18); r.set ("qhighf", 3200); r.set ("qmidq", 0.9f); } },
+    };
+
+    // 1. at the extremes: 12 hot words (pink noise at -12 dBFS RMS, a loud vocal) every 2 s, then 30 s of nothing
+    {
+        const int n = (int) (sr * 54);
+        Buf in ((size_t) n, 0.0f); auto noise = pink ((int) (sr * 1.2), 0.25f, 11);
+        String marks;
+        for (int k = 0; k < 12; ++k)
+        {
+            const int at = (int) (sr * (0.5 + 2.0 * k));
+            for (int i = 0; i < (int) noise.size(); ++i) in[(size_t) (at + i)] = noise[(size_t) i];
+            marks << (marks.isEmpty() ? "" : ",") << String (0.5 + 2.0 * k, 3) << "-" << String (1.7 + 2.0 * k, 3) << ":";
+        }
+        for (auto& f : fx)
+        {
+            String m; for (auto& t : StringArray::fromTokens (marks, ",", "")) m << (m.isEmpty() ? "" : ",") << t << f.mask;
+            auto o = run (m, in, f.maxed);
+            row ("words_extreme", String (f.name) + "_NaN_or_Inf", broken (o) ? 1 : 0, broken (o) ? "FAIL" : "PASS");
+            double inPeak = 0; for (float v : in) inPeak = std::max (inPeak, (double) std::abs (v));
+            row ("words_extreme", String (f.name) + "_peak_over_input_peak_dB", peakDb (o) - db (inPeak), lim (peakDb (o) - db (inPeak), 6.0, 10.0));
+            // (everything at maximum: Feedback 0.95 and a 20 s Space are meant to ring for long; they must only keep falling)
+            const double late = rmsDb (o.l, 50.0, 54.0), later = rmsDb (o.l, 30.0, 34.0);
+            row ("words_extreme", String (f.name) + "_level_26s_after_last_word_dBFS", late, "INFO");
+            const bool silent = late < -150.0 && later < -150.0;   // (Double has no tail: long gone)
+            row ("words_extreme", String (f.name) + "_still_falling_dB_per_20s", late - later, silent ? "PASS" : lim (late - later, -6.0, -1.0));
+        }
+    }
+    // 2. off is off: the effect marked, its Amount at 0 - the same as no words at all
+    {
+        const int n = (int) (sr * 4); auto in = pink (n, 0.1f, 3);
+        for (auto& f : fx)
+        {
+            if (String (f.name).contains ("EQ") || String (f.name).contains ("freeze")) continue;
+            auto o = wet (String ("0.5-2.0:") + String (f.mask), in, [] (Rig& r) { r.set ("tamt", 0); r.set ("eamt", 0); r.set ("damt", 0); });
+            double p = 0; for (float v : o.l) p = std::max (p, (double) std::abs (v));
+            row ("words_null", String (f.name) + "_amount0_residual_dBFS", db (p), lim (db (p), -120.0, -96.0));
+        }
+    }
+    // 3. a word's edges: a 220 Hz tone throughout, the word marked in the middle - no click where the effect comes and goes
+    {
+        const int n = (int) (sr * 4); Buf in ((size_t) n);
+        for (int i = 0; i < n; ++i) in[(size_t) i] = 0.25f * (float) std::sin (MathConstants<double>::twoPi * 220.0 * i / sr);
+        for (auto& f : fx)
+        {
+            auto o = wet (String ("1.0-2.5:") + String (f.mask), in, f.normal);
+            // a click: a jolt (second difference) at the word's edges bigger than any in the effect's steady middle
+            auto jolt = [&] (double t0, double t1) { double m = 0; for (int i = (int) (t0 * sr); i < (int) (t1 * sr); ++i)
+                                                         m = std::max (m, std::abs ((double) o.l[(size_t) i + 1] - 2.0 * o.l[(size_t) i] + o.l[(size_t) i - 1])); return m; };
+            const double steady = std::max (1e-12, jolt (1.6, 2.2));
+            const double worst = std::max ({ jolt (0.9, 1.15), jolt (2.4, 2.8) }) / steady;
+            row ("words_edges", String (f.name) + "_edge_jolt_vs_steady", worst, lim (worst, 1.5, 3.0));
+        }
+    }
+    // 4. aliasing: an 8.16 kHz tone as the word - anything audible in the effect that is not 8.16 kHz or its harmonics
+    //    (or their own wobble: Double and the tape echo bend the pitch a little on purpose, so +-400 Hz around each is
+    //    theirs), against the tone going in
+    {
+        const int n = (int) (sr * 3); Buf in ((size_t) n);
+        const double f0 = 8160.0;
+        for (int i = 0; i < n; ++i) in[(size_t) i] = 0.4f * (float) std::sin (MathConstants<double>::twoPi * f0 * i / sr);
+        for (auto& f : fx)
+        {
+            if (String (f.name).contains ("freeze")) continue;
+            auto o = wet ("0.0-3.0:" + String (f.mask), in, f.normal);
+            const auto P = welch (o.l, (int) (1.0 * sr), (int) (1.8 * sr));
+            double total = 0, spur = 0;
+            for (size_t k = 1; k < P.size(); ++k)
+            {
+                const double hz = (double) k * sr / (2.0 * (double) (P.size() - 1));
+                if (hz < 20.0 || hz > 20000.0) continue;
+                total += P[k];
+                bool harmonic = false; for (int h = 1; h * f0 < 20000.0; ++h) harmonic = harmonic || std::abs (hz - h * f0) < 400.0;
+                if (! harmonic) spur += P[k];
+            }
+            const auto Pin = welch (in, (int) (1.0 * sr), (int) (1.8 * sr));
+            double tone = 0; for (size_t k = 1; k < Pin.size(); ++k) tone += Pin[k];
+            const double rel = 10.0 * std::log10 ((spur + 1e-30) / (tone + 1e-30));
+            row ("words_alias", String (f.name) + "_non_harmonic_vs_input_tone_dB", rel, lim (rel, -80.0, -65.0));
+            row ("words_alias", String (f.name) + "_effect_vs_input_tone_dB", 10.0 * std::log10 ((total + 1e-30) / (tone + 1e-30)), "INFO");
+        }
+    }
+    // 5. mono fold-down and stereo: how much of each effect survives a mono speaker
+    {
+        const int n = (int) (sr * 4); auto in = pink (n, 0.1f, 5);
+        for (auto& f : fx)
+        {
+            auto o = wet ("0.5-2.0:" + String (f.mask), in, f.normal);
+            double sL = 0, sR = 0, sM = 0, sLR = 0;
+            for (size_t i = 0; i < o.l.size(); ++i) { sL += o.l[i] * o.l[i]; sR += o.r[i] * o.r[i]; sLR += o.l[i] * o.r[i]; const double m = 0.5 * (o.l[i] + o.r[i]); sM += m * m; }
+            const double corr = sLR / std::sqrt (sL * sR + 1e-30);
+            const double loss = 10.0 * std::log10 (sM / (0.25 * (sL + sR) + 1e-30) + 1e-30) - 10.0 * std::log10 (2.0);   // (0 dB: as loud in mono as an identical L/R pair would be... -3 dB: fully uncorrelated)
+            row ("words_stereo", String (f.name) + "_LR_correlation", corr, corr > -0.3 ? "PASS" : corr > -0.6 ? "WARN" : "FAIL");
+            row ("words_stereo", String (f.name) + "_mono_fold_vs_identical_dB", loss, lim (loss, -6.0, -9.0, false));
+        }
+        auto wide = wet ("0.5-2.0:8", in, [] (Rig& r) { r.set ("dspread", 1); });
+        double sLR = 0, sL = 0, sR = 0; for (size_t i = 0; i < wide.l.size(); ++i) { sL += wide.l[i] * wide.l[i]; sR += wide.r[i] * wide.r[i]; sLR += wide.l[i] * wide.r[i]; }
+        row ("words_stereo", "Double_spread_max_LR_correlation", sLR / std::sqrt (sL * sR + 1e-30), "INFO");
+    }
+    // 6. timing: Echo at 1/8 and 120 bpm repeats 250 ms after the word; Double comes 25 ms late (by default)
+    {
+        const int n = (int) (sr * 2); Buf in ((size_t) n, 0.0f);
+        for (int i = (int) (0.2 * sr); i < (int) (0.2 * sr) + 64; ++i) in[(size_t) i] = 0.5f;   // a short click as the word
+        auto at = [sr] (const Buf& b, double from) { int best = 0; float v = 0; for (int i = (int) (from * sr); i < (int) b.size(); ++i) if (std::abs (b[(size_t) i]) > v) { v = std::abs (b[(size_t) i]); best = i; } return best / sr; };
+        auto e = wet ("0.15-0.3:2", in, [] (Rig& r) { r.set ("esync", 1); r.set ("enote", 5); r.set ("efb", 0); r.set ("etype", 1); });
+        row ("words_timing", "Echo_1_8_at_120bpm_ms", 1000.0 * (at (e.l, 0.3) - 0.2), lim (std::abs (1000.0 * (at (e.l, 0.3) - 0.2) - 250.0), 2.0, 5.0));
+        auto d = wet ("0.15-0.3:8", in, [] (Rig& r) { r.set ("dvoices", 0); });
+        double m = 0; int idx = 0; for (int i = 0; i < n; ++i) { const double v = std::abs (d.l[(size_t) i]) + std::abs (d.r[(size_t) i]); if (v > m) { m = v; idx = i; } }
+        row ("words_timing", "Double_default_ms", 1000.0 * (idx / sr - 0.2), "INFO");
+    }
+    // 7. the EQ's curves, on Echo's first repeat of pink noise (EQ on vs off), octave by octave
+    {
+        const int n = (int) (sr * 6); auto in = pink (n, 0.1f, 9);
+        auto base = wet ("0.5-4.0:2", in, [] (Rig& r) { r.set ("efb", 0); r.set ("etone", 0); r.set ("etype", 1); });
+        const auto Pb = welch (base.l, (int) (1.0 * sr), (int) (3.0 * sr));
+        for (auto& pr : { std::make_pair ("Phone", 1), std::make_pair ("Radio", 2), std::make_pair ("Walkie-talkie", 4) })
+        {
+            const auto& v = DualityParams::eqPresets[pr.second].v;
+            auto o = wet ("0.5-4.0:6", in, [&v] (Rig& r) { r.set ("efb", 0); r.set ("etone", 0); r.set ("etype", 1);
+                                                          const char* ids[] { "qlowg", "qlowf", "qmidg", "qmidf", "qhighg", "qhighf", "qmidq" };
+                                                          for (int i = 0; i < 7; ++i) r.set (ids[i], v[i]); });
+            const auto P = welch (o.l, (int) (1.0 * sr), (int) (3.0 * sr));
+            for (double hz : { 125.0, 500.0, 1700.0, 4000.0, 8000.0 })
+                row ("words_eq", String (pr.first) + "_gain_dB_at_" + String ((int) hz) + "Hz",
+                     10.0 * std::log10 (bandPower (P, hz / 1.41, hz * 1.41, sr) / (bandPower (Pb, hz / 1.41, hz * 1.41, sr) + 1e-30)));
+        }
+    }
+    // 8. silence in, silence out, with every effect on a word and nothing sung
+    {
+        const int n = (int) (sr * 6); Buf in ((size_t) n, 0.0f);
+        auto o = run ("0.5-5.0:15", in, [] (Rig& r) { r.set ("tamt", 1); r.set ("eamt", 1); r.set ("damt", 1); });
+        row ("words_silence", "all_effects_output_peak_dBFS", peakDb (o), lim (peakDb (o), -120.0, -100.0));
+    }
+}
+
 static void plateProbe (double sr)
 {
     auto band = [sr] (const Buf& x, double fc, double q)   // a two-pole band-pass (RBJ), run twice
@@ -1539,6 +1711,7 @@ int main (int argc, char** argv)
     if (argc > 2 && String (argv[2]) == "hiprobe") { hiProbe(); return 0; }
     if (argc > 2 && String (argv[2]) == "plateprobe") { plateProbe (sr); return 0; }
     if (argc > 2 && String (argv[2]) == "wordsprobe") { wordsProbe (sr); return 0; }
+    if (argc > 2 && String (argv[2]) == "wordtests") { for (double rate : { 44100.0, 48000.0, 96000.0 }) { gSuffix = "@" + String ((int) rate); testWords (rate); } return 0; }
     if (argc > 4 && String (argv[2]) == "process") { StringArray kv; for (int i = 5; i < argc; ++i) kv.add (argv[i]); processFile (sr, File (argv[3]), File (argv[4]), kv); return 0; }
     if (argc > 5 && String (argv[2]) == "plateir") { plateIR (sr, String (argv[3]).getFloatValue(), String (argv[4]).getFloatValue(), File (argv[5])); return 0; }
     if (gName.contains ("Equanimity")) { testEquanimity (sr); return 0; }
@@ -1552,6 +1725,7 @@ int main (int argc, char** argv)
     testDelay (sr);
     testReverb (sr);
     testClicks (sr);
+    testWords (sr);
     testRobust (sr);
     return 0;
 }

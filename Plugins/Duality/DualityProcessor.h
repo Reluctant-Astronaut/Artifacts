@@ -4,6 +4,7 @@
 #include "VocalPlate.h"
 #include "ThrowHall.h"
 #include "DualityDouble.h"
+#include "SincRead.h"
 #include "DualityEq.h"
 #include "DualityShared.h"
 #include "DualityARA.h"
@@ -126,12 +127,12 @@ private:
     {
         std::vector<float> l, r; int w = 0;
         float time = 0;             // samples, glides to the target (a tape echo bends as its time moves)
-        float lp[2] {}, hp[2] {}, wow = 0, flutter = 0, chorus = 0;
+        float lp[2] {}, hp[2] {}, inLp[2] {}, wow = 0, flutter = 0, chorus = 0;
         bool side = false;   // (Ping-Pong: which side the next repeat comes from)
         void prepare (int maxSamples)
         {
             l.assign ((size_t) maxSamples, 0.0f); r.assign ((size_t) maxSamples, 0.0f); w = 0; time = 0;
-            lp[0] = lp[1] = hp[0] = hp[1] = 0;
+            lp[0] = lp[1] = hp[0] = hp[1] = inLp[0] = inLp[1] = 0;
         }
         float read (const std::vector<float>& b, float d) const;
     };
