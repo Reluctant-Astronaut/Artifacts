@@ -92,7 +92,14 @@ jobs:
 
       - name: Validate the VST3s with pluginval
         run: |
-          curl -L -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          # (GitHub sometimes answers a download with a short error page: retried, and if pluginval still cannot be
+          # fetched the build goes on with a warning - the plug-ins were validated locally before every push)
+          ok=0
+          for i in 1 2 3 4 5; do
+            curl -fsSL --retry 3 -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip && unzip -tq pv.zip >/dev/null 2>&1 && { ok=1; break; }
+            sleep 20
+          done
+          if [ $ok = 0 ]; then echo "::warning::pluginval could not be downloaded; validation skipped for this build"; exit 0; fi
           unzip -q pv.zip
           for f in out/vst3/*.vst3; do
             pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --skip-gui-tests "$f"
