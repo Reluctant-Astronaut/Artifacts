@@ -512,7 +512,8 @@ float DualityProcessor::Echo::read (const std::vector<float>& b, float d) const
     double pos = (double) w - (double) d;
     pos -= std::floor (pos / size) * size;
     int i0 = (int) pos; const float f = (float) (pos - i0);
-    if (i0 >= size) i0 -= size; if (i0 < 0) i0 += size;
+    if (i0 >= size) i0 -= size;
+    if (i0 < 0) i0 += size;
     const int i1 = i0 + 1 >= size ? 0 : i0 + 1;
     return b[(size_t) i0] + f * (b[(size_t) i1] - b[(size_t) i0]);
 }
@@ -599,7 +600,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
         if (v.eqOn) v.weq.set (v.eqSet, rate);
         const int type = jlimit (0, 1, roundToInt (st[4]));   // (a word set to the old third type plays as Ping-Pong)
-        const bool tape = type == 0, pingPong = type == 1, mosaic = false;
+        const bool tape = type == 0;
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
         const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
         const float target = (float) jlimit (16.0, (double) echo.l.size() * 0.4, seconds * rate);
@@ -614,7 +615,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         const float flutInc = (float) (MathConstants<double>::twoPi * 6.3 / rate), flutDepth = (float) (0.00009 * rate);
         const int size = (int) echo.l.size();
         auto wrap = [] (float& ph, float inc) { ph += inc; if (ph > MathConstants<float>::twoPi) ph -= MathConstants<float>::twoPi; };
-        const float level = (tape ? 1.4f : mosaic ? 1.6f : 1.1f) * amt * amt;   // (Amount on a curve, as the Bloom's)
+        const float level = (tape ? 1.4f : 1.1f) * amt * amt;   // (Amount on a curve, as the Bloom's)
         for (int i = 0; i < n; ++i)
         {
             echo.time += glide * (target - echo.time);
@@ -636,7 +637,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
                 echo.l[(size_t) echo.w] = x + fb * f[0]; echo.r[(size_t) echo.w] = x + fb * f[1];
                 outL = f[0]; outR = f[1];
             }
-            else if (pingPong)
+            else   // Ping-Pong
             {
                 // left: the tone as set; right: darker. Each repeat crosses over
                 echo.lp[0] += lc * (yl - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
@@ -644,62 +645,6 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
                 const float fl = echo.lp[0] - echo.hp[0], fr = echo.lp[1] - echo.hp[1];
                 echo.l[(size_t) echo.w] = x + fb * fr; echo.r[(size_t) echo.w] = fb * fl;
                 outL = fl; outR = fr;
-            }
-            else   // Mosaic
-            {
-                // the echo itself, quietly (so it starts as an echo), and the grains taken from it
-                echo.lp[0] += lc * (yl - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
-                const float plain = echo.lp[0] - echo.hp[0];
-                if (--echo.spawnIn <= 0.0f)
-                {
-                    for (auto& g : echo.grains)
-                        if (! g.on)
-                        {
-                            auto& R = echo.rng;
-                            // pieces of the word itself, long enough to hear what was sung: mostly as sung, some
-                            // reversed, now and then an octave away or a fifth up
-                            const float pick = R.nextFloat();
-                            g.rate = pick < 0.55f ? 1.0f : pick < 0.78f ? -1.0f : pick < 0.88f ? 0.5f : pick < 0.95f ? 2.0f : 1.5f;
-                            g.length = (0.15f + 0.35f * R.nextFloat()) * (float) rate;
-                            const float need = g.rate > 1.0f ? (g.rate - 1.0f) * g.length + 8.0f : 8.0f;   // (a faster grain catches up)
-                            g.delay = jmax (need, target * (1.0f + 2.0f * R.nextFloat()));
-                            g.age = 0;
-                            const float pan = R.nextFloat();
-                            g.gl = std::cos (pan * MathConstants<float>::halfPi) * (0.6f + 0.4f * R.nextFloat());
-                            g.gr = std::sin (pan * MathConstants<float>::halfPi) * (0.6f + 0.4f * R.nextFloat());
-                            g.on = true;
-                            break;
-                        }
-                    echo.spawnIn = target * (0.5f + 0.7f * echo.rng.nextFloat());
-                }
-                float gl = 0, gr = 0;
-                for (auto& g : echo.grains)
-                {
-                    if (! g.on) continue;
-                    // (a flat window with short fades: a fragment of a word, not a swell)
-                    const float ph = g.age / g.length, edge = 0.12f;
-                    const float win = ph < edge ? 0.5f - 0.5f * std::cos (MathConstants<float>::pi * ph / edge)
-                                    : ph > 1.0f - edge ? 0.5f - 0.5f * std::cos (MathConstants<float>::pi * (1.0f - ph) / edge) : 1.0f;
-                    const float dd = jlimit (2.0f, (float) size - 4.0f, g.delay);
-                    const float s0 = echo.read (echo.l, dd);
-                    gl += s0 * win * g.gl; gr += s0 * win * g.gr;
-                    g.delay += 1.0f - g.rate;   // (the write head moves on one sample; the grain reads at its own rate)
-                    if (++g.age >= g.length) g.on = false;
-                }
-                // the filter drifts: a new place every half second or so, glided to
-                if (--echo.driftIn <= 0)
-                {
-                    echo.cutoffTarget = jlimit (500.0f, jmin (lpHz, 9000.0f), 600.0f * std::pow (2.0f, echo.rng.nextFloat() * 4.0f));
-                    echo.driftIn = (int) (rate * (0.3 + 0.6 * echo.rng.nextFloat()));
-                }
-                echo.cutoff += 0.0002f * (echo.cutoffTarget - echo.cutoff);
-                const float gc = coef (echo.cutoff);
-                echo.glp[0] += gc * (gl - echo.glp[0]); echo.glp[1] += gc * (gr - echo.glp[1]);
-                outL = 0.6f * plain + 0.8f * echo.glp[0];
-                outR = 0.6f * plain + 0.8f * echo.glp[1];
-                // what goes round: the echo, with only a little of the fragments (more of them and the loop starts to ring)
-                const float back = std::tanh (plain + 0.25f * (echo.glp[0] + echo.glp[1]));
-                echo.l[(size_t) echo.w] = x + fb * back; echo.r[(size_t) echo.w] = echo.l[(size_t) echo.w];
             }
             if (++echo.w >= size) echo.w = 0;
             if (v.eqOn) { outL = v.weq.process (0, outL); outR = v.weq.process (1, outR); }
@@ -1049,6 +994,8 @@ void DualityProcessor::wordsAction (const WordsAction& a)
         case WordsAction::transcribe: doc->hear (source, true); break;
         case WordsAction::effect:     doc->setEffect (source, a.first, a.last != 0, from, to, a.values); break;
         case WordsAction::settings:   doc->setWordSettings (source, a.first, from, to, a.values); break;
+        case WordsAction::paste:      doc->pasteEffects (source, from, to, a.values); break;
+        case WordsAction::selectLike: doc->selectLike (source, a.first, from, to); break;
         case WordsAction::retime:
             if (a.values.size() >= 2) doc->retimeWord (source, a.first, from + a.values[0], from + a.values[1]);
             break;

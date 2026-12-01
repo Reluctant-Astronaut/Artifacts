@@ -126,6 +126,7 @@ public:
     void setView (WordsView v);
     // what the window asks of the words (select, correct, transcribe again, place the lyrics, move the song)
     std::function<void (const WordsAction&)> onAction;
+    std::function<void (int)> onWordMenu;   // a right-click on a word (its index in the view)
     juce::String knobsFor;   // which words the Words knobs are setting now (shown small, bottom left)
 
     void mouseDown (const juce::MouseEvent&) override;
@@ -329,7 +330,8 @@ private:
         void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
     };
     ClickArea eqPresetHit;   // Duality's EQ page: the section's name opens the presets
-    void chooseEqPreset();
+    void choosePreset();               // Duality: the section's name opens the current effect's presets
+    void showWordMenu (int index);     // Duality: a right-click on a word (copy, paste, clear its effects)
     DrumWindow dTime { juce::StringArray { "375 MS" } }, dDiv { juce::StringArray { "1/8" } }, dFeel { juce::StringArray { "DOTTED" } },
                dPat { juce::StringArray { "SCATTER" } }, dPitch { juce::StringArray { "+7 ST" } };
     ToggleSwitch meterSwitch;

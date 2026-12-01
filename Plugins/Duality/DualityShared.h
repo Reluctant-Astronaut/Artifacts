@@ -38,6 +38,23 @@ namespace DualityParams
         { "Walkie-talkie", { -18.0f, 700.0f, 8.0f, 2000.0f, -18.0f, 2800.0f, 1.2f, 4 } },
         { "Lo-fi",         {  -6.0f, 200.0f, -3.0f, 1000.0f, -14.0f, 3000.0f, 0.6f, 5 } } };
     inline constexpr int numEqPresets = 6;
+    // Space's, Echo's and Double's built-in presets (each in its own set's order); EQ's are eqPresets
+    struct EffectPreset { const char* name; float v[8]; };
+    inline constexpr EffectPreset spacePresets[] {
+        { "Short room", { 0, 1.2f, 5.0f, 0.7f, 0.2f, 0.5f } },
+        { "Big hall",   { 0, 4.5f, 20.0f, 1.3f, 0.0f, 0.5f } },
+        { "Endless",    { 1, 12.0f, 30.0f, 1.4f, -0.2f, 0.5f } },
+        { "Dark wash",  { 0, 6.0f, 40.0f, 1.4f, -0.7f, 0.55f } } };
+    inline constexpr EffectPreset echoPresets[] {
+        { "Slap",           { 1, 120.0f, 2, 0.10f, 0, 0.0f, 0.5f } },
+        { "Quarter tape",   { 1, 500.0f, 8, 0.35f, 0, -0.3f, 0.5f } },
+        { "Long ping-pong", { 1, 750.0f, 9, 0.50f, 1, -0.2f, 0.5f } },
+        { "Dub throw",      { 1, 1000.0f, 10, 0.65f, 0, -0.6f, 0.55f } } };
+    inline constexpr EffectPreset doublePresets[] {
+        { "Tight",             { 15.0f, 8.0f, 1, 0.5f, 0.55f, 0.2f } },
+        { "One behind",        { 40.0f, 10.0f, 0, 0.55f, 0.6f, 0.3f } },
+        { "Second singer",     { 90.0f, 15.0f, 1, 0.75f, 0.6f, 0.4f } },
+        { "Past the speakers", { 35.0f, 15.0f, 1, 1.0f, 0.6f, 0.3f } } };
     inline constexpr int voices = 4;   // words whose tails overlap each ring in a voice of their own, up to this many at once
 
     // the settings a word starts with in a project from before words had their own (the parameters' defaults)

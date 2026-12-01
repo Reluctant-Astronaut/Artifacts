@@ -33,7 +33,8 @@ struct WordsView
 // What the Words window asks of the vocal's words (ids are WordsView::Word::id)
 struct WordsAction
 {
-    enum Kind { select, edit, remove, transcribe, lyrics, locate, effect, settings, retime } kind = select;   // retime: first = the word, values = { start, end } (seconds into the event)
+    enum Kind { select, edit, remove, transcribe, lyrics, locate, effect, settings, retime, paste, selectLike } kind = select;
+    // paste: values = { effects, then 4 x 8 settings (Space, Echo, EQ, Double) } onto the selected words; selectLike: first = the word   // retime: first = the word, values = { start, end } (seconds into the event)
     int first = -1, last = -1;        // select: the range (-1: none); edit: first; remove: the range; effect: first = which, last = on (1) / off (0)
     juce::String text;                // edit: the new text ("" removes the word); lyrics: the lyrics
     double time = 0.0;                // locate: seconds into the event

@@ -517,6 +517,44 @@ void DocumentController::setWordSettings (ARAAudioSource* src, int effect, doubl
     publishMarks (src->getPersistentID());
 }
 
+// a word's effects, all of them with their settings, onto the selected words (an empty mask: their effects cleared)
+void DocumentController::pasteEffects (ARAAudioSource* src, double from, double to, const std::vector<float>& values)
+{
+    if (values.size() < 33) return;
+    std::lock_guard<std::mutex> w (wordsMutex);
+    auto& ws = wordsBySource[src->getPersistentID()].words;
+    for (auto& wd : ws)
+        if (wd.selected && wd.t1 > from && wd.t0 < to)
+        {
+            wd.effects = (int) values[0];
+            for (int k = 0; k < 8; ++k)
+            {
+                wd.thr[(size_t) k] = values[(size_t) (1 + k)];  wd.echo[(size_t) k] = values[(size_t) (9 + k)];
+                wd.eq[(size_t) k]  = values[(size_t) (17 + k)]; wd.dbl[(size_t) k]  = values[(size_t) (25 + k)];
+            }
+        }
+    publishMarks (src->getPersistentID());
+}
+
+// every word with the same effects as this one, and the same settings for them, selected (in this event)
+void DocumentController::selectLike (ARAAudioSource* src, int index, double from, double to)
+{
+    std::lock_guard<std::mutex> w (wordsMutex);
+    auto& ws = wordsBySource[src->getPersistentID()].words;
+    if (index < 0 || index >= (int) ws.size()) return;
+    const auto ref = ws[(size_t) index];
+    for (auto& wd : ws)
+    {
+        if (wd.t1 < from || wd.t0 > to) continue;
+        bool same = wd.effects == ref.effects && ref.effects != 0;
+        if (same && (ref.effects & 1)) same = wd.thr == ref.thr;
+        if (same && (ref.effects & 2)) same = wd.echo == ref.echo;
+        if (same && (ref.effects & 4)) same = wd.eq == ref.eq;
+        if (same && (ref.effects & 8)) same = wd.dbl == ref.dbl;
+        wd.selected = same;
+    }
+}
+
 void DocumentController::retimeWord (ARAAudioSource* src, int index, double t0, double t1)
 {
     std::lock_guard<std::mutex> w (wordsMutex);

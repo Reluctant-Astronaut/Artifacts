@@ -127,18 +127,11 @@ private:
         std::vector<float> l, r; int w = 0;
         float time = 0;             // samples, glides to the target (a tape echo bends as its time moves)
         float lp[2] {}, hp[2] {}, wow = 0, flutter = 0, chorus = 0;
-        // Mosaic: grains taken from the echo and played back changed - an octave up or down, a fifth up, reversed,
-        // each placed somewhere else in the stereo field, through a filter that drifts
-        struct Grain { bool on = false; float delay = 0, rate = 1, length = 1, age = 0, gl = 0.7f, gr = 0.7f; };
-        std::array<Grain, 10> grains {};
-        juce::Random rng { 7 };
-        float spawnIn = 0, cutoff = 3000, cutoffTarget = 3000, glp[2] {};
-        int driftIn = 0;
         bool side = false;   // (Ping-Pong: which side the next repeat comes from)
         void prepare (int maxSamples)
         {
             l.assign ((size_t) maxSamples, 0.0f); r.assign ((size_t) maxSamples, 0.0f); w = 0; time = 0;
-            lp[0] = lp[1] = hp[0] = hp[1] = glp[0] = glp[1] = 0; for (auto& g : grains) g.on = false; spawnIn = 0;
+            lp[0] = lp[1] = hp[0] = hp[1] = 0;
         }
         float read (const std::vector<float>& b, float d) const;
     };

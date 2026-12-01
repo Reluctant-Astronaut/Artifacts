@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+namespace DualityUserPresets { std::vector<float> defaultFor (int effect); }   // (below: Duality's own presets and defaults)
 #include "../Plugins/Duality/DualityShared.h"
 #include "KintsugiGlyphs.h"
 #include "BinaryData.h"
@@ -2440,6 +2441,14 @@ void WordsWindow::mouseDown (const juce::MouseEvent& e)
     dragged = false; anchor = -1;
     if (transcribeKey.contains (p)) { if (onAction) { WordsAction a; a.kind = WordsAction::transcribe; onAction (a); } return; }
     if (lyricsKey.contains (p)) { openLyrics(); return; }
+    if (wordRow.contains (p) && e.mods.isPopupMenu())   // a right-click on a word: its menu (on the selection, if it is in it)
+    {
+        const int i = hitAt (p, false);
+        if (i < 0) return;
+        if (! view.words[(size_t) i].selected) selectRange (i, i);
+        if (onWordMenu) onWordMenu (i);
+        return;
+    }
     if (wordRow.contains (p))
     {
         const int i = hitAt (p, false);
@@ -3793,7 +3802,9 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
             if (any && wordsWindow.live)   // on the selected words (or off again)
             {
                 WordsAction a; a.kind = WordsAction::effect; a.first = k; a.last = (applyKeys.onMask >> k) & 1;
-                a.values = wordsKnobValues (k);   // a word new to the effect starts with the settings used last
+                // a word new to the effect starts with your default for it (Presets menu), else the settings used last
+                a.values = DualityUserPresets::defaultFor (k);
+                if (a.values.empty()) a.values = wordsKnobValues (k);
                 proc.wordsAction (a);
                 auto v = proc.getWordsView();
                 if (v.ara) wordsWindow.setView (std::move (v));
@@ -3804,8 +3815,8 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         vType->name = "Type"; vType->stepLabels = { "TAPE", "PING-PONG" };
         plateArea.addChildComponent (eqPresetHit);
         eqPresetHit.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-        eqPresetHit.setTooltip ("EQ presets: a starting point for the three bands");
-        eqPresetHit.onClick = [this] { chooseEqPreset(); };
+        eqPresetHit.setTooltip ("Presets: built-in ones, your own, and your default for new words");
+        eqPresetHit.onClick = [this] { choosePreset(); };
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { const auto pg = juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", ""); sp->setWordsPage (pg == "throw" ? 0 : pg == "double" ? 3 : pg == "eq" ? 2 : 1); } });
         irWindow.setVisible (false);
         plateArea.addAndMakeVisible (wordsWindow);
@@ -3818,6 +3829,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
             auto v = proc.getWordsView();   // at once, not at the next refresh
             if (v.ara) wordsWindow.setView (std::move (v));
         };
+        wordsWindow.onWordMenu = [this] (int i) { showWordMenu (i); };
         const auto livePreview = juce::SystemStats::getEnvironmentVariable ("DUALITY_LIVE_PREVIEW", "");
         if (livePreview.isNotEmpty())   // (preview of the live ARA view, for the renders: 1, words, hearing)
         {
@@ -4103,21 +4115,163 @@ void ArtifactsEditor::syncWordSettings()
     }
 }
 
-void ArtifactsEditor::chooseEqPreset()
+// Duality's presets: built in (DualityShared.h), your own, and your default for each effect, kept in
+// "Duality presets.xml" beside the other Duality files (shared by every song and every Duality)
+namespace DualityUserPresets
 {
-    juce::PopupMenu m;
-    m.addSectionHeader ("EQ presets");
-    int now = -1;
-    if (auto* v = proc.apvts.getRawParameterValue ("qpreset")) now = juce::roundToInt (v->load());
-    for (int i = 0; i < DualityParams::numEqPresets; ++i) m.addItem (1 + i, DualityParams::eqPresets[i].name, true, i == now);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&eqPresetHit), [safe = juce::Component::SafePointer<ArtifactsEditor> (this)] (int r)
+    static juce::File file()
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                   .getChildFile ("Reluctant Astronaut").getChildFile ("Duality").getChildFile ("Duality presets.xml");
+    }
+    static std::unique_ptr<juce::XmlElement> load()
+    {
+        auto x = juce::parseXML (file());
+        if (x == nullptr || ! x->hasTagName ("DualityPresets")) x = std::make_unique<juce::XmlElement> ("DualityPresets");
+        return x;
+    }
+    static void save (const juce::XmlElement& x) { file().getParentDirectory().createDirectory(); x.writeTo (file()); }
+    static std::vector<float> valuesOf (const juce::XmlElement& e)
+    {
+        std::vector<float> v; for (auto& t : juce::StringArray::fromTokens (e.getStringAttribute ("values"), " ", "")) v.push_back (t.getFloatValue());
+        return v;
+    }
+    static juce::String text (const std::vector<float>& v) { juce::String s; for (float f : v) s << juce::String (f, 4) << " "; return s.trim(); }
+    // your presets for an effect: name and values
+    static std::vector<std::pair<juce::String, std::vector<float>>> mine (int effect)
+    {
+        std::vector<std::pair<juce::String, std::vector<float>>> r;
+        auto x = load();
+        for (auto* e : x->getChildWithTagNameIterator ("Preset"))
+            if (e->getIntAttribute ("effect", -1) == effect) r.push_back ({ e->getStringAttribute ("name"), valuesOf (*e) });
+        return r;
+    }
+    static void add (int effect, const juce::String& name, const std::vector<float>& v)
+    {
+        auto x = load();
+        for (auto* e : x->getChildWithTagNameIterator ("Preset"))   // (the same name again: replaced)
+            if (e->getIntAttribute ("effect", -1) == effect && e->getStringAttribute ("name") == name) { e->setAttribute ("values", text (v)); save (*x); return; }
+        auto* e = x->createNewChildElement ("Preset");
+        e->setAttribute ("effect", effect); e->setAttribute ("name", name); e->setAttribute ("values", text (v));
+        save (*x);
+    }
+    static void remove (int effect, const juce::String& name)
+    {
+        auto x = load();
+        for (auto* e : x->getChildWithTagNameIterator ("Preset"))
+            if (e->getIntAttribute ("effect", -1) == effect && e->getStringAttribute ("name") == name) { x->removeChildElement (e, true); break; }
+        save (*x);
+    }
+    std::vector<float> defaultFor (int effect)
+    {
+        auto x = load();
+        for (auto* e : x->getChildWithTagNameIterator ("Default"))
+            if (e->getIntAttribute ("effect", -1) == effect) return valuesOf (*e);
+        return {};
+    }
+    static void setDefault (int effect, const std::vector<float>& v)
+    {
+        auto x = load();
+        for (auto* e : x->getChildWithTagNameIterator ("Default"))
+            if (e->getIntAttribute ("effect", -1) == effect) { e->setAttribute ("values", text (v)); save (*x); return; }
+        auto* e = x->createNewChildElement ("Default"); e->setAttribute ("effect", effect); e->setAttribute ("values", text (v));
+        save (*x);
+    }
+}
+
+void ArtifactsEditor::choosePreset()
+{
+    using namespace DualityParams;
+    const int fx = wordsPage;
+    const Index* ids = fx == echoFx ? echoSet : fx == doubleFx ? doubleSet : fx == eqFx ? eqSet : throwSet;
+    const int count = fx == echoFx ? numEcho : fx == doubleFx ? numDouble : fx == eqFx ? numEq : numThrow;
+    const juce::String name = fx == echoFx ? "Echo" : fx == doubleFx ? "Double" : fx == eqFx ? "EQ" : "Space";
+    // the built-in ones
+    std::vector<std::pair<juce::String, std::vector<float>>> built;
+    auto addBuilt = [&] (const char* n, const float* v) { built.push_back ({ n, std::vector<float> (v, v + count) }); };
+    if (fx == eqFx) for (auto& p : eqPresets) addBuilt (p.name, p.v);
+    else if (fx == echoFx) for (auto& p : echoPresets) addBuilt (p.name, p.v);
+    else if (fx == doubleFx) for (auto& p : doublePresets) addBuilt (p.name, p.v);
+    else for (auto& p : spacePresets) addBuilt (p.name, p.v);
+    const auto mine = DualityUserPresets::mine (fx);
+
+    juce::PopupMenu m, del;
+    m.addSectionHeader (name.toUpperCase() + " PRESETS");
+    for (int i = 0; i < (int) built.size(); ++i) m.addItem (1 + i, built[(size_t) i].first);
+    if (! mine.empty())
+    {
+        m.addSeparator(); m.addSectionHeader ("MY PRESETS");
+        for (int i = 0; i < (int) mine.size(); ++i) { m.addItem (100 + i, mine[(size_t) i].first); del.addItem (300 + i, mine[(size_t) i].first); }
+    }
+    m.addSeparator();
+    m.addItem (200, "Save these settings as a preset...");
+    m.addItem (201, "Make these my default for new " + name + " words");
+    if (! DualityUserPresets::defaultFor (fx).empty()) m.addItem (202, "Forget my default (new words take the last settings)");
+    if (! mine.empty()) m.addSubMenu ("Delete a preset", del);
+
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&eqPresetHit),
+                     [safe = juce::Component::SafePointer<ArtifactsEditor> (this), fx, ids, count, name, built, mine] (int r)
     {
         if (safe == nullptr || r <= 0) return;
-        const auto& pr = DualityParams::eqPresets[r - 1];
-        for (int i = 0; i < DualityParams::numEq; ++i)
-            if (auto* p = safe->proc.apvts.getParameter (DualityParams::sharedIDs[DualityParams::eqSet[i]]))
-            { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (pr.v[i])); p->endChangeGesture(); }
-        safe->setWordsPage (DualityParams::eqFx);   // (the title shows the preset)
+        auto apply = [&] (const std::vector<float>& v)
+        {
+            for (int i = 0; i < count && i < (int) v.size(); ++i)
+                if (auto* p = safe->proc.apvts.getParameter (DualityParams::sharedIDs[ids[i]]))
+                { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v[(size_t) i])); p->endChangeGesture(); }
+            safe->setWordsPage (fx);   // (EQ's title shows the preset it started from)
+        };
+        if (r >= 1 && r <= (int) built.size()) apply (built[(size_t) r - 1].second);
+        else if (r >= 100 && r < 100 + (int) mine.size()) apply (mine[(size_t) r - 100].second);
+        else if (r >= 300 && r < 300 + (int) mine.size()) DualityUserPresets::remove (fx, mine[(size_t) r - 300].first);
+        else if (r == 201) DualityUserPresets::setDefault (fx, safe->wordsKnobValues (fx));
+        else if (r == 202) { auto x = DualityUserPresets::load(); for (auto* e : x->getChildWithTagNameIterator ("Default")) if (e->getIntAttribute ("effect", -1) == fx) { x->removeChildElement (e, true); break; } DualityUserPresets::save (*x); }
+        else if (r == 200)
+        {
+            auto* w = new juce::AlertWindow ("Save " + name + " preset", "A name for these settings:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor ("name", {});
+            w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            const auto values = safe->wordsKnobValues (fx);
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([w, fx, values] (int b)
+            {
+                const auto n = w->getTextEditorContents ("name").trim();
+                if (b == 1 && n.isNotEmpty()) DualityUserPresets::add (fx, n, values);
+            }), true);
+        }
+    });
+}
+
+// a right-click on a word: its effects (all of them, with their settings) copied, pasted onto the selection, cleared;
+// or every word like it selected. The copy is kept while the program runs, so it can go from one track to another.
+void ArtifactsEditor::showWordMenu (int index)
+{
+    static std::vector<float> clip;   // { effects, Space x 8, Echo x 8, EQ x 8, Double x 8 }
+    static juce::String clipWord;
+    if (index < 0 || index >= (int) wordsWindow.view.words.size()) return;
+    const auto w = wordsWindow.view.words[(size_t) index];
+    int selected = 0; for (auto& x : wordsWindow.view.words) selected += x.selected ? 1 : 0;
+    auto packed = [] (const WordsView::Word& x, int effects)
+    {
+        std::vector<float> v { (float) effects };
+        for (auto* a : { &x.throwSet, &x.echoSet, &x.eqSet, &x.doubleSet }) v.insert (v.end(), a->begin(), a->end());
+        return v;
+    };
+    juce::PopupMenu m;
+    m.addSectionHeader ("\"" + w.text + "\"" + (selected > 1 ? "  (" + juce::String (selected) + " words selected)" : juce::String()));
+    m.addItem (1, "Copy effects", w.effects != 0);
+    m.addItem (2, clip.empty() ? juce::String ("Paste effects") : "Paste effects of \"" + clipWord + "\"" + (selected > 1 ? " onto the selected words" : juce::String()), ! clip.empty());
+    m.addItem (3, selected > 1 ? "Clear effects of the selected words" : "Clear effects", true);
+    m.addSeparator();
+    m.addItem (4, "Select every word with the same effects", w.effects != 0);
+    m.showMenuAsync (juce::PopupMenu::Options(), [safe = juce::Component::SafePointer<ArtifactsEditor> (this), w, packed] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        WordsAction a;
+        if (r == 1) { clip = packed (w, w.effects); clipWord = w.text; return; }
+        if (r == 2) { a.kind = WordsAction::paste; a.values = clip; }
+        if (r == 3) { a.kind = WordsAction::paste; a.values = packed (w, 0); }
+        if (r == 4) { a.kind = WordsAction::selectLike; a.first = w.id; }
+        if (safe->wordsWindow.onAction) safe->wordsWindow.onAction (a);
     });
 }
 
@@ -4148,7 +4302,7 @@ void ArtifactsEditor::setWordsPage (int k)
     show (tSat, wordsPage == DualityParams::eqFx || wordsPage == DualityParams::doubleFx);   // (EQ's Low, Double's Fade)
     vDrive->slider.getProperties().set ("brass", wordsPage != DualityParams::eqFx);   // (the EQ's three gains look alike)
     tSat->slider.getProperties().set ("brass", false);
-    eqPresetHit.setVisible (wordsPage == DualityParams::eqFx);
+    eqPresetHit.setVisible (wordsPage >= 0 && wordsPage <= DualityParams::doubleFx);
     if (wordsPage == DualityParams::eqFx)
     {
         tSat->name = "Low"; vDrive->name = "Mid"; bias->name = "High"; wear->name = "Low Freq"; sag->name = "Mid Freq"; vMix->name = "High Freq";

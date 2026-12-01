@@ -113,6 +113,8 @@ namespace DualityARA
         // on the selected words in [from, to]: an effect on (with these settings) or off; or new settings for those that have it
         void setEffect (juce::ARAAudioSource*, int effect, bool on, double from, double to, const std::vector<float>& settings);
         void setWordSettings (juce::ARAAudioSource*, int effect, double from, double to, const std::vector<float>& settings);
+        void pasteEffects (juce::ARAAudioSource*, double from, double to, const std::vector<float>& values);
+        void selectLike (juce::ARAAudioSource*, int index, double from, double to);
         void retimeWord (juce::ARAAudioSource*, int index, double t0, double t1);   // timing by hand (the recording's time)
        #endif
 
