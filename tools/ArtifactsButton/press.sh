@@ -17,7 +17,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 export ARTI_ICON="${ARTI_ICON:-$HERE/AppIcon.icns}"
 SUPPORT="$HOME/Library/Application Support/Artifacts Button"
 LOG="$HOME/Library/Logs/Artifacts Button.log"
-TAG="${ARTIFACTS_TAG:-latest-build}"
+# which release it installs: "latest-build" (every build, for testing) or "stable" (the friends' button: only builds
+# that were tried and found good), from the "channel" file the app was built with
+TAG="${ARTIFACTS_TAG:-$(cat "$HERE/channel" 2>/dev/null | tr -d '[:space:]')}"; TAG="${TAG:-latest-build}"
 SYSROOT="${ARTIFACTS_SYSROOT:-}"          # tests only: a stand-in for the system disk
 PLUGINS="Console RA-1
 Kintsugi
@@ -108,6 +110,7 @@ fetch() {
 waitForBuild() {
     local api="https://api.github.com/repos/$REPO/actions/runs?per_page=1&branch=main" j="$TMP/run.json" st concl n=0
     [ -n "${ARTIFACTS_BASE_URL:-}" ] && return 0
+    [ "$TAG" != "latest-build" ] && return 0   # (a stable release is only ever a finished build)
     while :; do
         curl -fsSL --connect-timeout 15 -H "Accept: application/vnd.github+json" -o "$j" "$api" 2>>"$LOG" || return 0   # private or offline: just use the last release
         st="$(plutil -extract workflow_runs.0.status raw -o - "$j" 2>/dev/null)"

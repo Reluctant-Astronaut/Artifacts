@@ -1,12 +1,14 @@
 #!/bin/bash
 # Puts "Artifacts Button.app" together (no compiler needed): a tiny app bundle around press.sh, with the red button icon.
-# usage: build-app.sh <output folder>
+# usage: build-app.sh <output folder>   (ARTIFACTS_TAG=stable for the friends' button)
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-.}"; app="$out/Artifacts Button.app"
 rm -rf "$app"; mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$here/press.sh" "$app/Contents/Resources/press.sh"
 cp "$here/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+# the release it installs from (the friends' button: "stable"; unset: every new build)
+if [ -n "${ARTIFACTS_TAG:-}" ]; then echo "$ARTIFACTS_TAG" > "$app/Contents/Resources/channel"; fi
 if command -v swiftc >/dev/null; then
     # on a Mac (the GitHub build): the real button window, for Apple Silicon and Intel
     swiftc -swift-version 5 -O -target arm64-apple-macos11 "$here/ArtifactsButton.swift" -framework AppKit -o "$out/ab-arm64"

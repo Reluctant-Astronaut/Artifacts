@@ -60,6 +60,10 @@ jobs:
         run: |
           bash tools/ArtifactsButton/build-app.sh out
           (cd out && ditto -c -k --keepParent "Artifacts Button.app" Artifacts-Button.zip)
+          # the friends' button: the same app, installing only the builds published as "stable"
+          mkdir -p out/friends
+          ARTIFACTS_TAG=stable bash tools/ArtifactsButton/build-app.sh out/friends
+          (cd out/friends && ditto -c -k --keepParent "Artifacts Button.app" ../Artifacts-for-Mac.zip)
 
       - name: Build the Mac installer
         run: |
@@ -114,10 +118,12 @@ jobs:
           gh release delete latest-build --yes --cleanup-tag || true
           gh release create latest-build --target "$GITHUB_SHA" --title "Artifacts - latest build" \
             --notes "Built from $(git rev-parse --short HEAD). Press the Artifacts Button to install it, or use Artifacts-Mac-Installer.zip." \
-            out/Artifacts-VST3.zip out/Artifacts-AU.zip out/build-info.txt out/Artifacts-Mac-Installer.zip out/Artifacts-Button.zip
+            out/Artifacts-VST3.zip out/Artifacts-AU.zip out/build-info.txt out/Artifacts-Mac-Installer.zip out/Artifacts-Button.zip out/Artifacts-for-Mac.zip
 
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: write   # to add the Windows installer to the "latest-build" release
     steps:
       - uses: actions/checkout@v5
       - run: cmake -B build -A x64
@@ -126,7 +132,28 @@ jobs:
           mkdir out
           Get-ChildItem build -Recurse -Filter *.vst3 -Directory | ForEach-Object { Copy-Item $_.FullName out -Recurse }
           Compress-Archive out/* Artifacts-Windows-VST3.zip
+      - name: Build the Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp /DSrc="$PWD\out" /DOutDir="$PWD" installer\windows\Artifacts.iss
+          if (-not (Test-Path "Artifacts-for-Windows.exe")) { throw "the installer was not made" }
+      - name: Add it to the latest build (once the Mac side has published it)
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 90); do
+            t=$(gh release view latest-build --json targetCommitish -q .targetCommitish 2>/dev/null || true)
+            if [ "$t" = "$GITHUB_SHA" ]; then gh release upload latest-build Artifacts-for-Windows.exe --clobber && exit 0; fi
+            sleep 30
+          done
+          echo "the Mac side did not publish this build in 45 minutes; the Windows installer is in the run's artifacts"
       - uses: actions/upload-artifact@v6
         with:
           name: Artifacts-Windows-VST3
-          path: Artifacts-Windows-VST3.zip
+          path: |
+            Artifacts-Windows-VST3.zip
+            Artifacts-for-Windows.exe
