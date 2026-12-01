@@ -19,7 +19,7 @@ struct SincRead
         {
             std::array<float, (size_t) (taps * (phases + 1))> k {};
             auto bessel0 = [] (double x) { double s = 1, term = 1; for (int i = 1; i < 30; ++i) { term *= (x / (2 * i)) * (x / (2 * i)); s += term; } return s; };
-            const double beta = 8.0, cutoff = 0.92;   // (a little under Nyquist: the very top is let go, nothing folds back)
+            const double beta = 8.0, cutoff = 0.92, pi = 3.14159265358979323846;   // (a little under Nyquist: the very top is let go, nothing folds back)
             for (int p = 0; p <= phases; ++p)
             {
                 const double frac = (double) p / phases;
@@ -27,7 +27,7 @@ struct SincRead
                 for (int j = 0; j < taps; ++j)
                 {
                     const double x = (double) (j - (taps / 2 - 1)) - frac;   // taps at -7 .. +8 around the read point
-                    const double sinc = std::abs (x) < 1e-9 ? 1.0 : std::sin (M_PI * cutoff * x) / (M_PI * cutoff * x);
+                    const double sinc = std::abs (x) < 1e-9 ? 1.0 : std::sin (pi * cutoff * x) / (pi * cutoff * x);
                     const double r = x / (taps / 2.0);
                     const double w = std::abs (r) >= 1.0 ? 0.0 : bessel0 (beta * std::sqrt (1.0 - r * r)) / bessel0 (beta);
                     k[(size_t) (p * taps + j)] = (float) (cutoff * sinc * w);
