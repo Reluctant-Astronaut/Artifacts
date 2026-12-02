@@ -24,7 +24,8 @@ SYSROOT="${ARTIFACTS_SYSROOT:-}"          # tests only: a stand-in for the syste
 PLUGINS="Console RA-1
 Kintsugi
 Duality
-Equanimity"
+Equanimity
+Samadhi"
 RETIRED="Equanimity-1A Anemoia"            # names a plug-in had before, and Anemoia (shelved): removed so Cubase shows only the suite
 USER_VST3="$HOME/Library/Audio/Plug-Ins/VST3";  SYS_VST3="$SYSROOT/Library/Audio/Plug-Ins/VST3"
 USER_AU="$HOME/Library/Audio/Plug-Ins/Components"; SYS_AU="$SYSROOT/Library/Audio/Plug-Ins/Components"
@@ -224,7 +225,7 @@ fi
 status "Getting Cubase ready..."
 for bl in "$HOME/Library/Preferences/"Cubase*/*"VST3 Cache"/vst3blacklist.xml "$HOME/Library/Preferences/"Nuendo*/*"VST3 Cache"/vst3blacklist.xml; do
     [ -f "$bl" ] || continue
-    if grep -Eq 'Console RA-1|Kintsugi|Duality|Anemoia|Equanimity' "$bl"; then
+    if grep -Eq 'Console RA-1|Kintsugi|Duality|Anemoia|Equanimity|Samadhi' "$bl"; then
         cp "$bl" "$bl.before-artifacts-$(date +%Y%m%d-%H%M%S)"
         rm -f "$bl"
         log "Cubase had blocklisted an Artifacts plug-in: cleared $bl (backup kept beside it)"
@@ -253,7 +254,7 @@ fi
 CUBASE="$(ls -d /Applications/Cubase*.app /Applications/*/Cubase*.app 2>/dev/null | sort | tail -n 1)"
 msg="Artifacts is installed and ready:
 
-Console RA-1, Kintsugi, Duality and Equanimity
+Console RA-1, Kintsugi, Duality, Equanimity and Samadhi
 (VST3 for Cubase, Audio Units for Logic)${BUILD:+
 
 Build: $BUILD}"

@@ -1693,6 +1693,47 @@ static void processFile (double, const File& in, const File& out, const StringAr
     std::cout << "wrote " << out.getFullPathName() << "\n";
 }
 
+// Samadhi: Effort swept over the test vocal - each stage's reduction while the voice is there, and the level change
+static void samadhiProbe (const File& in, const StringArray& extra)
+{
+    std::vector<Buf> ch; double rate = 48000.0;
+    if (! readWav (in, ch, rate)) { std::cout << "can't read\n"; return; }
+    for (float e : { 0.0f, 0.15f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f, 1.0f })
+    {
+        Rig r (rate, 256);
+        r.set ("drift", e);
+        for (auto& kv : extra) r.set (kv.upToFirstOccurrenceOf ("=", false, false), kv.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
+        r.reset();
+        auto* ap = static_cast<ArtifactsProcessor*> (r.p.get());
+        const Buf& x = ch[0];
+        const int n = (int) x.size(), blk = 256;
+        AudioBuffer<float> b (2, blk); MidiBuffer midi;
+        double sf = 0, so = 0, smax = 0, cnt = 0, ein = 0, eout = 0; float pf = 0, po = 0, pkIn = 0, pkOut = 0;
+        Buf outL ((size_t) n);
+        for (int pos = 0; pos < n; pos += blk)
+        {
+            const int m = std::min (blk, n - pos);
+            AudioBuffer<float> bb (b.getArrayOfWritePointers(), 2, m);
+            double e2 = 0;
+            for (int i = 0; i < m; ++i) { bb.setSample (0, i, x[(size_t) (pos + i)]); bb.setSample (1, i, x[(size_t) (pos + i)]); e2 += x[(size_t) (pos + i)] * x[(size_t) (pos + i)]; pkIn = std::max (pkIn, std::abs (x[(size_t) (pos + i)])); }
+            r.p->processBlock (bb, midi);
+            double o2 = 0;
+            for (int i = 0; i < m; ++i) { o2 += bb.getSample (0, i) * bb.getSample (0, i); outL[(size_t) (pos + i)] = bb.getSample (0, i); pkOut = std::max (pkOut, std::abs (bb.getSample (0, i))); }
+            const float gf = ap->getStageReduction (0), go = ap->getStageReduction (1);
+            if (pos > rate * 2 && e2 / m > 1.0e-4)   // (the voice there, after the auto gain has settled)
+            { sf += gf; so += go; smax = std::max (smax, (double) (gf + go)); cnt += 1; ein += e2; eout += o2; pf = std::max (pf, gf); po = std::max (po, go); }
+        }
+        std::cout << "effort " << e << ": fast avg " << String (sf / cnt, 1) << " (max " << String (pf, 1) << ")  slow avg " << String (so / cnt, 1)
+                  << " (max " << String (po, 1) << ")  total max " << String (smax, 1) << "  level " << String (10 * std::log10 (eout / ein), 2) << " dB"
+                  << "  crest in " << String (20 * std::log10 (pkIn / std::sqrt (ein / (cnt * blk))), 1) << " out " << String (20 * std::log10 (pkOut / std::sqrt (eout / (cnt * blk))), 1) << "\n";
+        if (gOut.exists()) { std::vector<Buf> o { outL }; MemoryOutputStream mm; 
+            const uint32 db = (uint32) n * 4u; mm.write ("RIFF", 4); mm.writeInt ((int) (36 + db)); mm.write ("WAVE", 4); mm.write ("fmt ", 4); mm.writeInt (16); mm.writeShort (3); mm.writeShort (1);
+            mm.writeInt ((int) rate); mm.writeInt ((int) rate * 4); mm.writeShort (4); mm.writeShort (32); mm.write ("data", 4); mm.writeInt ((int) db);
+            for (int i = 0; i < n; ++i) mm.writeFloat (outL[(size_t) i]);
+            gOut.getChildFile ("effort-" + String (juce::roundToInt (e * 100)) + ".wav").replaceWithData (mm.getData(), mm.getDataSize()); }
+    }
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI init;
@@ -1713,6 +1754,7 @@ int main (int argc, char** argv)
     if (argc > 2 && String (argv[2]) == "wordsprobe") { wordsProbe (sr); return 0; }
     if (argc > 2 && String (argv[2]) == "wordtests") { for (double rate : { 44100.0, 48000.0, 96000.0 }) { gSuffix = "@" + String ((int) rate); testWords (rate); } return 0; }
     if (argc > 4 && String (argv[2]) == "process") { StringArray kv; for (int i = 5; i < argc; ++i) kv.add (argv[i]); processFile (sr, File (argv[3]), File (argv[4]), kv); return 0; }
+    if (argc > 3 && String (argv[2]) == "samadhi") { StringArray kv; for (int i = 4; i < argc; ++i) kv.add (argv[i]); samadhiProbe (File (argv[3]), kv); return 0; }
     if (argc > 5 && String (argv[2]) == "plateir") { plateIR (sr, String (argv[3]).getFloatValue(), String (argv[4]).getFloatValue(), File (argv[5])); return 0; }
     if (gName.contains ("Equanimity")) { testEquanimity (sr); return 0; }
     testLatency (sr);

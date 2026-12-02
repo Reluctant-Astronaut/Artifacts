@@ -61,6 +61,9 @@ public:
     // Duality: the loaded impulse response, and a way to load another (message thread)
     virtual IRInfo getIRInfo() const { return {}; }
     virtual juce::String loadIR (const juce::File&) { return "No impulse responses here"; }
+    // Samadhi: one stage's gain reduction (dB; 0 fast, 1 slow), and whether it is working (not bypassed, a stage in)
+    virtual float getStageReduction (int) const { return grDb.load(); }
+    virtual bool isEngaged() const { return true; }
     // Anemoia: the delay time actually in use, in ms
     virtual float getDelayMs() const { return 0.0f; }
     virtual int irPresetCount() const { return 0; }

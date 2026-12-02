@@ -27,6 +27,7 @@ public:
     void drawCreamKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
     void drawKintsugiKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
     void drawBrassKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
+    void drawStillnessKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);   // Samadhi's hero: glows amber with the compression
     void drawNostalgiaKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
     static constexpr bool useCreamKnobs = true;   // false = the silver spun-aluminium knobs
 };

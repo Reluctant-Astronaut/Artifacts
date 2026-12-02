@@ -8,6 +8,7 @@ A Reluctant Astronaut plugin suite, made with AI and GitHub.
 | Kintsugi | Valve, tape (wow, flutter, hum, wear) and a living Instability knob |
 | Duality | The EMT-140 plate, and (as an ARA extension) effects on single words of a vocal: Space, Echo, Double, EQ; Perspective: Object (plate), Kensho (both) or Subject (words) |
 | Equanimity | A Pultec EQP-1A program equalizer: coupled low boost and atten, high boost with bandwidth, midrange peaks and dip (MEQ-5 style), high atten, auto gain, tube makeup stage, Path (L/R, M/S, solo) |
+| Samadhi | A two-stage vocal compressor: a FET stage (1176-style Input, Output, Attack, Release, Ratio incl. all-buttons) into a valve and transformer Saturation stage into an opto stage (LA-2A-style Peak Reduction, Gain, Comp/Limit, Emphasis); sidechain low cut, Mix, auto gain, and Effort, one dial that sets the whole chain |
 
 *Anemoia (echoes and a granular cloud, with the Nostalgia knob) is shelved: its code stays in `Plugins/Anemoia` and on the git branch `shelf/anemoia`.*
 

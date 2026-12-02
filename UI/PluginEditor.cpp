@@ -98,6 +98,11 @@ void KintsugiLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
         drawKintsugiKnob (g, x, y, w, h, startAngle + pos * (endAngle - startAngle), s);
         return;
     }
+    if (s.getProperties()["stillness"])
+    {
+        drawStillnessKnob (g, x, y, w, h, startAngle + pos * (endAngle - startAngle), s);
+        return;
+    }
     if (s.getProperties()["brass"])
     {
         drawBrassKnob (g, x, y, w, h, startAngle + pos * (endAngle - startAngle), s);
@@ -938,6 +943,61 @@ void KintsugiLookAndFeel::drawNostalgiaKnob (juce::Graphics& g, int x, int y, in
     }
 
     if (! s.isEnabled()) g.endTransparencyLayer();
+}
+
+// Samadhi's hero, Effort ("right effort gives samadhi"): a dome of smoked amber glass in a brass bezel, a lamp behind it.
+//   bypassed: dark smoked glass. Engaged: a faint pilot glow. The lamp then follows the gain reduction of both stages
+//   ("glow", 0..1), pulsing with the voice: amber at the sweet spot (12 o'clock). Past about 2 o'clock ("heat", 0..1) the
+//   glass runs hotter and brighter - a warning that the vocal is being overcooked (fine as an effect). The cream line
+//   on the glass is the pointer.
+void KintsugiLookAndFeel::drawStillnessKnob (juce::Graphics& g, int x, int y, int w, int h, float angle, juce::Slider& s)
+{
+    using namespace juce;
+    const bool engaged = (bool) s.getProperties().getWithDefault ("engaged", true);
+    const float heat = jlimit (0.0f, 1.0f, (float) (double) s.getProperties().getWithDefault ("heat", 0.0));
+    const float glow = engaged ? jlimit (0.0f, 1.0f, 0.14f + 0.86f * (float) (double) s.getProperties().getWithDefault ("glow", 0.0)) : 0.0f;
+    const auto b = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.0f);
+    const float r = jmin (b.getWidth(), b.getHeight()) * 0.5f;
+    const auto c = b.getCentre();
+    auto circle = [&] (float rr) { return Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (c); };
+    // the light spilling onto the plate around it
+    if (glow > 0.01f)
+    {
+        const auto haloC = Colour (0xffffa024).interpolatedWith (Colour (0xffff6a1a), heat);
+        ColourGradient halo (haloC.withAlpha ((0.35f + 0.3f * heat) * glow), c.x, c.y, haloC.withAlpha (0.0f), c.x + r * (1.25f + 0.15f * heat), c.y, true);
+        g.setGradientFill (halo); g.fillEllipse (circle (r * 1.25f));
+    }
+    // shadow and brass bezel (knurled)
+    g.setColour (Colours::black.withAlpha (0.45f)); g.fillEllipse (circle (r).translated (1.5f, 2.5f));
+    g.setGradientFill (ColourGradient (Colour (0xfff3d999), c.x - r, c.y - r, Colour (0xff6e4d1c), c.x + r, c.y + r, false));
+    g.fillEllipse (circle (r));
+    g.setColour (Colour (0xff3d2a10).withAlpha (0.55f));
+    for (int i = 0; i < 72; ++i)
+    {
+        const float a = MathConstants<float>::twoPi * (float) i / 72.0f;
+        g.drawLine (c.x + std::sin (a) * r * 0.90f, c.y - std::cos (a) * r * 0.90f, c.x + std::sin (a) * r * 0.99f, c.y - std::cos (a) * r * 0.99f, 0.8f);
+    }
+    g.setGradientFill (ColourGradient (Colour (0xff5a3e16), c.x, c.y - r * 0.86f, Colour (0xffe8c983), c.x, c.y + r * 0.86f, false));
+    g.fillEllipse (circle (r * 0.86f));
+    // the glass: smoked when dark, amber as the lamp behind it comes up
+    // (running hot: from amber towards a fierce orange with a near-white core)
+    const auto dark = Colour (0xff1d1410), lit = Colour (0xffffa526).interpolatedWith (Colour (0xffffd9a0), 0.8f * heat);
+    const auto mid = dark.interpolatedWith (Colour (0xffc8640e).interpolatedWith (Colour (0xffe8420c), heat), glow);
+    const auto core = dark.interpolatedWith (lit, std::pow (glow, 0.8f)).brighter ((0.15f + 0.35f * heat) * glow);
+    g.setGradientFill (ColourGradient (core, c.x, c.y + r * 0.1f, mid.darker (0.5f), c.x + r * 0.78f, c.y, true));
+    g.fillEllipse (circle (r * 0.78f));
+    // a filament ring inside the glass, faint
+    g.setColour (lit.withAlpha (0.10f + 0.45f * glow));
+    g.drawEllipse (circle (r * 0.44f), 1.2f);
+    // the pointer: a cream line on the glass, from near the centre out to the bezel
+    const Point<float> d (std::sin (angle), -std::cos (angle));
+    g.setColour (Colours::black.withAlpha (0.35f));
+    g.drawLine (Line<float> (c + d * (r * 0.30f), c + d * (r * 0.74f)).withShortenedStart (0.0f), 4.2f);
+    g.setColour (Colour (0xfff2e8cc).withAlpha (s.isEnabled() ? 0.95f : 0.5f));
+    g.drawLine (Line<float> (c + d * (r * 0.30f), c + d * (r * 0.74f)), 2.6f);
+    // the glass's reflection
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.28f), c.x - r * 0.3f, c.y - r * 0.6f, Colours::white.withAlpha (0.0f), c.x, c.y, false));
+    g.fillEllipse (Rectangle<float> (r * 1.0f, r * 0.62f).withCentre (c.translated (-r * 0.12f, -r * 0.36f)));
 }
 
 void KintsugiLookAndFeel::drawBrassKnob (juce::Graphics& g, int x, int y, int w, int h, float angle, juce::Slider& s)
@@ -3637,6 +3697,12 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         Layout::colW = 94; Layout::sectionGap = 36; Layout::outColW = 130;
         Layout::W = Layout::marginX * 2 + 2 * 112 + 3 * 112 + 2 * 112 + 190 + 180 + 2 * Layout::outColW + 5 * Layout::sectionGap;
     }
+    else if (mockVariant == 6)   // Samadhi: Fast | the hero | Slow | Output
+    {
+        Layout::colW = 104; Layout::sectionGap = 52; Layout::outColW = 160;
+        Layout::W = Layout::marginX * 2 + 5 * Layout::colW + 150 + 2 * Layout::outColW + 40 + 2 * Layout::sectionGap;
+        Layout::outColW += 20;
+    }
     else if (mockVariant == 1)
     {
         Layout::colW = 94; Layout::sectionGap = 48; Layout::outColW = 130;
@@ -3903,6 +3969,51 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         iron->name = "Perspective"; iron->stepLabels = { "OBJECT", "KENSHO", "SUBJECT" };
         iron->slider.getProperties().set ("brassPointer", true);
 
+    }
+    if (mockVariant == 6)   // Samadhi: the two compressors, the hero between them, a VU switched Fast / Slow / Out
+    {
+        for (auto* k : { channel, vMix, speed, flutter, wear })
+        {
+            k->slider.setVisible (false); k->readout.setVisible (false); k->printed = false;
+        }
+        for (auto* k : { cDrive, hum, glue, iron, drift, vDrive, bias, vType, tone, tSat }) k->marks.clear();
+        channelDrum.setVisible (false); xfmrDrum.setVisible (false); speedDrum.setVisible (false);
+        tapeLamp.setTooltip ("Auto gain: holds the loudness steady, so the vocal is as loud engaged as bypassed");
+        tapeSwitch.setTooltip ("Auto gain on / off");
+        cDrive->name = "Input"; hum->name = "Attack"; glue->name = "Release";
+        drift->slider.setTooltip ("Effort: one dial for the whole vocal chain. Right effort, around 12 o'clock, is the sweet spot: peaks tamed, 2-3 dB of levelling, warmth and body. Past 2 o'clock it works harder and colours more - the glass runs hot as a warning. It turns the other knobs as it goes");
+        iron->name = "Ratio"; iron->stepLabels = { "4", "8", "12", "20", "ALL" };
+        vDrive->name = "Peak Reduction"; bias->name = "Emphasis"; tone->name = "Sidechain";
+        vType->name = "Mode"; vType->stepLabels = { "COMP", "LIMIT" };
+        tSat->name = "Saturation"; tSat->slider.getProperties().set ("brass", false);
+        drift->name = "Effort"; drift->printed = true;
+        drift->slider.getProperties().set ("kintsugi", false); drift->slider.getProperties().set ("stillness", true);
+        drift->slider.getProperties().set ("glow", juce::SystemStats::getEnvironmentVariable ("SAMADHI_GLOW", "0").getDoubleValue());   // (mock-ups)
+        drift->slider.getProperties().set ("heat", juce::SystemStats::getEnvironmentVariable ("SAMADHI_HEAT", "0").getDoubleValue());
+        drift->slider.getProperties().set ("engaged", juce::SystemStats::getEnvironmentVariable ("SAMADHI_ON", "1") != "0");
+        if (auto pos = juce::SystemStats::getEnvironmentVariable ("SAMADHI_EFFORT", ""); pos.isNotEmpty())
+            if (auto* p = proc.apvts.getParameter ("drift")) p->setValueNotifyingHost (pos.getFloatValue());
+        // the LA-2A's own controls on the slow stage: Peak Reduction, Gain, Comp/Limit, and its HF emphasis (R37);
+        // the 1176's on the fast one: Input, Output, Attack, Release, Ratio. The sidechain low cut serves both: Output
+        sag->slider.setVisible (true); sag->readout.setVisible (true); sag->printed = true; sag->name = "Gain";
+        wow->slider.setVisible (true); wow->readout.setVisible (true); wow->printed = true; wow->name = "Output";
+        sag->marks.clear(); wow->marks.clear();
+        consoleLamp.setTooltip ("Fast stage in / out"); valveLamp.setTooltip ("Slow stage in / out");
+        vuL.setEdgewise (true); vuR.setEdgewise (true);
+        peakLamp.setRed (true); peakLamp.setTooltip ("Output peak");
+        plateArea.addAndMakeVisible (peakLamp);
+        plateArea.addAndMakeVisible (vuL);
+        plateArea.addAndMakeVisible (vuR);
+        meterSwitch.onClick = [this]
+        {
+            if (auto* p = proc.apvts.getParameter ("meter"))   // Fast, Slow, Out, and round again
+            {
+                const int next = (juce::roundToInt (paramValue ("meter", 2.0f)) + 1) % 3;
+                p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 ((float) next)); p->endChangeGesture();
+            }
+        };
+        meterSwitch.setTooltip ("Meter: the fast stage's gain reduction, the slow stage's, or the output");
+        plateArea.addAndMakeVisible (meterSwitch);
     }
     if (mockVariant == 1)
     {
@@ -4567,6 +4678,13 @@ void ArtifactsEditor::timerCallback()
         tapeLamp.setGlow (tOn ? 1.0f : 0.0f);
     }
     if (mockVariant == 1) hum->slider.setEnabled (true);   // hum lives on the Kintsugi on its own: not tied to a section switch
+    if (mockVariant == 6)   // Samadhi: the hero and Warmth belong to no one stage; the slow stage's lamp is its own
+    {
+        drift->slider.setEnabled (true); tSat->slider.setEnabled (true); tone->slider.setEnabled (true);
+        wow->slider.setEnabled (cOn); sag->slider.setEnabled (vOn);
+        valveLamp.setGlow (vOn ? 1.0f : 0.0f);
+        tapeLamp.setGlow (tOn ? 1.0f : 0.0f);
+    }
     consoleSwitch.setOn (cOn);
     valveSwitch.setOn (vOn);
     tapeSwitch.setOn (tOn);
@@ -4615,7 +4733,32 @@ void ArtifactsEditor::timerCallback()
         const int st = juce::roundToInt (paramValue ("wear", 0.0f));
         dPitch.setText ((st > 0 ? "+" : "") + juce::String (st) + " ST");
     }
-    if (mockVariant == 2)   // the Console's three-way meter: what goes in, how much the compressor is taking, what comes out
+    if (mockVariant == 6)   // Samadhi's meter: the fast stage's reduction, the slow stage's, or the output
+    {
+        const int mode = juce::roundToInt (paramValue ("meter", 2.0f));
+        meterSwitch.setMode (mode);
+        if (mode < 2) { vuL.setDirectVU (-proc.getStageReduction (mode)); vuR.setDirectVU (-proc.getStageReduction (mode)); }
+        else { vuL.setMeanSquare (proc.getMeterLevel (0)); vuR.setMeanSquare (proc.getMeterLevel (1)); }
+        if (juce::SystemStats::getEnvironmentVariable ("SAMADHI_GLOW", "").isEmpty())
+        {
+            // the hero pulses with the compression, like a lamp on the gain reduction: it brightens at once as a word is
+            // caught (about 20 ms) and sinks back as the compressor lets go (about 150 ms), so it breathes with the voice.
+            // Full amber at about 5 dB; past 2 o'clock the glass runs hotter (towards orange, a white core): a warning
+            const bool on = proc.isEngaged();
+            const double target = on ? juce::jlimit (0.0, 1.0, proc.getGainReduction() / 5.0) : 0.0;
+            auto& props = drift->slider.getProperties();
+            const double now = (double) props.getWithDefault ("glow", 0.0);
+            const double k = target > now ? 1.0 - std::exp (-(1.0 / 60.0) / 0.02) : 1.0 - std::exp (-(1.0 / 60.0) / 0.15);
+            const double next = now + k * (target - now);
+            const double heat = on ? juce::jlimit (0.0, 1.0, (paramValue ("drift", 0.5f) - 0.62) / 0.3) : 0.0;
+            bool changed = false;
+            if (std::abs (next - now) > 0.002) { props.set ("glow", next); changed = true; }
+            if (std::abs (heat - (double) props.getWithDefault ("heat", 0.0)) > 0.002) { props.set ("heat", heat); changed = true; }
+            if ((bool) props.getWithDefault ("engaged", true) != on) { props.set ("engaged", on); changed = true; }
+            if (changed) drift->slider.repaint();
+        }
+    }
+    else if (mockVariant == 2)   // the Console's three-way meter: what goes in, how much the compressor is taking, what comes out
     {
         const int mode = juce::roundToInt (paramValue ("meter", 2.0f));
         meterSwitch.setMode (mode);
@@ -4785,6 +4928,53 @@ void ArtifactsEditor::layoutPanel()
         auto under = [] (DrumWindow& d, Knob& k, int w) { const auto b = k.slider.getBounds(); d.setBounds (b.getCentreX() - w / 2, b.getBottom() + 19, w, 16); };
         under (dTime, *cDrive, 62); under (dDiv, *iron, 46); under (dFeel, *vType, 64);
         under (dPat, *speed, 66); under (dPitch, *wear, 58);
+        for (auto& s : sections)
+        {
+            if (s.lamp == nullptr) continue;
+            const auto font = KintsugiFonts::serif (13.0f).withExtraKerningFactor (0.22f);
+            const float tw = juce::GlyphArrangement::getStringWidth (font, s.title.toUpperCase()) + 14.0f;
+            const float block = tw + 54.0f;
+            const float right = (float) s.bounds.getCentreX() + block * 0.5f;
+            s.lamp->setBounds (juce::roundToInt (right - 39.0f) - 24, s.bounds.getY() - 24, 48, 48);
+            if (s.toggle != nullptr)
+                s.toggle->setBounds (juce::roundToInt (right - 12.0f) - 11, s.bounds.getY() - 17, 22, 34);
+        }
+        return;
+    }
+    if (mockVariant == 6)
+    {
+        auto shift = [] (Knob& k, int dx, int dy) { k.slider.setBounds (k.slider.getBounds().translated (dx, dy)); k.readout.setBounds (k.readout.getBounds().translated (dx, dy)); };
+        const auto fast = addSection ("Fast", 3, colW, &consoleLamp, &consoleSwitch);
+        placeKnob (*cDrive, 0, 0, fast); placeKnob (*wow, 1, 0, fast); placeKnob (*iron, 2, 0, fast);
+        placeKnob (*hum, 0.5f, 1, fast); placeKnob (*glue, 1.5f, 1, fast);
+        {   // the hero between the two compressors, larger, halfway down
+            const int cx = x - sectionGap + (150 + sectionGap) / 2, cy = row1Y + rowH / 2 + knobSize / 2 + 6;
+            drift->slider.setBounds (juce::Rectangle<int> (104, 104).withCentre ({ cx, cy }));
+            drift->readout.setBounds (cx - colW / 2, cy + 52 + 20, colW, 15);
+            // Auto Gain: a small lamp and switch under the hero (on: the vocal as loud engaged as bypassed)
+            tapeLamp.setBounds (cx - 30 - 24, cy + 52 + 62 - 24, 48, 48);
+            tapeSwitch.setBounds (cx + 8 - 11, cy + 52 + 62 - 17, 22, 34);
+            x += 150;
+        }
+        const auto slow = addSection ("Slow", 2, colW, &valveLamp, &valveSwitch);
+        placeKnob (*vDrive, 0, 0, slow); placeKnob (*sag, 1, 0, slow);
+        placeKnob (*vType, 0, 1, slow); placeKnob (*bias, 1, 1, slow);
+        const auto out = addSection ("Output", 2, outColW, &peakLamp);
+        const int vcx = out.x + 134;
+        placeKnob (*tSat, 0, 0, out, outColW); placeKnob (*tone, 0, 0, out, outColW); placeKnob (*mix, 0, 0, out, outColW);
+        shift (*tSat, vcx - 4 - 94 - (out.x + outColW / 2), 0);   // (wide apart: Saturation and Sidechain are long words)
+        shift (*tone, vcx - 4 - (out.x + outColW / 2), 0);
+        shift (*mix, vcx - 4 + 90 - (out.x + outColW / 2), 0);
+        {
+            const int cx = out.x + 2 * outColW - 38;
+            const int top = row1Y - 6, bottom = row1Y + 2 * rowH + 22;
+            output->slider.setBounds (cx - 28, top, 56, bottom - top);
+            output->readout.setBounds (cx - colW / 2, bottom + 17, colW, 15);
+        }
+        const int vuW = 124, vuH = 48, gap = 5, vy = row1Y + knobSize + 66;
+        vuL.setBounds (vcx - vuW / 2, vy, vuW, vuH);
+        vuR.setBounds (vcx - vuW / 2, vy + vuH + gap, vuW, vuH);
+        meterSwitch.setBounds (vcx - vuW / 2 - 6 - 40, vy + vuH + gap / 2 - 17, 22, 34);
         for (auto& s : sections)
         {
             if (s.lamp == nullptr) continue;
@@ -5541,7 +5731,7 @@ void ArtifactsEditor::renderPlate()
         pg.drawText ("ASTRONAUT", nameCx - 130, H - 46, 260, 22, Justification::centred);
 
         pg.setFont (KintsugiFonts::serif (47.0f).withExtraKerningFactor (0.14f));
-        pg.drawText (mockVariant == 2 ? "CONSOLE" : mockVariant == 3 ? "DUALITY" : mockVariant == 4 ? "ANEMOIA" : mockVariant == 5 ? "EQUANIMITY" : "KINTSUGI", 62, 28, 600, 54, Justification::centredLeft);
+        pg.drawText (mockVariant == 2 ? "CONSOLE" : mockVariant == 3 ? "DUALITY" : mockVariant == 4 ? "ANEMOIA" : mockVariant == 5 ? "EQUANIMITY" : mockVariant == 6 ? "SAMADHI" : "KINTSUGI", 62, 28, 600, 54, Justification::centredLeft);
    // centred on the header, level with the logo
 
         // Section brackets:  |---- TITLE (lamp) ----|
@@ -5735,7 +5925,14 @@ void ArtifactsEditor::renderPlate()
             g.drawText ("OUT", sb.getX() - 10, sb.getBottom() + 3, sb.getWidth() + 20, 12, Justification::centred);
         }
 
-        if (mockVariant == 2)
+        if (mockVariant == 6)   // the Auto Gain switch's engraving, under the hero
+        {
+            g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));
+            g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
+            const auto lb = tapeLamp.getBounds().getUnion (tapeSwitch.getBounds());
+            g.drawText ("AUTO GAIN", lb.getX() - 10, lb.getBottom() - 4, lb.getWidth() + 20, 12, Justification::centred);
+        }
+        if (mockVariant == 2 || mockVariant == 6)
         {
             // the meters sit in a frame of the same dark leatherette as the case: fine, pale-flecked grain
             const auto vb = vuL.getBounds().getUnion (vuR.getBounds()).toFloat().expanded (7.0f, 7.0f);
@@ -5763,8 +5960,9 @@ void ArtifactsEditor::renderPlate()
             g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));
             g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
             const auto sb = meterSwitch.getBounds();
-            g.drawText ("IN",  sb.getX() - 10, sb.getY() - 15, sb.getWidth() + 20, 12, Justification::centred);
-            g.drawText ("GR",  sb.getX() - 36, sb.getCentreY() - 6, 32, 12, Justification::centredRight);
+            const bool sam = mockVariant == 6;   // (Samadhi: the fast stage's reduction, the slow stage's, the output)
+            g.drawText (sam ? "FAST" : "IN",  sb.getX() - 14, sb.getY() - 15, sb.getWidth() + 28, 12, Justification::centred);
+            g.drawText (sam ? "SLOW" : "GR",  sb.getX() - 40, sb.getCentreY() - 6, 36, 12, Justification::centredRight);
             g.drawText ("OUT", sb.getX() - 10, sb.getBottom() + 3, sb.getWidth() + 20, 12, Justification::centred);
         }
 

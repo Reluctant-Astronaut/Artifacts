@@ -1,5 +1,5 @@
 ARTIFACTS
-a Reluctant Astronaut plugin suite: Console RA-1, Kintsugi, Duality, Equanimity
+a Reluctant Astronaut plugin suite: Console RA-1, Kintsugi, Duality, Equanimity, Samadhi
 
 HOW TO INSTALL (Mac)
 
@@ -25,5 +25,5 @@ HOW TO INSTALL (Mac)
 TO UNINSTALL
 
 Delete these (Finder > Go > Go to Folder... and paste the path):
-  /Library/Audio/Plug-Ins/VST3/   Console RA-1.vst3, Kintsugi.vst3, Duality.vst3, Equanimity.vst3
+  /Library/Audio/Plug-Ins/VST3/   Console RA-1.vst3, Kintsugi.vst3, Duality.vst3, Equanimity.vst3, Samadhi.vst3
   /Library/Audio/Plug-Ins/Components/   the same four, ending in .component
