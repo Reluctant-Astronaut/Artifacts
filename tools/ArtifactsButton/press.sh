@@ -149,6 +149,11 @@ log "downloaded build: ${BUILD:-unknown}"
 mkdir -p "$TMP/x"
 ditto -x -k "$TMP/Artifacts-VST3.zip" "$TMP/x" >> "$LOG" 2>&1 || fail "The downloaded VST3 archive is damaged. Press the button again; if it keeps happening, look at the GitHub build."
 ditto -x -k "$TMP/Artifacts-AU.zip"   "$TMP/x" >> "$LOG" 2>&1 || fail "The downloaded Audio Unit archive is damaged. Press the button again; if it keeps happening, look at the GitHub build."
+# the suite is whatever the build holds (so a plug-in added to or shelved from the suite never needs a new button);
+# the list above is only the fallback for a build too old to say
+FOUND="$(cd "$TMP/x/vst3" 2>/dev/null && ls -d *.vst3 2>/dev/null | sed 's/\.vst3$//')"
+[ -n "$FOUND" ] && PLUGINS="$FOUND"
+log "plug-ins in this build: $(echo $PLUGINS | tr '\n' ' ')"
 MISSING=""
 IFS='
 '
@@ -254,7 +259,7 @@ fi
 CUBASE="$(ls -d /Applications/Cubase*.app /Applications/*/Cubase*.app 2>/dev/null | sort | tail -n 1)"
 msg="Artifacts is installed and ready:
 
-Console RA-1, Kintsugi, Duality, Equanimity and Samadhi
+$(echo "$PLUGINS" | paste -sd ',' - | sed 's/,/, /g')
 (VST3 for Cubase, Audio Units for Logic)${BUILD:+
 
 Build: $BUILD}"
