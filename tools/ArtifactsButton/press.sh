@@ -24,9 +24,8 @@ SYSROOT="${ARTIFACTS_SYSROOT:-}"          # tests only: a stand-in for the syste
 PLUGINS="Console RA-1
 Kintsugi
 Duality
-Anemoia
 Equanimity"
-RETIRED="Equanimity-1A"                    # names a plug-in had before; removed so Cubase shows one of each
+RETIRED="Equanimity-1A Anemoia"            # names a plug-in had before, and Anemoia (shelved): removed so Cubase shows only the suite
 USER_VST3="$HOME/Library/Audio/Plug-Ins/VST3";  SYS_VST3="$SYSROOT/Library/Audio/Plug-Ins/VST3"
 USER_AU="$HOME/Library/Audio/Plug-Ins/Components"; SYS_AU="$SYSROOT/Library/Audio/Plug-Ins/Components"
 
@@ -254,7 +253,7 @@ fi
 CUBASE="$(ls -d /Applications/Cubase*.app /Applications/*/Cubase*.app 2>/dev/null | sort | tail -n 1)"
 msg="Artifacts is installed and ready:
 
-Console RA-1, Kintsugi, Duality, Anemoia and Equanimity
+Console RA-1, Kintsugi, Duality and Equanimity
 (VST3 for Cubase, Audio Units for Logic)${BUILD:+
 
 Build: $BUILD}"

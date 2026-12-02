@@ -1,4 +1,4 @@
-**Artifacts** - five plug-ins by Reluctant Astronaut: **Console RA-1** and **Kintsugi** (analog console and tape character), **Duality** (the EMT-140 plate, and effects on single words of a vocal), **Anemoia** (echo) and **Equanimity** (Pultec-style EQ). Free, for friends and family.
+**Artifacts** - four plug-ins by Reluctant Astronaut: **Console RA-1** and **Kintsugi** (analog console and tape character), **Duality** (the EMT-140 plate, and effects on single words of a vocal: space, echo, double, EQ) and **Equanimity** (Pultec-style EQ). Free, for friends and family.
 
 ### Mac (Logic, Cubase, Studio One, Reaper, Ableton ...)
 1. Download **Artifacts-for-Mac.zip** below and open it. Drag **Artifacts Button** to your Applications folder.

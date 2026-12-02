@@ -6,9 +6,10 @@ A Reluctant Astronaut plugin suite, made with AI and GitHub.
 |---|---|
 | Console RA-1 | Desk channel: drive, transformer (Nickel/Steel/Iron), channel tolerance, compression, VU meters |
 | Kintsugi | Valve, tape (wow, flutter, hum, wear) and a living Instability knob |
-| Duality | Reverbs (Room/Hall/Plate), Impulse Responses, and Perspective: Object, Kensho (both fused) or Subject |
-| Anemoia | Echos (free or tempo-synced) and Memories (granular cloud), with a Nostalgia knob |
+| Duality | The EMT-140 plate, and (as an ARA extension) effects on single words of a vocal: Space, Echo, Double, EQ; Perspective: Object (plate), Kensho (both) or Subject (words) |
 | Equanimity | A Pultec EQP-1A program equalizer: coupled low boost and atten, high boost with bandwidth, midrange peaks and dip (MEQ-5 style), high atten, auto gain, tube makeup stage, Path (L/R, M/S, solo) |
+
+*Anemoia (echoes and a granular cloud, with the Nostalgia knob) is shelved: its code stays in `Plugins/Anemoia` and on the git branch `shelf/anemoia`.*
 
 ## Build
 `cmake -B build && cmake --build build --config Release` (JUCE 8.0.9 is fetched automatically; pass `-DJUCE_DIR=/path/to/JUCE` to use a local copy).

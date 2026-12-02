@@ -15,7 +15,7 @@ jobs:
 
       - name: Build all five plugins, VST3 and Audio Unit
         run: |
-          for t in Console Kintsugi Duality Anemoia Equanimity; do
+          for t in Console Kintsugi Duality Equanimity; do
             cmake --build build --config Release --target ${t}_VST3 -- -quiet
             cmake --build build --config Release --target ${t}_AU -- -quiet
           done
@@ -35,7 +35,7 @@ jobs:
 
       - name: Sign the plugins (ad-hoc, so Apple Silicon Macs will load them)
         run: |
-          for t in Console Kintsugi Duality Anemoia Equanimity; do
+          for t in Console Kintsugi Duality Equanimity; do
             cd build/${t}_artefacts/Release
             for b in VST3/*.vst3 AU/*.component; do
               codesign --force --deep --sign - "$b"
@@ -47,7 +47,7 @@ jobs:
       - name: Package the plugins on their own
         run: |
           mkdir -p out/vst3 out/au
-          for t in Console Kintsugi Duality Anemoia Equanimity; do
+          for t in Console Kintsugi Duality Equanimity; do
             cp -R build/${t}_artefacts/Release/VST3/*.vst3 out/vst3/
             cp -R build/${t}_artefacts/Release/AU/*.component out/au/
           done
@@ -134,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: cmake -B build -A x64
-      - run: cmake --build build --config Release --target Console_VST3 Kintsugi_VST3 Duality_VST3 Anemoia_VST3 Equanimity_VST3
+      - run: cmake --build build --config Release --target Console_VST3 Kintsugi_VST3 Duality_VST3 Equanimity_VST3
       - run: |
           mkdir out
           Get-ChildItem build -Recurse -Filter *.vst3 -Directory | ForEach-Object { Copy-Item $_.FullName out -Recurse }

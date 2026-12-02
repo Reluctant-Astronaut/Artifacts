@@ -31,7 +31,8 @@ target_link_libraries(DualityListen PRIVATE whisper juce::juce_audio_formats juc
 set_target_properties(DualityListen PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 set(ANEMOIA_SOURCES ${CMAKE_CURRENT_LIST_DIR}/Anemoia/AnemoiaProcessor.cpp)
-artifacts_add(Anemoia "Anemoia" ArA1 4 "${ANEMOIA_SOURCES}" Delay)
+# Anemoia is shelved (2 Dec 2026): its code is kept in Plugins/Anemoia and on the git branch "shelf/anemoia".
+# artifacts_add(Anemoia "Anemoia" ArA1 4 "${ANEMOIA_SOURCES}" Delay)
 
 set(EQUANIMITY_SOURCES ${CMAKE_CURRENT_LIST_DIR}/Equanimity/EquanimityProcessor.cpp)
 artifacts_add(Equanimity "Equanimity" ArE1 5 "${EQUANIMITY_SOURCES}" EQ)
