@@ -4952,8 +4952,9 @@ void ArtifactsEditor::layoutPanel()
             drift->slider.setBounds (juce::Rectangle<int> (104, 104).withCentre ({ cx, cy }));
             drift->readout.setBounds (cx - colW / 2, cy + 52 + 20, colW, 15);
             // Auto Gain: a small lamp and switch under the hero (on: the vocal as loud engaged as bypassed)
-            tapeLamp.setBounds (cx - 30 - 24, cy + 52 + 62 - 24, 48, 48);
-            tapeSwitch.setBounds (cx + 8 - 11, cy + 52 + 62 - 17, 22, 34);
+            // (lamp and switch 27 px apart, as on the section headings, the pair centred under the hero)
+            tapeLamp.setBounds (cx - 14 - 24, cy + 52 + 62 - 24, 48, 48);
+            tapeSwitch.setBounds (cx + 13 - 11, cy + 52 + 62 - 17, 22, 34);
             x += 150;
         }
         const auto slow = addSection ("Slow", 2, colW, &valveLamp, &valveSwitch);
@@ -5929,8 +5930,8 @@ void ArtifactsEditor::renderPlate()
         {
             g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));
             g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
-            const auto lb = tapeLamp.getBounds().getUnion (tapeSwitch.getBounds());
-            g.drawText ("AUTO GAIN", lb.getX() - 10, lb.getBottom() - 4, lb.getWidth() + 20, 12, Justification::centred);
+            const int acx = drift->slider.getBounds().getCentreX(), aby = tapeSwitch.getBottom() + 3;
+            g.drawText ("AUTO GAIN", acx - 60, aby, 120, 12, Justification::centred);
         }
         if (mockVariant == 2 || mockVariant == 6)
         {
