@@ -30,6 +30,15 @@ struct WordsView
     bool playing = false;
 };
 
+// What Mettā's spectrum window shows: the sound's spectrum, the smooth shape it is held to, and what is taken away,
+// on a log frequency axis from 20 Hz to 20 kHz (dB; all the same length)
+struct SpectrumView
+{
+    std::vector<float> in, shape, cut;
+    float smoothDb = 0.0f, deessDb = 0.0f;   // what is taken away now: the harsh peaks (the deepest), the S's
+    bool learning = false, learned = false, live = false;
+};
+
 // What the Words window asks of the vocal's words (ids are WordsView::Word::id)
 struct WordsAction
 {
@@ -64,6 +73,8 @@ public:
     // Samadhi: one stage's gain reduction (dB; 0 fast, 1 slow), and whether it is working (not bypassed, a stage in)
     virtual float getStageReduction (int) const { return grDb.load(); }
     virtual bool isEngaged() const { return true; }
+    // Mettā: the spectrum window's picture (message thread; false if there is nothing new)
+    virtual bool getSpectrumView (SpectrumView&) { return false; }
     // Anemoia: the delay time actually in use, in ms
     virtual float getDelayMs() const { return 0.0f; }
     virtual int irPresetCount() const { return 0; }

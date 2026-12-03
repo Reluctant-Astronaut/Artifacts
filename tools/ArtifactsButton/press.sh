@@ -25,7 +25,8 @@ PLUGINS="Console RA-1
 Kintsugi
 Duality
 Equanimity
-Samadhi"
+Samadhi
+Metta"
 RETIRED="Equanimity-1A Anemoia"            # names a plug-in had before, and Anemoia (shelved): removed so Cubase shows only the suite
 USER_VST3="$HOME/Library/Audio/Plug-Ins/VST3";  SYS_VST3="$SYSROOT/Library/Audio/Plug-Ins/VST3"
 USER_AU="$HOME/Library/Audio/Plug-Ins/Components"; SYS_AU="$SYSROOT/Library/Audio/Plug-Ins/Components"
@@ -230,7 +231,7 @@ fi
 status "Getting Cubase ready..."
 for bl in "$HOME/Library/Preferences/"Cubase*/*"VST3 Cache"/vst3blacklist.xml "$HOME/Library/Preferences/"Nuendo*/*"VST3 Cache"/vst3blacklist.xml; do
     [ -f "$bl" ] || continue
-    if grep -Eq 'Console RA-1|Kintsugi|Duality|Anemoia|Equanimity|Samadhi' "$bl"; then
+    if grep -Eq 'Console RA-1|Kintsugi|Duality|Anemoia|Equanimity|Samadhi|Metta' "$bl"; then
         cp "$bl" "$bl.before-artifacts-$(date +%Y%m%d-%H%M%S)"
         rm -f "$bl"
         log "Cubase had blocklisted an Artifacts plug-in: cleared $bl (backup kept beside it)"

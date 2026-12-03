@@ -28,6 +28,7 @@ public:
     void drawKintsugiKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
     void drawBrassKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
     void drawStillnessKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);   // Samadhi's hero: glows amber with the compression
+    void drawLoveKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);        // Mettā's hero: rose glass in a ring of beads
     void drawNostalgiaKnob (juce::Graphics&, int x, int y, int w, int h, float angle, juce::Slider&);
     static constexpr bool useCreamKnobs = true;   // false = the silver spun-aluminium knobs
 };
@@ -108,6 +109,35 @@ public:
     IRWindow() { setMouseCursor (juce::MouseCursor::PointingHandCursor); }
     void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
     void paint (juce::Graphics&) override;
+};
+
+// Mettā: the spectrum window. The sound's spectrum on a cream chart, the smooth shape it is held to, and what is
+// taken away: the harsh peaks' cuts hanging from the top in oxblood, the S's cut beside them; the range it works in shaded
+class SpectrumWindow : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    std::vector<float> spectrum, shape, cut, ess;   // dB, on a log frequency axis 20 Hz .. 20 kHz (mock-up: drawn from a model)
+    float lowHz = 250.0f, highHz = 14000.0f, essHz = 6500.0f;
+    juce::String source { "VOICE" }, status;
+    bool learning = false, delta = false, learned = false;
+    bool demo = juce::SystemStats::getEnvironmentVariable ("METTA_DEMO", "").isNotEmpty();   // (mock-ups: a drawn voice)
+    // the focus is marked on the chart with the mouse, like Cubase's locators: drag across it to mark a new range, drag
+    // either edge (or its flag) to move it, drag inside it to slide it; double-click for the whole range again
+    std::function<void (float, float)> onFocus;   // (low Hz, high Hz)
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override { drag = Drag::none; }
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override { if (onFocus) onFocus (minHz, maxHz); }
+    static constexpr float minHz = 100.0f, maxHz = 16000.0f;
+private:
+    enum class Drag { none, mark, low, high, slide } drag = Drag::none;
+    float liveTop = -1000.0f;   // (the chart's top, following the sound's level)
+    float anchorHz = 0.0f, grabLow = 0.0f, grabHigh = 0.0f, grabX = 0.0f;
+    juce::Rectangle<float> plot() const;
+    float xOf (float hz) const;
+    float hzOf (float x) const;
 };
 
 // Duality: the Words window. The vocal's transcribed lyrics laid out along its waveform; words are selected like text
@@ -312,6 +342,7 @@ private:
 
     IRWindow irWindow;
     WordsWindow wordsWindow;
+    SpectrumWindow spectrumWindow;   // Mettā
     bool throwPage = false;   // Duality: the Throw page is shown (its knobs differ from the other pages')
     int wordsPage = 1;        // Duality: the effect whose settings the Words knobs show (DualityParams::Effect order)
     bool wordsSync = true;    // Echo: Time in note values (Sync) or in ms

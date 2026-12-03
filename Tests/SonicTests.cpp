@@ -776,6 +776,7 @@ static void debugBlocks (double sr)
     row ("debug", "block64_max_diff_at", at);
 }
 
+static bool readWav (const File& f, std::vector<Buf>& ch, double& rate);
 static void renderEditor (const File& png, bool playAudio, const String& skin = {}, const StringArray& extra = {})
 {
     std::unique_ptr<AudioProcessor> p (createPluginFilter());
@@ -791,6 +792,17 @@ static void renderEditor (const File& png, bool playAudio, const String& skin = 
         Thread::sleep (700);
         Buf in = pink (48000 * 2, 0.15f), a, b;
         Buf z = sine (48000 * 2, 220.0, 48000.0, 0.2f);
+        if (auto f = SystemStats::getEnvironmentVariable ("RENDER_AUDIO", ""); f.isNotEmpty())   // a real sound, up to a moment in it
+        {
+            std::vector<Buf> ch; double rate = 48000.0;
+            if (readWav (File (f), ch, rate))
+            {
+                z = ch[0];
+                z.resize ((size_t) jmin ((double) z.size(), 48000.0 * SystemStats::getEnvironmentVariable ("RENDER_AT", "3").getDoubleValue()));
+                z.resize ((size_t) (z.size() / 512 * 512 + 512), 0.0f);
+                in = z;
+            }
+        }
         AudioBuffer<float> blk (2, 512); MidiBuffer m;
         for (int pos = 0; pos + 512 <= (int) in.size(); pos += 512)
         {

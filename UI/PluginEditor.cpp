@@ -98,6 +98,11 @@ void KintsugiLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int
         drawKintsugiKnob (g, x, y, w, h, startAngle + pos * (endAngle - startAngle), s);
         return;
     }
+    if (s.getProperties()["love"])
+    {
+        drawLoveKnob (g, x, y, w, h, startAngle + pos * (endAngle - startAngle), s);
+        return;
+    }
     if (s.getProperties()["stillness"])
     {
         drawStillnessKnob (g, x, y, w, h, startAngle + pos * (endAngle - startAngle), s);
@@ -998,6 +1003,81 @@ void KintsugiLookAndFeel::drawStillnessKnob (juce::Graphics& g, int x, int y, in
     // the glass's reflection
     g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.28f), c.x - r * 0.3f, c.y - r * 0.6f, Colours::white.withAlpha (0.0f), c.x, c.y, false));
     g.fillEllipse (Rectangle<float> (r * 1.0f, r * 0.62f).withCentre (c.translated (-r * 0.12f, -r * 0.36f)));
+}
+
+// Mettā's hero, Love: rose glass in a polished copper ring, with a mala of 108 small beads around it. Dark plum when
+// off; a soft rose light as it takes the harshness away (the sweet spot a warm rose-gold); too much, and it runs to a
+// hot crimson with a bright core. No pointer: its amount, 0 to 100, is written in the glass.
+void KintsugiLookAndFeel::drawLoveKnob (juce::Graphics& g, int x, int y, int w, int h, float angle, juce::Slider& s)
+{
+    using namespace juce;
+    const bool engaged = (bool) s.getProperties().getWithDefault ("engaged", true);
+    const float heat = jlimit (0.0f, 1.0f, (float) (double) s.getProperties().getWithDefault ("heat", 0.0));
+    const float glow = engaged ? jlimit (0.0f, 1.0f, 0.14f + 0.86f * (float) (double) s.getProperties().getWithDefault ("glow", 0.0)) : 0.0f;
+    const auto b = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.0f);
+    const float r = jmin (b.getWidth(), b.getHeight()) * 0.5f;
+    const auto c = b.getCentre();
+    auto circle = [&] (float rr) { return Rectangle<float> (rr * 2.0f, rr * 2.0f).withCentre (c); };
+    const Colour rose (0xffff8f86), roseGold (0xffffb48a), crimson (0xffe8263c);
+    const auto litC = rose.interpolatedWith (roseGold, 0.45f).interpolatedWith (crimson, heat);
+    if (glow > 0.01f)   // the light on the plate around it
+    {
+        ColourGradient halo (litC.withAlpha ((0.32f + 0.3f * heat) * glow), c.x, c.y, litC.withAlpha (0.0f), c.x + r * 1.3f, c.y, true);
+        g.setGradientFill (halo); g.fillEllipse (circle (r * 1.3f));
+    }
+    // the copper ring: smooth, polished, no knurl
+    g.setColour (Colours::black.withAlpha (0.45f)); g.fillEllipse (circle (r).translated (1.5f, 2.5f));
+    g.setGradientFill (ColourGradient (Colour (0xfff6c4a4), c.x - r, c.y - r, Colour (0xff5e2a18), c.x + r, c.y + r, false));
+    g.fillEllipse (circle (r));
+    g.setGradientFill (ColourGradient (Colour (0xff6a3020), c.x - r * 0.9f, c.y - r * 0.9f, Colour (0xffe9a785), c.x + r * 0.9f, c.y + r * 0.9f, false));
+    g.fillEllipse (circle (r * 0.93f));
+    // the mala: 108 beads in the ring, each catching the light from the upper left
+    for (int i = 0; i < 108; ++i)
+    {
+        const float a = MathConstants<float>::twoPi * (float) i / 108.0f;
+        const Point<float> p (c.x + std::sin (a) * r * 0.855f, c.y - std::cos (a) * r * 0.855f);
+        const float lit = 0.5f + 0.5f * std::cos (a + MathConstants<float>::pi * 0.25f);
+        const float br = r * 0.024f + 0.5f;
+        g.setColour (Colour (0xff3a160c).withAlpha (0.6f));
+        g.fillEllipse (Rectangle<float> (br * 2.0f, br * 2.0f).withCentre (p.translated (0.4f, 0.5f)));
+        g.setColour (Colour (0xffb86a4a).interpolatedWith (Colour (0xfffbd6bd), lit));
+        g.fillEllipse (Rectangle<float> (br * 2.0f, br * 2.0f).withCentre (p));
+    }
+    g.setColour (Colour (0xff3a160c).withAlpha (0.7f));
+    g.drawEllipse (circle (r * 0.79f), 1.0f);
+    // the glass: plum and smoky when dark, rose as the light behind it comes up
+    const auto dark = Colour (0xff1e0f14);
+    const auto mid = dark.interpolatedWith (Colour (0xffb8424e).interpolatedWith (Colour (0xffc0142c), heat), glow);
+    const auto core = dark.interpolatedWith (litC.interpolatedWith (Colour (0xffffe6dc), 0.6f * heat), std::pow (glow, 0.8f)).brighter ((0.12f + 0.35f * heat) * glow);
+    g.setGradientFill (ColourGradient (core, c.x, c.y + r * 0.08f, mid.darker (0.55f), c.x + r * 0.76f, c.y, true));
+    g.fillEllipse (circle (r * 0.76f));
+    // a lotus in the glass, faint: eight petals
+    {
+        Path lotus;
+        for (int k = 0; k < 8; ++k)
+        {
+            Path petal;
+            petal.addEllipse (-r * 0.07f, -r * 0.40f, r * 0.14f, r * 0.34f);
+            petal.applyTransform (AffineTransform::rotation (MathConstants<float>::twoPi * (float) k / 8.0f).translated (c));
+            lotus.addPath (petal);
+        }
+        g.setColour (litC.brighter (0.3f).withAlpha (0.06f + 0.30f * glow));
+        g.strokePath (lotus, PathStrokeType (0.9f));
+    }
+    // no pointer: the amount of love is a number in the glass, 0 to 100, lit by the same light
+    {
+        juce::ignoreUnused (angle);
+        const int v = roundToInt (100.0 * s.valueToProportionOfLength (s.getValue()));
+        const auto box = Rectangle<float> (r * 1.1f, r * 0.62f).withCentre (c.translated (0.0f, r * 0.04f));
+        g.setFont (KintsugiFonts::serif (r * 0.50f).withExtraKerningFactor (0.04f));
+        g.setColour (Colours::black.withAlpha (0.45f));
+        g.drawText (String (v), box.translated (0.8f, 1.2f), Justification::centred);
+        g.setColour (Colour (0xfff6e9d8).interpolatedWith (Colour (0xffffe2d6), glow).withAlpha (s.isEnabled() ? 0.55f + 0.4f * glow : 0.35f));
+        g.drawText (String (v), box, Justification::centred);
+    }
+    // the glass's reflection
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.24f), c.x - r * 0.3f, c.y - r * 0.6f, Colours::white.withAlpha (0.0f), c.x, c.y, false));
+    g.fillEllipse (Rectangle<float> (r * 0.96f, r * 0.58f).withCentre (c.translated (-r * 0.12f, -r * 0.35f)));
 }
 
 void KintsugiLookAndFeel::drawBrassKnob (juce::Graphics& g, int x, int y, int w, int h, float angle, juce::Slider& s)
@@ -2996,6 +3076,230 @@ void ApplyKeys::paint (juce::Graphics& g)
     }
 }
 
+//==============================================================================
+juce::Rectangle<float> SpectrumWindow::plot() const
+{
+    const auto r = getLocalBounds().toFloat();
+    return { r.getX() + 14.0f, r.getY() + 44.0f, r.getWidth() - 28.0f, r.getHeight() - 44.0f - 22.0f };
+}
+float SpectrumWindow::xOf (float hz) const { const auto p = plot(); return p.getX() + p.getWidth() * std::log (hz / 20.0f) / std::log (1000.0f); }
+float SpectrumWindow::hzOf (float x) const { const auto p = plot(); return 20.0f * std::pow (1000.0f, (x - p.getX()) / p.getWidth()); }
+
+void SpectrumWindow::mouseMove (const juce::MouseEvent& e)
+{
+    const float x = e.position.x, a = xOf (lowHz), b = xOf (highHz);
+    setMouseCursor (std::abs (x - a) < 6.0f || std::abs (x - b) < 6.0f ? juce::MouseCursor::LeftRightResizeCursor
+                    : (x > a && x < b ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::IBeamCursor));
+}
+
+void SpectrumWindow::mouseDown (const juce::MouseEvent& e)
+{
+    const float x = e.position.x, a = xOf (lowHz), b = xOf (highHz);
+    grabLow = lowHz; grabHigh = highHz; grabX = x;
+    if (std::abs (x - a) < 6.0f) drag = Drag::low;
+    else if (std::abs (x - b) < 6.0f) drag = Drag::high;
+    else if (x > a && x < b && e.mods.isAltDown()) drag = Drag::slide;   // (alt-drag inside: slide the whole range)
+    else { drag = Drag::mark; anchorHz = juce::jlimit (minHz, maxHz, hzOf (x)); }
+}
+
+void SpectrumWindow::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! onFocus) return;
+    const float f = juce::jlimit (minHz, maxHz, hzOf (e.position.x));
+    float lo = lowHz, hi = highHz;
+    switch (drag)
+    {
+        case Drag::mark:  if (std::abs (e.position.x - grabX) < 3.0f) return; lo = juce::jmin (anchorHz, f); hi = juce::jmax (anchorHz, f); break;
+        case Drag::low:   lo = juce::jmin (f, highHz / 1.25f); break;
+        case Drag::high:  hi = juce::jmax (f, lowHz * 1.25f); break;
+        case Drag::slide:
+        {
+            float k = f / juce::jlimit (minHz, maxHz, hzOf (grabX));
+            k = juce::jlimit (minHz / grabLow, maxHz / grabHigh, k);
+            lo = grabLow * k; hi = grabHigh * k; break;
+        }
+        case Drag::none: return;
+    }
+    if (hi / lo < 1.25f) hi = juce::jmin (maxHz, lo * 1.25f);   // (at least a third of an octave)
+    onFocus (lo, hi);
+}
+
+void SpectrumWindow::paint (juce::Graphics& g)
+{
+    using namespace juce;
+    const auto r = getLocalBounds().toFloat();
+    const Colour ink (0xff2a2210), oxblood (0xff8f2a1e), amber (0xffffb347);
+    g.setGradientFill (ColourGradient (Colour (0xfff4ecd0), r.getX(), r.getY(), Colour (0xffdccfa1), r.getRight(), r.getBottom(), false));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.34f), 0.0f, 0.0f, Colours::black.withAlpha (0.0f), 0.0f, 12.0f, false));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.2f), 0.0f, 0.0f, Colours::black.withAlpha (0.0f), 10.0f, 0.0f, false));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (Colour (0xff3a2f14).withAlpha (0.85f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 3.0f, 1.0f);
+
+    const auto pl = plot();
+    const float x0 = pl.getX(), w = pl.getWidth(), top = pl.getY(), bottom = pl.getBottom(), h = pl.getHeight();
+    auto xOf = [this] (float hz) { return this->xOf (hz); };
+    auto hzOf = [this] (float x) { return this->hzOf (x); };
+    const bool live = ! spectrum.empty();
+    if (live)   // the chart's scale follows the sound's level, slowly: its loudest band near the top
+    {
+        float m = -120.0f; for (auto v : spectrum) m = jmax (m, v);
+        const float want = jlimit (-60.0f, 6.0f, std::ceil ((m + 4.0f) / 6.0f) * 6.0f);
+        liveTop = liveTop < -200.0f ? want : liveTop + 0.08f * (want - liveTop);
+    }
+    const float dbTop = live ? liveTop : -18.0f, dbBottom = live ? liveTop - 78.0f : -84.0f;
+    auto yOf = [&] (float db) { return top + h * (dbTop - db) / (dbTop - dbBottom); };
+
+    // the mock-up's sound: a voice (pink-ish, its formants), two harsh rings (3.1 and 5.2 kHz), its S's around 7 kHz
+    auto voice = [] (float hz)
+    {
+        const float l = std::log2 (hz / 1000.0f);
+        float db = -40.0f - 4.5f * l - (hz < 120.0f ? 14.0f * std::log2 (120.0f / hz) : 0.0f) - (hz > 12000.0f ? 18.0f * std::log2 (hz / 12000.0f) : 0.0f);
+        auto bump = [&] (float f, float gain, float width) { const float d = std::log2 (hz / f) / width; return gain * std::exp (-d * d); };
+        db += bump (220.0f, 6.0f, 0.6f) + bump (550.0f, 5.0f, 0.5f) + bump (1250.0f, 4.0f, 0.45f) + bump (2600.0f, 3.0f, 0.4f);
+        db += 0.9f * std::sin (hz * 0.0071f) + 0.6f * std::sin (hz * 0.0193f);   // (the comb of a sung note, softened)
+        return db;
+    };
+    auto rings = [&] (float hz)
+    {
+        auto bump = [&] (float f, float gain, float width) { const float d = std::log2 (hz / f) / width; return gain * std::exp (-d * d); };
+        return bump (3100.0f, 9.0f, 0.06f) + bump (5200.0f, 7.0f, 0.05f) + bump (930.0f, 5.0f, 0.07f);
+    };
+    auto esses = [&] (float hz) { const float d = std::log2 (hz / essHz) / 0.35f; return 8.0f * std::exp (-d * d); };
+
+    // the header
+    g.setFont (KintsugiFonts::serif (9.0f, false).withExtraKerningFactor (0.12f));
+    g.setColour (ink.withAlpha (0.75f));
+    g.drawText (source + (learning ? String::fromUTF8 ("  \xc2\xb7  LEARNING...") : learned ? String::fromUTF8 ("  \xc2\xb7  LEARNED SHAPE") : String()), Rectangle<float> (x0, r.getY() + 6.0f, w * 0.5f, 14.0f), Justification::centredLeft);
+    g.drawText (status.isNotEmpty() ? status : String::fromUTF8 ("SMOOTHING \xe2\x88\x92" "2.6 dB   \xc2\xb7   DE-ESS \xe2\x88\x92" "3.4 dB"), Rectangle<float> (x0 + w * 0.5f, r.getY() + 6.0f, w * 0.5f, 14.0f), Justification::centredRight);
+    if (! live && ! demo)   // nothing heard yet
+    {
+        g.setFont (KintsugiFonts::serif (11.0f).withExtraKerningFactor (0.14f));
+        g.setColour (ink.withAlpha (0.45f));
+        g.drawText ("PLAY SOMETHING TO SEE IT HERE", pl, Justification::centred);
+    }
+    g.setColour (ink.withAlpha (0.3f));
+    g.fillRect (x0, r.getY() + 23.0f, w, 0.8f);
+
+    // the focus, marked like Cubase's locators: outside it the chart is shaded; its two edges carry flags on a ruler
+    // across the top, with their frequencies
+    {
+        const float a = xOf (jlimit (20.0f, 20000.0f, lowHz)), b = xOf (jlimit (20.0f, 20000.0f, highHz));
+        g.setColour (ink.withAlpha (0.08f));
+        g.fillRect (x0, top, a - x0, h); g.fillRect (b, top, x0 + w - b, h);
+        g.setColour (oxblood.withAlpha (0.05f)); g.fillRect (a, top, b - a, h);
+        const float ry = r.getY() + 24.0f;   // the ruler under the header
+        g.setColour (oxblood.withAlpha (0.35f)); g.fillRect (a, ry, b - a, 5.0f);
+        auto hzText = [] (float f) { return f >= 1000.0f ? String (f / 1000.0f, f < 10000.0f ? 1 : 0) + " k" : String (roundToInt (f)); };
+        for (int k = 0; k < 2; ++k)
+        {
+            const float xx = k == 0 ? a : b;
+            g.setColour (oxblood.withAlpha (0.85f));
+            g.fillRect (xx - 0.5f, ry, 1.2f, bottom - ry);
+            Path flag;   // a small pennant at the top of each edge, pointing into the range
+            if (k == 0) { flag.startNewSubPath (xx, ry - 1.0f); flag.lineTo (xx + 9.0f, ry + 2.5f); flag.lineTo (xx, ry + 6.0f); }
+            else        { flag.startNewSubPath (xx, ry - 1.0f); flag.lineTo (xx - 9.0f, ry + 2.5f); flag.lineTo (xx, ry + 6.0f); }
+            flag.closeSubPath(); g.fillPath (flag);
+            g.setFont (KintsugiFonts::serif (8.5f, false).withExtraKerningFactor (0.06f));
+            g.drawText (hzText (k == 0 ? lowHz : highHz), Rectangle<float> (k == 0 ? xx + 11.0f : xx - 61.0f, ry + 6.0f, 50.0f, 11.0f),
+                        k == 0 ? Justification::centredLeft : Justification::centredRight);
+        }
+    }
+    // the grid
+    g.setFont (KintsugiFonts::serif (8.5f, false).withExtraKerningFactor (0.08f));
+    for (auto [hz, label] : { std::pair { 50.0f, "50" }, { 100.0f, "100" }, { 200.0f, "200" }, { 500.0f, "500" }, { 1000.0f, "1k" },
+                              { 2000.0f, "2k" }, { 5000.0f, "5k" }, { 10000.0f, "10k" } })
+    {
+        const float xx = xOf (hz);
+        g.setColour (ink.withAlpha (0.1f)); g.fillRect (xx, top, 0.7f, h);
+        g.setColour (ink.withAlpha (0.55f));
+        g.drawText (label, Rectangle<float> (xx - 20.0f, bottom + 4.0f, 40.0f, 12.0f), Justification::centred);
+    }
+    // the S band
+    {
+        const float a = xOf (essHz * 0.8f), b = xOf (essHz * 1.25f);
+        g.setColour (oxblood.withAlpha (0.06f)); g.fillRect (a, top, b - a, h);
+        g.setColour (oxblood.withAlpha (0.6f));
+        g.setFont (KintsugiFonts::serif (10.0f).withExtraKerningFactor (0.1f));
+        g.drawText ("S", Rectangle<float> (a, top + 30.0f, b - a, 12.0f), Justification::centred);
+    }
+
+    // the curves: as it came in, the smooth shape it is held to, and as it goes out
+    Path inP, outP, shapeP, cutTop;
+    const int nx = (int) w;
+    std::vector<float> inDb ((size_t) nx), outDb ((size_t) nx), cutDb ((size_t) nx);
+    auto sample = [] (const std::vector<float>& a, float hz)   // (live: the processor's picture, 20 Hz .. 20 kHz on a log axis)
+    {
+        const float pos = jlimit (0.0f, (float) a.size() - 1.001f, (float) (a.size() - 1) * std::log (hz / 20.0f) / std::log (1000.0f));
+        const int i0 = (int) pos; const float t = pos - (float) i0;
+        return a[(size_t) i0] + t * (a[(size_t) i0 + 1] - a[(size_t) i0]);
+    };
+    if (! live && ! demo) return;
+    for (int i = 0; i < nx; ++i)
+    {
+        const float hz = hzOf (x0 + (float) i);
+        float shapeDb;
+        if (live)
+        {
+            shapeDb = sample (shape, hz);
+            inDb[(size_t) i] = jmax (dbBottom, sample (spectrum, hz));
+            cutDb[(size_t) i] = jmax (0.0f, sample (cut, hz));
+        }
+        else
+        {
+            shapeDb = voice (hz);
+            inDb[(size_t) i] = shapeDb + rings (hz) + esses (hz);
+            const bool inRange = hz >= lowHz && hz <= highHz;
+            const float over = jmax (0.0f, inDb[(size_t) i] - shapeDb - 1.0f);
+            cutDb[(size_t) i] = (inRange ? 0.8f * over * (hz > essHz * 0.8f && hz < essHz * 1.25f ? 0.4f : 1.0f) : 0.0f)
+                              + 0.45f * esses (hz);
+        }
+        shapeDb = jlimit (dbBottom, dbTop, shapeDb);
+        outDb[(size_t) i] = inDb[(size_t) i] - cutDb[(size_t) i];
+        const float xx = x0 + (float) i;
+        if (i == 0) { inP.startNewSubPath (xx, yOf (inDb[0])); outP.startNewSubPath (xx, yOf (outDb[0])); shapeP.startNewSubPath (xx, yOf (shapeDb)); }
+        else { inP.lineTo (xx, yOf (inDb[(size_t) i])); outP.lineTo (xx, yOf (outDb[(size_t) i])); shapeP.lineTo (xx, yOf (shapeDb)); }
+    }
+    {   // the body of the sound, lightly filled
+        Path fill (delta ? inP : outP); fill.lineTo (x0 + w, bottom); fill.lineTo (x0, bottom); fill.closeSubPath();
+        g.setColour (ink.withAlpha (delta ? 0.04f : 0.09f)); g.fillPath (fill);
+    }
+    {   // what is taken away: oxblood between the two curves, amber where it is deepest
+        for (int i = 0; i < nx; ++i)
+        {
+            const float c = cutDb[(size_t) i];
+            if (c < 0.3f) continue;
+            const float xx = x0 + (float) i, y0 = yOf (inDb[(size_t) i]), y1 = yOf (outDb[(size_t) i]);
+            g.setColour (oxblood.interpolatedWith (Colour (0xffd2560f), jlimit (0.0f, 1.0f, c / 8.0f)).withAlpha (delta ? 0.9f : 0.7f));
+            g.fillRect (xx, y0, 1.0f, y1 - y0);
+        }
+    }
+    const float dash[] = { 4.0f, 3.0f };
+    {
+        PathStrokeType st (0.9f); Path dashed; st.createDashedStroke (dashed, shapeP, dash, 2);
+        g.setColour (ink.withAlpha (0.45f)); g.fillPath (dashed);
+    }
+    g.setColour (ink.withAlpha (delta ? 0.25f : 0.35f)); g.strokePath (inP, PathStrokeType (0.7f));
+    if (! delta) { g.setColour (ink.withAlpha (0.9f)); g.strokePath (outP, PathStrokeType (1.3f)); }
+
+    // the cuts again, hanging from the top edge like a meter: how deep, where
+    for (int i = 0; i < nx; ++i)
+    {
+        const float c = cutDb[(size_t) i];
+        if (c < 0.3f) continue;
+        const float xx = x0 + (float) i, d = jmin (26.0f, c * 2.6f);
+        g.setGradientFill (ColourGradient (amber.withAlpha (0.9f), xx, top, oxblood.withAlpha (0.0f), xx, top + d + 2.0f, false));
+        g.fillRect (xx, top, 1.0f, d);
+    }
+    // the legend
+    g.setFont (KintsugiFonts::serif (8.5f, false).withExtraKerningFactor (0.1f));
+    g.setColour (ink.withAlpha (0.6f));
+    g.drawText (delta ? String ("DELTA: ONLY WHAT IS TAKEN AWAY") : String::fromUTF8 ("\xe2\x80\x94 OUT    - - SHAPE    \xe2\x96\xae TAKEN AWAY"),
+                Rectangle<float> (x0 + w - 260.0f, bottom - 14.0f, 254.0f, 12.0f), Justification::centredRight);
+}
+
 void IRWindow::paint (juce::Graphics& g)
 {
     using namespace juce;
@@ -3703,6 +4007,12 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         Layout::W = Layout::marginX * 2 + 5 * Layout::colW + 150 + 2 * Layout::outColW + 40 + 2 * Layout::sectionGap;
         Layout::outColW += 20;
     }
+    else if (mockVariant == 7)   // Mettā: Harshness | the hero | De-ess | Output, and the spectrum window under them
+    {
+        Layout::colW = 104; Layout::sectionGap = 28; Layout::outColW = 150;
+        Layout::W = Layout::marginX * 2 + 190 + 2 * Layout::colW + 164 + 226 + 2 * Layout::sectionGap;
+        Layout::H = 718;
+    }
     else if (mockVariant == 1)
     {
         Layout::colW = 94; Layout::sectionGap = 48; Layout::outColW = 130;
@@ -4014,6 +4324,46 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         };
         meterSwitch.setTooltip ("Meter: the fast stage's gain reduction, the slow stage's, or the output");
         plateArea.addAndMakeVisible (meterSwitch);
+    }
+    if (mockVariant == 7)   // Mettā
+    {
+        for (auto* k : { channel, vMix, speed, flutter, wear, cDrive, hum, tone, tSat })
+        {
+            k->slider.setVisible (false); k->readout.setVisible (false); k->printed = false;
+        }
+        for (auto* k : { iron, glue, drift, vDrive, bias, vType, sag, wow }) k->marks.clear();
+        channelDrum.setVisible (false); xfmrDrum.setVisible (false); speedDrum.setVisible (false);
+        iron->slider.setVisible (false); iron->readout.setVisible (false); iron->printed = false;
+        glue->name = "Sharpness";
+        wow->name = "Speed"; wow->slider.setVisible (true); wow->readout.setVisible (true); wow->printed = true;
+        glue->marks = { { 0.0f, "BROAD" }, { 1.0f, "NARROW" } };
+        vDrive->name = "Amount"; sag->name = "Frequency"; bias->name = "Range";
+        sag->slider.setVisible (true); sag->readout.setVisible (true); sag->printed = true;
+        vDrive->slider.getProperties().set ("brass", false);
+        vType->name = "Source"; vType->stepLabels = { "VOICE", "GUITAR", "STRINGS", "REED" };
+        drift->name = "Love"; drift->printed = true;
+        drift->slider.getProperties().set ("kintsugi", false); drift->slider.getProperties().set ("love", true);
+        drift->slider.getProperties().set ("glow", juce::SystemStats::getEnvironmentVariable ("METTA_GLOW", "0").getDoubleValue());
+        drift->slider.getProperties().set ("heat", juce::SystemStats::getEnvironmentVariable ("METTA_HEAT", "0").getDoubleValue());
+        if (auto pos = juce::SystemStats::getEnvironmentVariable ("METTA_LOVE", ""); pos.isNotEmpty())   // (mock-ups)
+            if (auto* p = proc.apvts.getParameter ("drift")) p->setValueNotifyingHost (pos.getFloatValue());
+        spectrumWindow.onFocus = [this] (float lo, float hi)
+        {
+            for (auto [id, v] : { std::pair { "cdrive", lo }, std::pair { "hum", hi } })
+                if (auto* p = proc.apvts.getParameter (id)) { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v)); p->endChangeGesture(); }
+        };
+        drift->slider.getProperties().set ("engaged", true);
+        drift->slider.setTooltip ("Love: how much of the harshness is taken away. Too little and the harsh rings stay; too much and the voice goes dull and lifeless. Around 12 o'clock is the sweet spot: the harshness gone, the air and edge kept. The glass glows with what it takes, and runs hot when it is too much");
+        consoleLamp.setTooltip ("Smoothing in / out"); valveLamp.setTooltip ("De-esser in / out");
+        tapeLamp.setTooltip ("Learn: play a few seconds of the source; Mettā learns its own shape and smooths towards it");
+        tapeSwitch.setTooltip ("Learn");
+        noiseLamp.setTooltip ("Delta: hear only what is taken away"); noiseSwitch.setTooltip ("Delta on / off");
+        plateArea.addAndMakeVisible (noiseLamp); plateArea.addAndMakeVisible (noiseSwitch);
+        noiseSwitch.onClick = [this] { toggleParam ("noiseon"); };
+        peakLamp.setRed (true); peakLamp.setTooltip ("Output peak");
+        plateArea.addAndMakeVisible (peakLamp);
+        plateArea.addAndMakeVisible (spectrumWindow);
+        spectrumWindow.setTooltip ("The sound's spectrum, the smooth shape it is held to, and what is taken away (oxblood)");
     }
     if (mockVariant == 1)
     {
@@ -4685,6 +5035,44 @@ void ArtifactsEditor::timerCallback()
         valveLamp.setGlow (vOn ? 1.0f : 0.0f);
         tapeLamp.setGlow (tOn ? 1.0f : 0.0f);
     }
+    if (mockVariant == 7)   // Mettā: the hero and the output belong to no one section; Learn and Delta light their own lamps
+    {
+        drift->slider.setEnabled (true); vType->slider.setEnabled (true); wow->slider.setEnabled (cOn);
+        valveLamp.setGlow (vOn ? 1.0f : 0.0f);
+        tapeLamp.setGlow (tOn ? 1.0f : 0.0f);
+        const bool dOn = paramValue ("noiseon", 0.0f) > 0.5f;
+        noiseSwitch.setOn (dOn); noiseLamp.setGlow (dOn ? 1.0f : 0.0f);
+        if (const float lo = paramValue ("cdrive", 250.0f), hi = paramValue ("hum", 14000.0f); lo != spectrumWindow.lowHz || hi != spectrumWindow.highHz)
+        { spectrumWindow.lowHz = lo; spectrumWindow.highHz = hi; spectrumWindow.repaint(); }
+        spectrumWindow.essHz = paramValue ("sag", 6500.0f);
+        spectrumWindow.source = vType->stepLabels[juce::jlimit (0, 3, juce::roundToInt (paramValue ("vtype", 0.0f)))];
+        spectrumWindow.delta = dOn; spectrumWindow.learning = tOn;
+        if (SpectrumView v; proc.getSpectrumView (v))   // the live picture, some 30 times a second
+        {
+            spectrumWindow.spectrum = std::move (v.in); spectrumWindow.shape = std::move (v.shape); spectrumWindow.cut = std::move (v.cut);
+            spectrumWindow.learned = v.learned; spectrumWindow.learning = v.learning;
+            auto db = [] (float x) { return x < 0.05f ? juce::String ("0.0 dB") : juce::String::fromUTF8 ("\xe2\x88\x92") + juce::String (x, 1) + " dB"; };
+            spectrumWindow.status = "SMOOTHING " + db (v.smoothDb) + juce::String::fromUTF8 ("   \xc2\xb7   ") + "DE-ESS " + db (v.deessDb);
+            spectrumWindow.repaint();
+        }
+        if (juce::SystemStats::getEnvironmentVariable ("METTA_GLOW", "").isEmpty())
+        {
+            // Love glows with what it takes (full at about 3 dB of what is heard), breathing with the sound: up in ~20 ms, down in ~150 ms;
+            // past about 2 o'clock the glass runs hot - too much
+            const bool on = proc.isEngaged();
+            const double target = on ? juce::jlimit (0.0, 1.0, proc.getGainReduction() / 3.0) : 0.0;
+            auto& props = drift->slider.getProperties();
+            const double now = (double) props.getWithDefault ("glow", 0.0);
+            const double k = target > now ? 1.0 - std::exp (-(1.0 / 60.0) / 0.02) : 1.0 - std::exp (-(1.0 / 60.0) / 0.15);
+            const double next = now + k * (target - now);
+            const double heat = on ? juce::jlimit (0.0, 1.0, (paramValue ("drift", 0.5f) - 0.66) / 0.3) : 0.0;
+            bool changed = false;
+            if (std::abs (next - now) > 0.002) { props.set ("glow", next); changed = true; }
+            if (std::abs (heat - (double) props.getWithDefault ("heat", 0.0)) > 0.002) { props.set ("heat", heat); changed = true; }
+            if ((bool) props.getWithDefault ("engaged", true) != on) { props.set ("engaged", on); changed = true; }
+            if (changed) drift->slider.repaint();
+        }
+    }
     consoleSwitch.setOn (cOn);
     valveSwitch.setOn (vOn);
     tapeSwitch.setOn (tOn);
@@ -4928,6 +5316,55 @@ void ArtifactsEditor::layoutPanel()
         auto under = [] (DrumWindow& d, Knob& k, int w) { const auto b = k.slider.getBounds(); d.setBounds (b.getCentreX() - w / 2, b.getBottom() + 19, w, 16); };
         under (dTime, *cDrive, 62); under (dDiv, *iron, 46); under (dFeel, *vType, 64);
         under (dPat, *speed, 66); under (dPitch, *wear, 58);
+        for (auto& s : sections)
+        {
+            if (s.lamp == nullptr) continue;
+            const auto font = KintsugiFonts::serif (13.0f).withExtraKerningFactor (0.22f);
+            const float tw = juce::GlyphArrangement::getStringWidth (font, s.title.toUpperCase()) + 14.0f;
+            const float block = tw + 54.0f;
+            const float right = (float) s.bounds.getCentreX() + block * 0.5f;
+            s.lamp->setBounds (juce::roundToInt (right - 39.0f) - 24, s.bounds.getY() - 24, 48, 48);
+            if (s.toggle != nullptr)
+                s.toggle->setBounds (juce::roundToInt (right - 12.0f) - 11, s.bounds.getY() - 17, 22, 34);
+        }
+        return;
+    }
+    if (mockVariant == 7)
+    {
+        auto shift = [] (Knob& k, int dx, int dy) { k.slider.setBounds (k.slider.getBounds().translated (dx, dy)); k.readout.setBounds (k.readout.getBounds().translated (dx, dy)); };
+        const auto harsh = addSection ("Harshness", 1, 190, &consoleLamp, &consoleSwitch);   // (where: marked on the chart)
+        placeKnob (*glue, 0, 0, harsh, 190); placeKnob (*wow, 0, 1, harsh, 190);
+        {   // Love, the hero: much larger, halfway down
+            const int cx = x - sectionGap + (164 + sectionGap) / 2, cy = row1Y + knobSize / 2 + 40;
+            drift->slider.setBounds (juce::Rectangle<int> (156, 156).withCentre ({ cx, cy }));
+            drift->readout.setBounds (cx - colW / 2, cy + 78 + 20, colW, 15);
+            x += 164;
+        }
+        const auto dess = addSection ("De-ess", 2, colW, &valveLamp, &valveSwitch);
+        placeKnob (*vDrive, 0, 0, dess); placeKnob (*sag, 1, 0, dess);
+        placeKnob (*bias, 0.5f, 1, dess);
+        {   // Learn and Delta under Love: lamp and lever, 27 px apart as on the section headings, their names under them
+            const auto lb = drift->slider.getBounds();
+            const int ly = lb.getBottom() + 58, l1 = lb.getCentreX() - 46, l2 = lb.getCentreX() + 46;
+            tapeLamp.setBounds (l1 - 14 - 24, ly - 24, 48, 48); tapeSwitch.setBounds (l1 + 13 - 11, ly - 17, 22, 34);
+            noiseLamp.setBounds (l2 - 14 - 24, ly - 24, 48, 48); noiseSwitch.setBounds (l2 + 13 - 11, ly - 17, 22, 34);
+        }
+        // Output, narrow: Mix over Source in one column, the fader beside them, clear of both
+        const int outW = 226;
+        const auto out = addSection ("Output", 1, outW, &peakLamp);
+        const int c1 = out.x + 58;
+        placeKnob (*mix, 0, 0, out, outW); placeKnob (*vType, 0, 1, out, outW);
+        shift (*mix, c1 - (out.x + outW / 2), 0); shift (*vType, c1 - (out.x + outW / 2), 0);
+        {
+            const int cx = out.x + outW - 30;
+            const int top = row1Y - 6, bottom = row1Y + 2 * rowH - 10;
+            output->slider.setBounds (cx - 28, top, 56, bottom - top);
+            output->readout.setBounds (cx - colW / 2, bottom + 17, colW, 15);
+        }
+        {   // the spectrum window, as wide as the panel
+            const int top = row1Y + 2 * rowH + 28;
+            spectrumWindow.setBounds (marginX + 22, top + 14, W - 2 * marginX - 48, H - top - 100);   // (inside its brass frame, clear of the maker's name)
+        }
         for (auto& s : sections)
         {
             if (s.lamp == nullptr) continue;
@@ -5732,7 +6169,7 @@ void ArtifactsEditor::renderPlate()
         pg.drawText ("ASTRONAUT", nameCx - 130, H - 46, 260, 22, Justification::centred);
 
         pg.setFont (KintsugiFonts::serif (47.0f).withExtraKerningFactor (0.14f));
-        pg.drawText (mockVariant == 2 ? "CONSOLE" : mockVariant == 3 ? "DUALITY" : mockVariant == 4 ? "ANEMOIA" : mockVariant == 5 ? "EQUANIMITY" : mockVariant == 6 ? "SAMADHI" : "KINTSUGI", 62, 28, 600, 54, Justification::centredLeft);
+        pg.drawText (String::fromUTF8 (mockVariant == 2 ? "CONSOLE" : mockVariant == 3 ? "DUALITY" : mockVariant == 4 ? "ANEMOIA" : mockVariant == 5 ? "EQUANIMITY" : mockVariant == 6 ? "SAMADHI" : mockVariant == 7 ? "METT\xc4\x80" : "KINTSUGI"), 62, 28, 600, 54, Justification::centredLeft);
    // centred on the header, level with the logo
 
         // Section brackets:  |---- TITLE (lamp) ----|
@@ -5926,6 +6363,62 @@ void ArtifactsEditor::renderPlate()
             g.drawText ("OUT", sb.getX() - 10, sb.getBottom() + 3, sb.getWidth() + 20, 12, Justification::centred);
         }
 
+        if (mockVariant == 7)   // the spectrum window's brass frame: brushed, bevelled, four screws
+        {
+            const Colour brassLite (0xfff0d998), brass (0xffc39b4e), brassDark (0xff6f5422), brassDeep (0xff3e2f14);
+            const auto inner = spectrumWindow.getBounds().toFloat();
+            const auto b = inner.expanded (13.0f, 13.0f);
+            g.setColour (Colours::black.withAlpha (0.4f));
+            g.fillRoundedRectangle (b.translated (1.6f, 2.6f), 5.0f);
+            Path frame; frame.setUsingNonZeroWinding (false);
+            frame.addRoundedRectangle (b, 5.0f); frame.addRoundedRectangle (inner.expanded (1.0f), 3.0f);
+            g.setGradientFill (ColourGradient (brassLite.interpolatedWith (brass, 0.3f), b.getX(), b.getY(), brassDark.interpolatedWith (brass, 0.25f), b.getRight(), b.getBottom(), false));
+            g.fillPath (frame);
+            {
+                Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (frame);
+                Random rng (7071);
+                for (int i = 0; i < (int) ((b.getWidth() + b.getHeight()) * 26.0f * 0.5f); ++i)
+                {
+                    const Point<float> o (b.getX() + rng.nextFloat() * b.getWidth(), b.getY() + rng.nextFloat() * b.getHeight());
+                    const float l = 6.0f + rng.nextFloat() * 22.0f;
+                    g.setColour ((rng.nextBool() ? brassLite : brassDeep).withAlpha (0.05f + 0.08f * rng.nextFloat()));
+                    g.drawLine ({ o.translated (-l * 0.5f, 0), o.translated (l * 0.5f, 0) }, 0.45f);
+                }
+                // a little wear: darker where hands have been, at the lower corners
+                for (auto c : { b.getBottomLeft(), b.getBottomRight() })
+                {
+                    g.setGradientFill (ColourGradient (brassDeep.withAlpha (0.22f), c.x, c.y, brassDeep.withAlpha (0.0f), c.x + (c.x < b.getCentreX() ? 60.0f : -60.0f), c.y - 30.0f, true));
+                    g.fillRect (b);
+                }
+            }
+            g.setColour (Colour (0xfffff3cf).withAlpha (0.55f));                  // the outer bevel's light edge
+            g.drawRoundedRectangle (b.reduced (0.8f).translated (0.4f, 0.5f), 4.6f, 0.9f);
+            g.setColour (brassDeep.withAlpha (0.9f));
+            g.drawRoundedRectangle (b, 5.0f, 0.9f);
+            g.setColour (brassDeep.withAlpha (0.8f));                              // the inner step down to the glass
+            g.drawRoundedRectangle (inner.expanded (2.5f), 3.5f, 1.6f);
+            g.setColour (Colour (0xfffff3cf).withAlpha (0.4f));
+            g.drawRoundedRectangle (inner.expanded (4.2f).translated (0.3f, 0.6f), 4.0f, 0.7f);
+            for (auto pt : { Point<float> (b.getX() + 7.0f, b.getY() + 7.0f), Point<float> (b.getRight() - 7.0f, b.getY() + 7.0f),
+                             Point<float> (b.getX() + 7.0f, b.getBottom() - 7.0f), Point<float> (b.getRight() - 7.0f, b.getBottom() - 7.0f) })
+            {
+                g.setColour (brassDeep.withAlpha (0.55f));
+                g.fillEllipse (Rectangle<float> (6.4f, 6.4f).withCentre (pt.translated (0.3f, 0.5f)));
+                g.setGradientFill (ColourGradient (Colour (0xfffbe8b4), pt.x - 1.8f, pt.y - 1.8f, brassDark, pt.x + 2.8f, pt.y + 2.8f, true));
+                g.fillEllipse (Rectangle<float> (5.6f, 5.6f).withCentre (pt));
+                g.setColour (brassDeep.withAlpha (0.85f));
+                const float a = 0.6f + 0.9f * (float) ((int) (pt.x + pt.y) % 3);
+                g.drawLine ({ pt.translated (-2.2f * std::cos (a), -2.2f * std::sin (a)), pt.translated (2.2f * std::cos (a), 2.2f * std::sin (a)) }, 0.9f);
+            }
+        }
+        if (mockVariant == 7)   // Learn and Delta, engraved under their levers
+        {
+            g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));
+            g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
+            g.drawText ("LEARN", tapeLamp.getBounds().getCentreX() + 13 - 60, tapeSwitch.getBottom() + 3, 120, 12, Justification::centred);
+            g.drawText ("DELTA", noiseLamp.getBounds().getCentreX() + 13 - 60, noiseSwitch.getBottom() + 3, 120, 12, Justification::centred);
+        }
         if (mockVariant == 6)   // the Auto Gain switch's engraving, under the hero
         {
             g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));

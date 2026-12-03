@@ -1,4 +1,4 @@
-; Artifacts for Windows: the five plug-ins (VST3) into the shared VST3 folder, where every DAW looks for them.
+; Artifacts for Windows: the six plug-ins (VST3) into the shared VST3 folder, where every DAW looks for them.
 ; Built by the GitHub workflow:  ISCC /DSrc=<folder with the .vst3 bundles> /DOutDir=<where> Artifacts.iss
 ; Run it again to update: it replaces the plug-ins in place. Uninstall from Windows' Settings > Apps.
 
@@ -31,7 +31,7 @@ SolidCompression=yes
 WizardStyle=modern
 
 [Messages]
-WelcomeLabel2=This puts the five Artifacts plug-ins on this PC: Console RA-1, Kintsugi, Duality, Equanimity and Samadhi (VST3, for Cubase, Studio One, Reaper and the other VST3 hosts).%n%nClose your DAW first. If you are updating, the new versions replace the old ones.
+WelcomeLabel2=This puts the six Artifacts plug-ins on this PC: Console RA-1, Kintsugi, Duality, Equanimity, Samadhi and Metta (VST3, for Cubase, Studio One, Reaper and the other VST3 hosts).%n%nClose your DAW first. If you are updating, the new versions replace the old ones.
 
 [InstallDelete]
 ; the plug-ins' old copies, and a name one of them had before
@@ -44,6 +44,7 @@ Source: "{#Src}\Kintsugi.vst3\*";     DestDir: "{commoncf64}\VST3\Kintsugi.vst3"
 Source: "{#Src}\Duality.vst3\*";      DestDir: "{commoncf64}\VST3\Duality.vst3";      Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Equanimity.vst3\*";   DestDir: "{commoncf64}\VST3\Equanimity.vst3";   Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Src}\Samadhi.vst3\*";      DestDir: "{commoncf64}\VST3\Samadhi.vst3";      Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Src}\Metta.vst3\*";        DestDir: "{commoncf64}\VST3\Metta.vst3";        Flags: ignoreversion recursesubdirs createallsubdirs
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commoncf64}\VST3\Console RA-1.vst3"
@@ -52,6 +53,7 @@ Type: filesandordirs; Name: "{commoncf64}\VST3\Duality.vst3"
 Type: filesandordirs; Name: "{commoncf64}\VST3\Anemoia.vst3"
 Type: filesandordirs; Name: "{commoncf64}\VST3\Equanimity.vst3"
 Type: filesandordirs; Name: "{commoncf64}\VST3\Samadhi.vst3"
+Type: filesandordirs; Name: "{commoncf64}\VST3\Metta.vst3"
 
 [Run]
 Filename: "{commoncf64}\VST3"; Description: "Show the VST3 folder"; Flags: postinstall shellexec skipifsilent unchecked

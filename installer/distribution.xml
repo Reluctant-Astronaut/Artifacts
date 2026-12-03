@@ -10,12 +10,12 @@
         <line choice="vst3"/>
         <line choice="au"/>
     </choices-outline>
-    <choice id="vst3" title="Artifacts VST3 (Console RA-1, Kintsugi, Duality, Equanimity, Samadhi)"
+    <choice id="vst3" title="Artifacts VST3 (Console RA-1, Kintsugi, Duality, Equanimity, Samadhi, Metta)"
             description="For Cubase, Ableton Live, Reaper, Studio One, Bitwig and most other music programs."
             start_selected="true">
         <pkg-ref id="com.reluctantastronaut.artifacts.vst3"/>
     </choice>
-    <choice id="au" title="Artifacts Audio Units (Console RA-1, Kintsugi, Duality, Equanimity, Samadhi)"
+    <choice id="au" title="Artifacts Audio Units (Console RA-1, Kintsugi, Duality, Equanimity, Samadhi, Metta)"
             description="For Logic Pro and GarageBand."
             start_selected="true">
         <pkg-ref id="com.reluctantastronaut.artifacts.au"/>

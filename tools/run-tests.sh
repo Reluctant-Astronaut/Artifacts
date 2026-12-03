@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 cmake -B build -DARTIFACTS_TESTS=ON ${JUCE_DIR:+-DJUCE_DIR=$JUCE_DIR}
 cmake --build build -j8
 mkdir -p reports/data
-for n in Console Kintsugi Duality Equanimity Samadhi; do
+for n in Console Kintsugi Duality Equanimity Samadhi Metta; do
   ./build/${n}Tests_artefacts/Release/${n}Tests reports/data > reports/data/$n.tsv
 done
 if command -v pluginval >/dev/null; then
