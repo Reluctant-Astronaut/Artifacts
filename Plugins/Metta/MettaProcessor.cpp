@@ -43,7 +43,7 @@ MettaProcessor::LoveSettings MettaProcessor::loveCurve (float love, int source)
     love = jlimit (0.0f, 1.0f, love);
     const float sharpBase[] = { 0.70f, 0.60f, 0.80f, 0.75f }, deessBase[] = { 0.0f, 0.0f, 0.0f, 0.0f };
     const int s = jlimit (0, 3, source);
-    return { jlimit (0.0f, 1.0f, sharpBase[s] - 0.35f * love), 0.35f + 0.35f * love, jlimit (0.0f, 1.0f, deessBase[s] + (s == 0 ? 0.6f : 0.3f) * love) };
+    return { jlimit (0.0f, 1.0f, sharpBase[s] - 0.35f * love), 0.35f + 0.35f * love, jlimit (0.0f, 1.0f, deessBase[s] + (s == 0 ? 0.26f : 0.13f) * love) };
 }
 
 MettaProcessor::MettaProcessor()
@@ -266,7 +266,7 @@ void MettaProcessor::processFrame()
     const bool useLearned = hasLearned.load();
 
     // 3. what sticks out, beyond what is normal for this source (and for this voice, once learned), inside the focus
-    const float thr = 9.0f - 7.0f * love, depth = 0.3f + 0.5f * love, cap = 12.0f * love;
+    const float thr = 10.5f - 6.0f * love, depth = 0.25f + 0.35f * love, cap = 6.0f * love;   // (gentle: sweetening, not surgery)
     const float lowEdge = std::log2 (lowHz), highEdge = std::log2 (highHz);
     for (int k = 0; k < K; ++k)
     {
@@ -317,7 +317,7 @@ void MettaProcessor::processFrame()
     }
     const float ratio = (float) (10.0 * std::log10 (eS / eRef)), essLevel = (float) (10.0 * std::log10 (eS));
     const float essThr = 12.0f - 16.0f * essAmt;
-    const float essTarget = (deessOn && essLevel > -66.0f) ? jmin (essRange, jmax (0.0f, ratio - essThr) * 0.6f) * jmin (1.0f, essAmt * 4.0f) : 0.0f;
+    const float essTarget = (deessOn && essLevel > -66.0f) ? jmin (essRange, jmax (0.0f, ratio - essThr) * 0.5f) * jmin (1.0f, essAmt * 4.0f) : 0.0f;
     deessNow += (essTarget > deessNow ? 0.8f : coef (0.06f)) * (essTarget - deessNow);
 
     // 5. the gains, and the frame put back together

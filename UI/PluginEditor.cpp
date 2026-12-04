@@ -5057,10 +5057,10 @@ void ArtifactsEditor::timerCallback()
         }
         if (juce::SystemStats::getEnvironmentVariable ("METTA_GLOW", "").isEmpty())
         {
-            // Love glows with what it takes (full at about 3 dB of what is heard), breathing with the sound: up in ~20 ms, down in ~150 ms;
+            // Love glows with what it takes (full at about 1.5 dB of what is heard: it is gentle), breathing with the sound: up in ~20 ms, down in ~150 ms;
             // past about 2 o'clock the glass runs hot - too much
             const bool on = proc.isEngaged();
-            const double target = on ? juce::jlimit (0.0, 1.0, proc.getGainReduction() / 3.0) : 0.0;
+            const double target = on ? juce::jlimit (0.0, 1.0, proc.getGainReduction() / 1.5) : 0.0;
             auto& props = drift->slider.getProperties();
             const double now = (double) props.getWithDefault ("glow", 0.0);
             const double k = target > now ? 1.0 - std::exp (-(1.0 / 60.0) / 0.02) : 1.0 - std::exp (-(1.0 / 60.0) / 0.15);
