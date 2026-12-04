@@ -92,6 +92,16 @@ namespace DualityARA
 
         ~DocumentController() override;
 
+        // how long a vocal event's sound goes on after the event ends: its echoes and reverbs ring on past the end of the
+        // clip (the host keeps Duality playing that long, so a clip trimmed tight to its phrase keeps its tails)
+        static constexpr double tailSeconds = 30.0;
+        void doGetPlaybackRegionHeadAndTailTime (const ARA::PlugIn::PlaybackRegion*, ARA::ARATimeDuration* headTime,
+                                                 ARA::ARATimeDuration* tailTime) override
+        {
+            *headTime = 0.0;
+            *tailTime = tailSeconds;
+        }
+
        #if DUALITY_WORDS
         // the words of each recording (audio source), heard once in the background and kept with the project.
         // All of these are for the message thread.

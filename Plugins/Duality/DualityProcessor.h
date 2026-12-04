@@ -43,7 +43,7 @@ public:
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 10.0; }
+    double getTailLengthSeconds() const override { return 30.0; }   // (the longest echoes, the plate, a frozen throw fading)
 
     int getNumPrograms() override;
     int getCurrentProgram() override { return currentProgram.load(); }
