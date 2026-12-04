@@ -73,6 +73,27 @@ private:
     std::vector<float> spec[2];                              // FFT work, 2N each
     std::vector<float> det, env, shapeDb, cutDb, cutSm, gain, prefix, binHz, view, bandOf;
     float deessNow = 0.0f, smoothNow = 0.0f, heardNow = 0.0f;
+    // the de-esser works sample by sample, not frame by frame: quick as a hardware one, and, since the processed sound
+    // is late by the transform's 21 ms anyway, it hears each S 1.5 ms before it arrives (look-ahead)
+    struct Biquad
+    {
+        double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1 = 0, z2 = 0;
+        void set (bool high, double hz, double rate)
+        {
+            const double w = juce::MathConstants<double>::twoPi * juce::jlimit (10.0, rate * 0.45, hz) / rate, cw = std::cos (w), al = std::sin (w) / (2.0 * 0.7071);
+            const double a0 = 1 + al;
+            b0 = (high ? (1 + cw) : (1 - cw)) / 2 / a0; b1 = (high ? -(1 + cw) : (1 - cw)) / a0; b2 = b0; a1 = -2 * cw / a0; a2 = (1 - al) / a0;
+        }
+        float process (float x) { const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return (float) y; }
+        void reset() { z1 = z2 = 0; }
+    };
+    Biquad dsHp, dsLp, bodyHp, bodyLp, split[2];
+    float eSib = 0.0f, eBody = 0.0f, dsGain = 0.0f, lastEssHz = -1.0f;
+    std::vector<float> gRing; int gPos = 0;
+    // Learn also finds where this voice's S's are, and sets the de-esser's Frequency there
+    std::vector<double> essAcc; int essFrames = 0;
+    std::atomic<float> pendingEss { 0.0f };
+    std::atomic<bool> loveDirty { false };
     // Learn
     std::array<double, learnBands> learnSum {};
     std::array<int, learnBands> learnCount {};

@@ -1746,6 +1746,34 @@ static void samadhiProbe (const File& in, const StringArray& extra)
     }
 }
 
+// Mettā's Learn: play a sound with Learn on, turn it off, and see where the de-esser went (and that the shape stuck)
+static void learnProbe (const File& in)
+{
+    std::vector<Buf> ch; double rate = 48000.0;
+    if (! readWav (in, ch, rate)) { std::cout << "can't read\n"; return; }
+    Rig r (rate, 256);
+    r.set ("tapeon", 1.0f);
+    const Buf& x = ch[0];
+    const int n = (int) x.size(), blk = 256;
+    AudioBuffer<float> b (2, blk); MidiBuffer midi;
+    auto play = [&] (int from, int to)
+    {
+        for (int pos = from; pos + blk <= to; pos += blk)
+        {
+            for (int i = 0; i < blk; ++i) { b.setSample (0, i, x[(size_t) (pos + i)]); b.setSample (1, i, x[(size_t) (pos + i)]); }
+            r.p->processBlock (b, midi);
+        }
+    };
+    play (0, n);
+    std::cout << "S Frequency before: " << r.p->getParameters()[0]->getName (40) << " " << dynamic_cast<ArtifactsProcessor*> (r.p.get())->apvts.getRawParameterValue ("sag")->load() << "\n";
+    r.set ("tapeon", 0.0f);
+    play (0, blk * 8);
+    for (int i = 0; i < 5; ++i) MessageManager::getInstance()->runDispatchLoopUntil (20);
+    std::cout << "S Frequency after Learn: " << dynamic_cast<ArtifactsProcessor*> (r.p.get())->apvts.getRawParameterValue ("sag")->load() << " Hz\n";
+    MemoryBlock mb; r.p->getStateInformation (mb);
+    std::cout << "state holds the learned shape: " << (std::string ((const char*) mb.getData(), mb.getSize()).find ("learned=") != std::string::npos ? "yes" : "no") << "\n";
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI init;
@@ -1766,6 +1794,7 @@ int main (int argc, char** argv)
     if (argc > 2 && String (argv[2]) == "wordsprobe") { wordsProbe (sr); return 0; }
     if (argc > 2 && String (argv[2]) == "wordtests") { for (double rate : { 44100.0, 48000.0, 96000.0 }) { gSuffix = "@" + String ((int) rate); testWords (rate); } return 0; }
     if (argc > 4 && String (argv[2]) == "process") { StringArray kv; for (int i = 5; i < argc; ++i) kv.add (argv[i]); processFile (sr, File (argv[3]), File (argv[4]), kv); return 0; }
+    if (argc > 3 && String (argv[2]) == "learn") { learnProbe (File (argv[3])); return 0; }
     if (argc > 3 && String (argv[2]) == "samadhi") { StringArray kv; for (int i = 4; i < argc; ++i) kv.add (argv[i]); samadhiProbe (File (argv[3]), kv); return 0; }
     if (argc > 5 && String (argv[2]) == "plateir") { plateIR (sr, String (argv[3]).getFloatValue(), String (argv[4]).getFloatValue(), File (argv[5])); return 0; }
     if (gName.contains ("Equanimity")) { testEquanimity (sr); return 0; }

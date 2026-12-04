@@ -24,7 +24,7 @@ AudioProcessorValueTreeState::ParameterLayout MettaProcessor::createLayout()
          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)); }));
     choice ("valveon", "De-ess In", { "Out", "In" }, 1);
     flt ("vdrive", "De-ess", NormalisableRange<float> (0.0f, 1.0f, 0.001f), l.deess, pct);
-    flt ("sag", "S Frequency", NormalisableRange<float> (3000.0f, 12000.0f, 1.0f, 0.5f), 6500.0f, hz);
+    flt ("sag", "S Frequency", NormalisableRange<float> (3000.0f, 12000.0f, 1.0f, 0.5f), 6000.0f, hz);   // (where the test vocal's S's sit; Learn finds any voice's)
     flt ("bias", "De-ess Range", NormalisableRange<float> (0.0f, 12.0f, 0.1f), 6.0f,
          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; }));
     choice ("vtype", "Source", { "Voice", "Guitar", "Strings", "Reed" }, 0);
@@ -66,12 +66,16 @@ MettaProcessor::~MettaProcessor()
 void MettaProcessor::parameterChanged (const String&, float)
 {
     if (Time::getMillisecondCounterHiRes() < settlingUntil.load()) return;
+    loveDirty.store (true);
     if (MessageManager::existsAndIsCurrentThread()) { cancelPendingUpdate(); handleAsyncUpdate(); }
     else triggerAsyncUpdate();
 }
 
 void MettaProcessor::handleAsyncUpdate()
 {
+    if (const float ess = pendingEss.exchange (0.0f); ess > 0.0f)   // (Learn found the voice's S's)
+        if (auto* p = apvts.getParameter ("sag")) p->setValueNotifyingHost (p->convertTo0to1 (ess));
+    if (! loveDirty.exchange (false)) return;
     const auto l = loveCurve (apvts.getRawParameterValue ("drift")->load(), roundToInt (apvts.getRawParameterValue ("vtype")->load()));
     for (auto [id, v] : { std::pair { "glue", l.sharpness }, std::pair { "wow", l.speed }, std::pair { "vdrive", l.deess } })
         if (auto* p = apvts.getParameter (id))
@@ -111,6 +115,11 @@ void MettaProcessor::prepareToPlay (double sampleRate, int)
     }
     viewIn.assign (viewPoints, -120.0f);
     deessNow = smoothNow = heardNow = 0.0f; wasLearning = false;
+    for (auto* b : { &dsHp, &dsLp, &bodyHp, &bodyLp, &split[0], &split[1] }) b->reset();
+    bodyHp.set (true, 250.0, sr); bodyLp.set (false, 3000.0, sr);
+    eSib = eBody = dsGain = 0.0f; lastEssHz = -1.0f;
+    gRing.assign ((size_t) N, 0.0f); gPos = 0;
+    essAcc.assign ((size_t) K, 0.0); essFrames = 0;
     setLatencySamples (N);
     sMix.reset (sr, 0.03); sMix.setCurrentAndTargetValue (apvts.getRawParameterValue ("mix")->load());
     sOut.reset (sr, 0.03); sOut.setCurrentAndTargetValue (Decibels::decibelsToGain (apvts.getRawParameterValue ("output")->load()));
@@ -150,6 +159,20 @@ void MettaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     sOut.setTargetValue (Decibels::decibelsToGain (apvts.getRawParameterValue ("output")->load()));
     float* io[2] = { buffer.getWritePointer (0), buffer.getWritePointer (1) };
     float peak = 0.0f, mIn[2] {}, mOut[2] {};
+    // the de-esser's settings
+    const bool deessOn = apvts.getRawParameterValue ("valveon")->load() > 0.5f;
+    const float essHz = apvts.getRawParameterValue ("sag")->load(), essAmt = apvts.getRawParameterValue ("vdrive")->load();
+    const float essRange = apvts.getRawParameterValue ("bias")->load();
+    if (std::abs (essHz - lastEssHz) > 1.0f)
+    {
+        lastEssHz = essHz;
+        dsHp.set (true, essHz / 1.35, sr); dsLp.set (false, essHz * 1.6, sr);
+        for (auto& b : split) b.set (false, essHz / 1.5, sr);   // (what is turned down: from a little below the S up)
+    }
+    auto coefS = [this] (double seconds) { return (float) (1.0 - std::exp (-1.0 / (seconds * sr))); };
+    const float eAtk = coefS (0.0003), eRel = coefS (0.03), gAtk = coefS (0.0005), gRel = coefS (0.05);
+    const float essThr = 4.0f - 14.0f * essAmt, essScale = jmin (1.0f, essAmt * 6.0f);   // (Amount 0: off)
+    const int lookBack = jmax (1, N - (int) (0.0015 * sr));   // (the gain is used 1.5 ms before its S reaches the output)
     for (int i = 0; i < n; ++i)
     {
         float y[2];
@@ -160,6 +183,26 @@ void MettaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
             inBuf[(size_t) c][(size_t) (N - hop + cnt)] = x;
             y[c] = outAcc[(size_t) c][(size_t) cnt];
         }
+        // the de-esser listens to the sound as it comes in: the S band against the voice's body
+        {
+            const float m = 0.5f * (io[0][i] + io[1][i]);
+            const float sb = dsLp.process (dsHp.process (m)), bb = bodyLp.process (bodyHp.process (m));
+            eSib += (sb * sb > eSib ? eAtk : eRel) * (sb * sb - eSib);
+            eBody += (bb * bb > eBody ? eAtk : eRel) * (bb * bb - eBody);
+            const float ratio = 10.0f * std::log10 ((eSib + 1.0e-12f) / (eBody + 1.0e-12f));
+            const float target = (deessOn && eSib > 2.5e-7f) ? jmin (essRange, jmax (0.0f, ratio - essThr) * 0.8f * essScale) : 0.0f;   // (S above -66 dB)
+            dsGain += (target > dsGain ? gAtk : gRel) * (target - dsGain);
+            gRing[(size_t) gPos] = dsGain;
+        }
+        const float gd = gRing[(size_t) ((gPos - lookBack + N) % N)];
+        if (++gPos >= N) gPos = 0;
+        if (gd > 0.01f)   // the S's turned down: the band from a little below them up, on what is going out
+        {
+            const float keep = Decibels::decibelsToGain (-gd);
+            for (int c = 0; c < 2; ++c) { const float high = y[c] - split[c].process (y[c]); y[c] -= (1.0f - keep) * high; }
+        }
+        else for (int c = 0; c < 2; ++c) split[c].process (y[c]);
+        deessNow = gd;
         // the dry sound, delayed as the processed one is (N samples), for Mix and Delta
         const float mix = sMix.getNextValue(), og = sOut.getNextValue();
         for (int c = 0; c < 2; ++c)
@@ -184,10 +227,10 @@ void MettaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
 void MettaProcessor::processFrame()
 {
     auto P = [this] (const char* id) { return apvts.getRawParameterValue (id)->load(); };
-    const bool smoothOn = P ("consoleon") > 0.5f, deessOn = P ("valveon") > 0.5f, learning = P ("tapeon") > 0.5f;
+    const bool smoothOn = P ("consoleon") > 0.5f, learning = P ("tapeon") > 0.5f;
     const float love = P ("drift"), sharp = P ("glue"), speed = P ("wow");
     const float lowHz = jmin (P ("cdrive"), P ("hum")), highHz = jmax (P ("cdrive"), P ("hum"));
-    const float essHz = P ("sag"), essAmt = P ("vdrive"), essRange = P ("bias");
+    const float essHz = P ("sag");
     const int source = jlimit (0, 3, roundToInt (P ("vtype")));
     const float frameT = (float) hop / (float) sr;
     auto coef = [frameT] (float tau) { return 1.0f - std::exp (-frameT / jmax (1.0e-4f, tau)); };
@@ -261,7 +304,17 @@ void MettaProcessor::processFrame()
             for (int b = 0; b < learnBands; ++b) learned[(size_t) b] = learnCount[(size_t) b] > 0 ? (float) (learnSum[(size_t) b] / learnCount[(size_t) b]) : 0.0f;
             hasLearned.store (true);
         }
+        if (essFrames > 40)   // (about 0.2 s of S's or more): the de-esser goes to the middle of their energy
+        {
+            double total = 0.0;
+            for (int k = 1; k < K; ++k) if (binHz[(size_t) k] > 3000.0f && binHz[(size_t) k] < 12000.0f) total += essAcc[(size_t) k];
+            double run = 0.0;
+            for (int k = 1; k < K; ++k)
+                if (binHz[(size_t) k] > 3000.0f && binHz[(size_t) k] < 12000.0f && (run += essAcc[(size_t) k]) >= total * 0.5)
+                { pendingEss.store (jlimit (3000.0f, 12000.0f, binHz[(size_t) k])); triggerAsyncUpdate(); break; }
+        }
     }
+    if (learning && ! wasLearning) { std::fill (essAcc.begin(), essAcc.end(), 0.0); essFrames = 0; }
     wasLearning = learning; learningNow.store (learning);
     const bool useLearned = hasLearned.load();
 
@@ -306,28 +359,27 @@ void MettaProcessor::processFrame()
     const float heardCut = (float) (wCut / wSum);
     heardNow += (heardCut > heardNow ? 0.5f : coef (0.2f)) * (heardCut - heardNow);
 
-    // 4. the de-esser: the S band's energy against the voice's body (250 Hz - 3 kHz); when the S stands out, the band
-    // and everything above it come down, by up to Range
-    double eS = 1.0e-12, eRef = 1.0e-12;
-    for (int k = 1; k < K; ++k)
+    // 4. (the de-esser works sample by sample in processBlock.) While learning: where this voice's S's are -
+    // the frames whose 4-14 kHz stands well above the body, their spectrum added up
+    if (learning && sounding)
     {
-        const float f = binHz[(size_t) k], pw = std::pow (10.0f, S[(size_t) k] * 0.1f);
-        if (f > essHz / 1.35f && f < essHz * 1.6f) eS += pw;
-        else if (f > 250.0f && f < 3000.0f) eRef += pw;
+        double hf = 0.0, body = 1.0e-12;
+        for (int k = 1; k < K; ++k)
+        {
+            const float f = binHz[(size_t) k];
+            if (f > 4000.0f && f < 14000.0f) hf += std::pow (10.0, S[(size_t) k] * 0.1);
+            else if (f > 250.0f && f < 3000.0f) body += std::pow (10.0, S[(size_t) k] * 0.1);
+        }
+        if (hf / body > 1.5)
+        {
+            for (int k = 1; k < K; ++k) essAcc[(size_t) k] += std::pow (10.0, S[(size_t) k] * 0.1);
+            ++essFrames;
+        }
     }
-    const float ratio = (float) (10.0 * std::log10 (eS / eRef)), essLevel = (float) (10.0 * std::log10 (eS));
-    const float essThr = 12.0f - 16.0f * essAmt;
-    const float essTarget = (deessOn && essLevel > -66.0f) ? jmin (essRange, jmax (0.0f, ratio - essThr) * 0.5f) * jmin (1.0f, essAmt * 4.0f) : 0.0f;
-    deessNow += (essTarget > deessNow ? 0.8f : coef (0.06f)) * (essTarget - deessNow);
 
     // 5. the gains, and the frame put back together
-    const float essLo = std::log2 (essHz / 1.6f), essHi = std::log2 (essHz / 1.25f);
-    for (int k = 0; k < K; ++k)
-    {
-        const float lf = std::log2 (jmax (1.0f, binHz[(size_t) k]));
-        const float wEss = jlimit (0.0f, 1.0f, (lf - essLo) / (essHi - essLo));
-        gain[(size_t) k] = Decibels::decibelsToGain (-(cutSm[(size_t) k] + wEss * deessNow));
-    }
+    const float essLo = std::log2 (essHz / 2.2f), essHi = std::log2 (essHz / 1.2f);   // (for the picture: where the de-esser bites)
+    for (int k = 0; k < K; ++k) gain[(size_t) k] = Decibels::decibelsToGain (-cutSm[(size_t) k]);
     for (int c = 0; c < 2; ++c)
     {
         auto& s = spec[c];
