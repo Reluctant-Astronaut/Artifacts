@@ -4658,7 +4658,7 @@ namespace DualityUserPresets
 void ArtifactsEditor::showPlateMenu()
 {
     static const char* const ids[] = { "pdecay", "pdamp", "ppre", "plowcut", "phighcut", "pduck", "width" };
-    constexpr int count = 7, plateEffect = 10;   // (the presets file keeps the plate's under "effect 10")
+    static constexpr int count = 7, plateEffect = 10;   // (the presets file keeps the plate's under "effect 10")
     static std::vector<float> clip;
     struct Built { const char* name; float v[count]; };
     static const Built built[] = {
