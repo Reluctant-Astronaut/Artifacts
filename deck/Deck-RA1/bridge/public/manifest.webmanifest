@@ -1,0 +1,14 @@
+{
+  "name": "Deck RA-1",
+  "short_name": "Deck RA-1",
+  "description": "Reluctant Astronaut transport remote for Cubase",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    { "src": "assets/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

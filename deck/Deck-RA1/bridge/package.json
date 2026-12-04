@@ -1,0 +1,13 @@
+{
+  "name": "deck-ra1-bridge",
+  "version": "1.0.0",
+  "description": "Reluctant Astronaut Deck RA-1: iPhone transport remote for Cubase (Mac bridge)",
+  "main": "server.js",
+  "private": true,
+  "scripts": { "start": "node server.js" },
+  "dependencies": {
+    "@julusian/midi": "3.9.0",
+    "qrcode-terminal": "0.12.0",
+    "ws": "8.18.3"
+  }
+}

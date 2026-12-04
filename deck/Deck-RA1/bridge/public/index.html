@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Deck RA-1">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Deck RA-1</title>
+<style>
+  /* Reluctant Astronaut · Deck RA-1. Every picture on this page is drawn by the Artifacts suite's own code
+     (tools/Deck/render/DeckRender.cpp): the plate, the hammertone edge, the keys in both states, the lamps. */
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000;
+    position: fixed; inset: 0; overscroll-behavior: none; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: none; }
+  #stage, #stage2 { position: absolute; left: 0; top: 0; width: 852px; height: 393px; transform-origin: 0 0; background-repeat: no-repeat; }
+  #stage2 { display: none; }   /* the iPad's CHANNEL screen: EQ, inserts, sends, fader */
+  .key { position: absolute; touch-action: none; }
+  .key img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; -webkit-user-drag: none; }
+  .key .lit { visibility: hidden; }
+  .key.on .lit { visibility: visible; }
+  .key.on .up { visibility: hidden; }
+  .key.on { z-index: 1; }          /* a lit key's glow goes under its neighbours' caps, onto the plate */
+  .key:not(.on) { z-index: 2; }
+  .hit { position: absolute; z-index: 3; touch-action: none; }   /* the touch area: the key's cap, a little bigger */
+  .lamp { position: absolute; width: 44px; height: 44px; z-index: 4; pointer-events: none; }
+  .lamp img { position: absolute; left: 0; top: 0; width: 44px; height: 44px; visibility: hidden; }
+  .lamp img.show { visibility: visible; }
+  .lamp.big img { width: 100%; height: 100%; }
+  /* the iPad's channel strip: the fader cap, the pan knob (one frame per position) and the live display */
+  @font-face { font-family: 'RA Serif'; src: url(assets/OldStandard-Regular.ttf); font-weight: 400; }
+  @font-face { font-family: 'RA Serif'; src: url(assets/OldStandard-Bold.ttf); font-weight: 700; }
+  .cap { position: absolute; pointer-events: none; z-index: 3; will-change: transform; }
+  .knob { position: absolute; pointer-events: none; z-index: 2; background-repeat: no-repeat; }
+  .zone { position: absolute; z-index: 5; touch-action: none; }
+  canvas.vfd { position: absolute; z-index: 1; pointer-events: none; }
+  .sheen { position: absolute; z-index: 2; pointer-events: none; }
+  /* SLEEP: the screen saver. Black, with the maker's mark faint and moving, so nothing stays in one place */
+  #saver { position: fixed; inset: 0; z-index: 100; background: #000; opacity: 0; transition: opacity 0.8s; display: none; touch-action: none; }
+  #saver.on { opacity: 1; }
+  #saver .mark { position: absolute; color: #EAE1C4; opacity: 0; transition: opacity 3s; font-family: 'RA Serif', serif; font-weight: 700;
+    text-align: center; line-height: 1; pointer-events: none; white-space: nowrap; }
+  #saver .mark.show { opacity: 0.16; }
+  #saver .mark .r { font-size: 11px; letter-spacing: 0.42em; margin-right: -0.42em; }
+  #saver .mark .a { font-size: 22px; letter-spacing: 0.12em; margin-right: -0.12em; margin-top: 6px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="stage2"></div>
+<div id="saver"><div class="mark"><div class="r">RELUCTANT</div><div class="a">ASTRONAUT</div></div></div>
+<script>
+(function () {
+  'use strict';
+  var stage = document.getElementById('stage'), stage2 = document.getElementById('stage2');
+  var saver = document.getElementById('saver'), mark = saver.firstChild, asleep = false, markTimer = 0, lastTouch = Date.now();
+  var SLEEP_CC = 99, AUTO_SLEEP_MIN = 15;   // the SLEEP key is the Deck's own: never sent to Cubase
+  // iPhone: the 852 x 393 panel; iPad: its own 1080 x 810 panel (larger keys, square corners)
+  var PANEL = Math.min(screen.width, screen.height) >= 700 || /[?&]ipad/.test(location.search) ? 'ipad' : 'landscape';
+  var W = PANEL === 'ipad' ? 1080 : 852, H = PANEL === 'ipad' ? 810 : 393;
+  stage.style.width = W + 'px'; stage.style.height = H + 'px';
+  stage.style.backgroundImage = 'url(assets/bg-' + PANEL + '.jpg)';
+  stage.style.backgroundSize = W + 'px ' + H + 'px';
+  var keys = {}, lamps = {}, feedback = {}, held = {};
+  var ws = null, wsOpen = false, cubase = false, retry = 0, lastMessage = 0;
+
+  // Keys whose amber light also follows Cubase: Play and Record while engaged, Rewind and Forward while winding
+  // (iPad: also Cycle, Click, the channel settings window, and Arm / Monitor of the selected track)
+  // (and Solo / Mute of the selected track)
+  var FOLLOWS_CUBASE = { 20: 1, 21: 1, 23: 1, 24: 1, 25: 1, 26: 1, 41: 1, 58: 1, 59: 1, 63: 1, 64: 1,
+    107: 1, 108: 1, 109: 1, 110: 1, 111: 1, 112: 1 };   // the channel screen: inserts bypassed, sends on
+  var CHANNEL_CC = 41, CLOSE_CC = 100;   // the iPad: CHANNEL opens the Deck's own channel screen, CLOSE goes back (neither is sent)
+  var chan = null;   // the channel screen, when the iPad has one
+  var strip = null;   // the iPad's fader, pan knob and display, when the panel has them
+  // channels that can't be armed or monitored (Cubase names the selected channel's kind): Arm and Monitor are greyed out there
+  var NO_ARM = /group|fx|effect|vca|output|input|bus|return|folder/i, noArm = false;
+
+  // ------------------------------------------------------------------ fit the plate to the screen
+  var view = { s: 1, portrait: false };
+  // a finger's movement on the glass, in the plate's own units (the plate may be scaled, and turned when held upright)
+  function toPlate(dx, dy) { return view.portrait ? { x: dy / view.s, y: -dx / view.s } : { x: dx / view.s, y: dy / view.s }; }
+  function fit() {
+    var vw = window.innerWidth, vh = window.innerHeight;
+    var portrait = vh > vw;
+    // the Deck is a landscape panel; held upright it is shown turned, so it is right as soon as the phone is turned
+    var sw = portrait ? vh : vw, sh = portrait ? vw : vh;
+    var s = Math.min(sw / W, sh / H);
+    view.s = s; view.portrait = portrait;
+    var ox = (sw - W * s) / 2, oy = (sh - H * s) / 2;
+    stage.style.transform = stage2.style.transform = portrait
+      ? 'translate(' + vw + 'px,0) rotate(90deg) translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')'
+      : 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
+  }
+  window.addEventListener('resize', fit);
+  window.addEventListener('orientationchange', function () { setTimeout(fit, 50); setTimeout(fit, 400); });
+
+  // ------------------------------------------------------------------ no scrolling, no zoom, no long-press menus
+  ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu'].forEach(function (t) {
+    document.addEventListener(t, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  });
+
+  // ------------------------------------------------------------------ talking to the bridge
+  function send(cc, v) { if (wsOpen) { try { ws.send(JSON.stringify({ t: 'cc', cc: cc, v: v })); } catch (e) {} } }
+  function send14(cc, v) { if (wsOpen) { try { ws.send(JSON.stringify({ t: 'cc14', cc: cc, v: v })); } catch (e) {} } }
+
+  function setLink() {
+    var l = lamps.link; if (!l) return;
+    l.off.className = (!wsOpen) ? 'show' : '';
+    l.amber.className = (wsOpen && !cubase) ? 'show' : '';
+    l.green.className = (wsOpen && cubase) ? 'show' : '';
+  }
+  function refreshKey(cc) {
+    var k = keys[cc]; if (!k) return;
+    var on = !!held[cc] || (FOLLOWS_CUBASE[cc] && cubase && feedback[cc] > 63);
+    if (noArm && (cc === 58 || cc === 59)) on = false;
+    if (on !== k.on) { k.on = on; k.els.forEach(function (el) { el.className = 'key' + (on ? ' on' : ''); }); }
+    var l = lamps[cc];
+    if (l) { var lit = cubase && feedback[cc] > 63; l.on.className = lit ? 'show' : ''; l.off.className = lit ? '' : 'show'; }
+    if (strip && (cc === 58 || cc === 59)) strip.dirty();
+  }
+  function refreshAll() { for (var cc in keys) refreshKey(+cc); setLink(); if (strip) strip.dirty(); if (chan) chan.dirty(); }
+
+  function connect() {
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    try { ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws'); }
+    catch (e) { schedule(); return; }
+    ws.onopen = function () { wsOpen = true; retry = 0; lastMessage = Date.now(); refreshAll(); };
+    ws.onmessage = function (ev) {
+      lastMessage = Date.now();
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (m.t === 'status') { cubase = !!m.cubase; refreshAll(); }
+      else if (m.t === 'cc') { feedback[m.cc] = m.v; refreshKey(m.cc); if (strip) strip.cc(m.cc, m.v); if (chan) chan.cc(m.cc, m.v); saverCC(m.cc, m.v); }
+      else if (m.t === 'cc14') { if (strip) strip.cc14(m.cc, m.v); if (chan) chan.cc14(m.cc, m.v); }
+      else if (m.t === 'text') { if (strip) strip.text(m.k, m.s); if (chan) chan.text(m.k, m.s); }
+      else if (strip && m.t === 'time') strip.text(1, m.s);
+      else if (m.t === 'cal') { if (strip) strip.cal(m.pts); if (chan) chan.cal(m.pts); }
+    };
+    ws.onclose = function () { wsOpen = false; cubase = false; refreshAll(); releaseAll(); schedule(); };
+    ws.onerror = function () { try { ws.close(); } catch (e) {} };
+  }
+  function schedule() { setTimeout(connect, Math.min(4000, 300 + retry++ * 500)); }
+  // Wi-Fi drops and the phone sleeping: check often, reconnect at once when the app comes back
+  setInterval(function () {
+    if (!ws || ws.readyState === 3) connect();
+    else if (wsOpen && Date.now() - lastMessage > 12000) { try { ws.close(); } catch (e) {} }   // a silent, dead link
+  }, 1500);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) { releaseAll(); connect(); } });
+  window.addEventListener('pageshow', connect);
+  window.addEventListener('online', connect);
+
+  // ------------------------------------------------------------------ the keys: instant, multi-touch
+  function press(cc) { if (!held[cc]) { held[cc] = {}; } }
+  function attach(hit, cc) {
+    var pointers = {}, count = 0, out = cc;
+    function down(e) {
+      e.preventDefault();
+      if (pointers[e.pointerId]) return;
+      if (noArm && (cc === 58 || cc === 59)) return;   // greyed out on this channel
+      try { hit.setPointerCapture(e.pointerId); } catch (x) {}
+      pointers[e.pointerId] = true; count++;
+      if (count === 1) {
+        // the iPad's Play · Stop bar: Play when stopped, Stop (CC 22) while playing
+        out = (cc === 23 && PANEL === 'ipad' && cubase && feedback[23] > 63) ? 22 : cc;
+        held[cc] = true; refreshKey(cc); send(out, 127);
+      }
+    }
+    function up(e) {
+      if (!pointers[e.pointerId]) return;
+      delete pointers[e.pointerId]; count--;
+      if (count <= 0) { count = 0; delete held[cc]; refreshKey(cc); send(out, 0); }
+    }
+    hit.addEventListener('pointerdown', down, { passive: false });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (t) { hit.addEventListener(t, up); });
+    keys[cc].releases.push (function () { pointers = {}; if (count > 0) { count = 0; delete held[cc]; refreshKey(cc); send(out, 0); } });
+  }
+  function releaseAll() { for (var cc in keys) keys[cc].releases.forEach(function (r) { r(); }); }
+  // a key the Deck keeps to itself: lit while held, its action on release (SLEEP, CHANNEL on the iPad, CLOSE)
+  function attachLocal(hit, cc, action) {
+    hit.addEventListener('pointerdown', function (e) { e.preventDefault(); held[cc] = true; refreshKey(cc); }, { passive: false });
+    ['pointerup', 'pointercancel'].forEach(function (t) {
+      hit.addEventListener(t, function () {
+        if (!held[cc]) return;
+        delete held[cc]; refreshKey(cc);
+        if (t === 'pointerup') setTimeout(action, 120);
+      });
+    });
+  }
+
+  function img(src, cls, parent) { var i = new Image(); i.src = src; i.className = cls || ''; i.draggable = false; i.alt = ''; parent.appendChild(i); return i; }
+
+  // ------------------------------------------------------------------ build the panels from layout.json
+  function buildKeys(stg, L, name, V) {
+    var px = L.plate[0], py = L.plate[1];
+    L.keys.forEach(function (k) {
+      var el = document.createElement('div'); el.className = 'key';
+      var p = k.pad;
+      el.style.left = (px + k.r[0] - p) + 'px'; el.style.top = (py + k.r[1] - p) + 'px';
+      el.style.width = (k.r[2] + 2 * p) + 'px'; el.style.height = (k.r[3] + 2 * p) + 'px';
+      img('assets/key-' + name + '-' + k.id + '-up.png' + V, 'up', el);
+      img('assets/key-' + name + '-' + k.id + '-down.png' + V, 'lit', el);
+      stg.appendChild(el);
+      var hit = document.createElement('div'); hit.className = 'hit';
+      hit.style.left = (px + k.r[0] - 4) + 'px'; hit.style.top = (py + k.r[1] - 10) + 'px';
+      hit.style.width = (k.r[2] + 8) + 'px'; hit.style.height = (k.r[3] + 20) + 'px';
+      stg.appendChild(hit);
+      if (!keys[k.cc]) keys[k.cc] = { els: [], on: false, releases: [] };
+      keys[k.cc].els.push(el);
+      if (k.cc === SLEEP_CC) attachLocal(hit, k.cc, goSleep);
+      else if (k.cc === CLOSE_CC) attachLocal(hit, k.cc, closeChannel);
+      else if (k.cc === CHANNEL_CC && ALLP.ipadch) attachLocal(hit, k.cc, openChannel);
+      else attach(hit, k.cc);
+    });
+    L.lamps.forEach(function (l) {
+      var el = document.createElement('div'); el.className = 'lamp';
+      var ls = l.colour === 'link' ? (L.linkScale || 1) : 1;   // the iPad's LINK lamp is larger
+      el.style.left = (px + l.c[0] - 22 * ls) + 'px'; el.style.top = (py + l.c[1] - 22 * ls) + 'px';
+      if (ls !== 1) { el.style.width = el.style.height = (44 * ls) + 'px'; el.className = 'lamp big'; }
+      if (l.colour === 'link') {
+        var lk = { off: img('assets/lamp-amber-off.png' + V, 'show', el), amber: img('assets/lamp-amber-on.png' + V, '', el), green: img('assets/lamp-green-on.png' + V, '', el) };
+        if (!lamps.link) lamps.link = lk; else { var a = lamps.link; lamps.link = { off: multi(a.off, lk.off), amber: multi(a.amber, lk.amber), green: multi(a.green, lk.green) }; }
+      } else {
+        lamps[l.cc] = { off: img('assets/lamp-' + l.colour + '-off.png' + V, 'show', el), on: img('assets/lamp-' + l.colour + '-on.png' + V, '', el) };
+      }
+      stg.appendChild(el);
+    });
+  }
+  // two lamps that light together (LINK is on both screens): setting className on this sets it on both
+  function multi(a, b) { var o = {}; Object.defineProperty(o, 'className', { set: function (v) { a.className = v; b.className = v; } }); return o; }
+  var ALLP = {};
+  var x = new XMLHttpRequest();
+  x.open('GET', 'assets/layout.json?t=' + Date.now(), true);
+  x.onload = function () {
+    var ALL = JSON.parse(x.responseText), L = ALL[PANEL], V = '?v=' + (ALL.version || '1');
+    ALLP = PANEL === 'ipad' ? ALL : {};
+    stage.style.backgroundImage = 'url(assets/bg-' + PANEL + '.jpg' + V + ')';
+    buildKeys(stage, L, PANEL, V);
+    if (L.fader) strip = makeStrip(L, V);
+    if (ALLP.ipadch) {
+      var L2 = ALL.ipadch;
+      stage2.style.width = W + 'px'; stage2.style.height = H + 'px';
+      stage2.style.backgroundImage = 'url(assets/bg-ipadch.jpg' + V + ')';
+      stage2.style.backgroundSize = W + 'px ' + H + 'px';
+      buildKeys(stage2, L2, 'ipadch', V);
+      chan = makeChannel(stage2, L2, V);
+    }
+    fit(); refreshAll(); connect();
+  };
+  x.send();
+  fit();
+  var onChannel = false;
+  // the Deck's channel screen and Cubase's channel settings window open and close together (CC 41 toggles Cubase's window)
+  function pulse(cc) { send(cc, 127); setTimeout(function () { send(cc, 0); }, 80); }
+  function openChannel() {
+    if (!chan) return; onChannel = true; releaseAll(); stage.style.display = 'none'; stage2.style.display = 'block'; chan.shown();
+    if (!(feedback[CHANNEL_CC] > 63)) pulse(CHANNEL_CC);
+  }
+  function closeChannel() {
+    onChannel = false; releaseAll(); stage2.style.display = 'none'; stage.style.display = 'block'; if (strip) strip.dirty();
+    if (feedback[CHANNEL_CC] > 63) pulse(CHANNEL_CC);
+  }
+
+  // ------------------------------------------------------------------ a fader and a pan knob (the iPad's main screen and its channel screen each have one)
+  function makeFaderPan(stg, L, V, onHold) {
+    var px = L.plate[0], py = L.plate[1];
+    var vol = 0.75, pan = 0.5, volHeld = false, panHeld = false;
+    // ---- the fader: the cap follows the finger, 1 : 1, wherever on its track the finger lands
+    var F = L.fader, C = L.faderCap, fcx = px + F[0] + F[2] / 2;
+    var cap = img('assets/fadercap-ipad.png' + V, 'cap', stg);
+    cap.style.left = (fcx + C[0]) + 'px'; cap.style.width = C[2] + 'px'; cap.style.height = C[3] + 'px';
+    function placeCap() { cap.style.top = (py + F[1] + (1 - vol) * F[3] + C[1]) + 'px'; }
+    var fz = document.createElement('div'); fz.className = 'zone';
+    fz.style.left = (fcx - 56) + 'px'; fz.style.top = (py + F[1] - 24) + 'px'; fz.style.width = '112px'; fz.style.height = (F[3] + 80) + 'px';
+    stg.appendChild(fz);
+
+    // ---- the pan knob: drag up for right, down for left; about 3 cm of travel end to end
+    var P = L.pan, frames = P[3], cell = P[2];
+    var knob = document.createElement('div'); knob.className = 'knob';
+    knob.style.left = (px + P[0] - cell / 2) + 'px'; knob.style.top = (py + P[1] - cell / 2) + 'px';
+    knob.style.width = knob.style.height = cell + 'px';
+    knob.style.backgroundImage = 'url(assets/pan-ipad.png' + V + ')';
+    knob.style.backgroundSize = cell + 'px ' + (cell * frames) + 'px';
+    stg.appendChild(knob);
+    function placeKnob() { knob.style.backgroundPosition = '0 ' + (-Math.round(pan * (frames - 1)) * cell) + 'px'; }
+    var pz = document.createElement('div'); pz.className = 'zone';
+    pz.style.left = (px + P[0] - 58) + 'px'; pz.style.top = (py + P[1] - 58) + 'px'; pz.style.width = pz.style.height = '116px';
+    stg.appendChild(pz);
+
+    // one finger per control; a second finger on the same control is ignored. Double-tap resets.
+    function drag(zone, travel, get, set, reset, onHold) {
+      var id = null, lastX = 0, lastY = 0, lastTap = 0, moved = 0;
+      zone.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (id !== null) return;
+        id = e.pointerId; lastX = e.clientX; lastY = e.clientY; moved = 0;
+        try { zone.setPointerCapture(id); } catch (x) {}
+        var now = Date.now();
+        if (now - lastTap < 320) { set(typeof reset === 'function' ? reset() : reset); lastTap = 0; } else lastTap = now;
+        onHold(true);
+      }, { passive: false });
+      zone.addEventListener('pointermove', function (e) {
+        if (e.pointerId !== id) return;
+        var d = toPlate(e.clientX - lastX, e.clientY - lastY); lastX = e.clientX; lastY = e.clientY;
+        moved += Math.abs(d.y);
+        if (moved > 6) lastTap = 0;   // a drag, not a tap
+        set(Math.max(0, Math.min(1, get() - d.y / travel)));
+      });
+      function up(e) { if (e.pointerId !== id) return; id = null; onHold(false); }
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (t) { zone.addEventListener(t, up); });
+    }
+    // send at most once per frame (the value queued, then sent with the next frame, so Cubase follows the finger all the way)
+    var pend = {}, sched = false;
+    function queue(cc, v) { pend[cc] = v; if (!sched) { sched = true; requestAnimationFrame(function () { sched = false; for (var c in pend) send14(+c, pend[c]); pend = {}; }); } }
+    function setVol(v) { vol = v; placeCap(); queue(70, Math.round(v * 16383)); }
+    function setPan(v) { pan = v; placeKnob(); queue(71, Math.round(v * 16383)); }
+    drag(fz, F[3], function () { return vol; }, setVol, function () { return posOf(0); }, function (h) { volHeld = h; onHold(0, h); });
+    drag(pz, 160, function () { return pan; }, setPan, 0.5, function (h) { panHeld = h; onHold(1, h); });
+
+    // ---- the fader's dB marks, drawn where Cubase really puts each level.
+    // Cubase tells the bridge the dB of every position the fader reaches; the bridge keeps them (cal). Until the fader has been
+    // over a stretch, the marks there use a first guess, joined smoothly to what is known.
+    function faderGuess(db) { return db >= 0 ? 0.77 + db / 6 * 0.23 : 0.77 * Math.pow(Math.max(0, (db + 72) / 72), 1.6); }
+    var known = [];   // [[position 0..1, dB]], rising in both
+    function setCal(pts) {
+      var a = (pts || []).map(function (q) { return [q[0] / 16383, q[1]]; }).sort(function (x, y) { return x[0] - y[0]; });
+      // pool adjacent violators: a few stray pairs can't make the scale run backwards
+      var blocks = [];
+      a.forEach(function (q) {
+        blocks.push({ p: q[0], d: q[1], n: 1 });
+        while (blocks.length > 1 && blocks[blocks.length - 2].d >= blocks[blocks.length - 1].d) {
+          var y = blocks.pop(), x = blocks.pop();
+          blocks.push({ p: (x.p * x.n + y.p * y.n) / (x.n + y.n), d: (x.d * x.n + y.d * y.n) / (x.n + y.n), n: x.n + y.n });
+        }
+      });
+      known = blocks.map(function (b) { return [b.p, b.d]; });
+      drawScale();
+    }
+    function posOf(db) {
+      var n = known.length;
+      if (n < 2) return faderGuess(db);
+      var lo = known[0], hi = known[n - 1];
+      if (db <= lo[1]) { var gl = faderGuess(lo[1]); return gl > 0 ? lo[0] * faderGuess(db) / gl : lo[0]; }
+      if (db >= hi[1]) { var gh = faderGuess(hi[1]); return gh < 1 ? Math.min(1, hi[0] + (1 - hi[0]) * (faderGuess(db) - gh) / (1 - gh)) : hi[0]; }
+      for (var i = 1; i < n; i++) if (db <= known[i][1]) {
+        var a = known[i - 1], b = known[i];
+        return a[0] + (b[0] - a[0]) * (db - a[1]) / (b[1] - a[1]);
+      }
+      return hi[0];
+    }
+    var sc = document.createElement('canvas'); sc.className = 'vfd';
+    var SX = fcx - 90, SY = py + F[1] - 20, SW = 180, SH = F[3] + 40;
+    sc.style.left = SX + 'px'; sc.style.top = SY + 'px'; sc.style.width = SW + 'px'; sc.style.height = SH + 'px';
+    sc.width = SW * 3; sc.height = SH * 3;
+    stg.insertBefore(sc, stg.firstChild);
+    var sg = sc.getContext('2d');
+    function drawScale() {
+      sg.setTransform(3, 0, 0, 3, 0, 0); sg.clearRect(0, 0, SW, SH);
+      var cx = 90, lastLabel = -100;
+      sg.fillStyle = '#eae1c4'; sg.textAlign = 'right'; sg.textBaseline = 'middle';
+      [6, 0, -6, -12, -24, -36, -48, -60].forEach(function (db) {
+        var y = 20 + (1 - posOf(db)) * F[3], zero = db === 0;
+        if (y < 6 || y > SH - 6) return;
+        sg.fillRect(cx - (zero ? 46 : 43), y - 0.75, zero ? 12 : 9, 1.5);
+        sg.fillRect(cx + 34, y - 0.75, zero ? 12 : 9, 1.5);
+        if (y - lastLabel < 11) return;   // too close to the one above: a tick, no number
+        lastLabel = y;
+        sg.font = (zero ? '700 ' : '400 ') + '9.5px "RA Serif", Georgia, serif';
+        sg.fillText(db > 0 ? '+' + db : String(db), cx - 48, y);
+      });
+    }
+    if (document.fonts && document.fonts.load) document.fonts.load('400 10px "RA Serif"').then(drawScale, drawScale);
+    drawScale();
+
+    placeCap(); placeKnob();
+    return {
+      cc14: function (cc, v) {
+        if (cc === 70 && !volHeld) { vol = v / 16383; placeCap(); }
+        if (cc === 71 && !panHeld) { pan = v / 16383; placeKnob(); }
+      },
+      cal: setCal
+    };
+  }
+
+  // ------------------------------------------------------------------ the iPad's channel strip and display
+  function makeStrip(L, V) {
+    var px = L.plate[0], py = L.plate[1];
+    var T = { 1: '', 3: '', 4: '', 5: '', 7: '', 8: '', 9: '', 10: '', 13: '', 14: '' };
+    var diag = false;   // tap the meter: what Cubase sends for it, raw and in dB (to check the meter against Cubase's own)
+    var meter = [0, 0], meterShown = [0, 0], hasR = false;
+    // mono or stereo: the Cubase script works it out from the channel's two meters (sysex 09)
+    function chanText() { return T[9] || '—'; }
+
+    var volHeld = false, panHeld = false;
+    var fp = makeFaderPan(stage, L, V, function (which, h) { if (which === 0) volHeld = h; else panHeld = h; dirty(); });
+    var setCal = fp.cal;
+    // ---- the display: amber, live. The printed parts (cells, names, the meter's scale) are in the plate picture.
+    var D = L.display, dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+    var cv = document.createElement('canvas'); cv.className = 'vfd';
+    cv.style.left = (px + D[0]) + 'px'; cv.style.top = (py + D[1]) + 'px'; cv.style.width = D[2] + 'px'; cv.style.height = D[3] + 'px';
+    cv.width = Math.round(D[2] * dpr); cv.height = Math.round(D[3] * dpr);
+    stage.appendChild(cv);
+    var sh = img('assets/sheen-ipad.png' + V, 'sheen', stage);
+    sh.style.left = cv.style.left; sh.style.top = cv.style.top; sh.style.width = cv.style.width; sh.style.height = cv.style.height;
+    var g = cv.getContext('2d');
+    var AMBER = '255,179,71', HOT = '255,90,58', YELLOW = '255,226,92';
+    // the meter runs from -60 to 0 dB: amber, then yellow from -12 dB, red from -3 dB (as printed in the glass)
+    function segColour(s, segs) { var db = -60 + 60 * s / segs; return db >= -3 ? HOT : db >= -12 ? YELLOW : AMBER; }
+
+    // text as the suite draws it: Old Standard, a little letter-spaced, with a soft glow round it
+    function spaced(s, size) { var w = 0, k = size * 0.06; for (var i = 0; i < s.length; i++) w += g.measureText(s[i]).width + k; return w - (s.length ? k : 0); }
+    function run(s, x, y, size) { var k = size * 0.06; for (var i = 0; i < s.length; i++) { g.fillText(s[i], x, y); x += g.measureText(s[i]).width + k; } }
+    function text(s, x, y, w, h, size, align, bold, alpha, fit) {
+      s = String(s || ''); if (!s) return;
+      var px_ = size * FONT;
+      g.font = (bold ? '700 ' : '400 ') + px_ + 'px "RA Serif", Georgia, serif';
+      var tw = spaced(s, px_);
+      if (fit && tw > w) { while (s.length > 1 && spaced(s + '…', px_) > w) s = s.slice(0, -1); s += '…'; tw = spaced(s, px_); }
+      var tx = align === 'left' ? x : align === 'right' ? x + w - tw : x + (w - tw) / 2;
+      var ty = y + h / 2;
+      var a = alpha == null ? 1 : alpha;
+      [[0, 0, 0.22], [0.8, 0, 0.12], [-0.8, 0, 0.12], [0, 0.8, 0.12]].forEach(function (o) {
+        g.fillStyle = 'rgba(' + AMBER + ',' + (o[2] * a) + ')'; run(s, tx + o[0], ty + o[1], px_);
+      });
+      g.fillStyle = 'rgba(' + AMBER + ',' + (0.95 * a) + ')'; run(s, tx, ty, px_);
+    }
+    var FONT = 1.0;   // JUCE font height -> CSS px
+
+    // The counter, like a real VFD: every digit has a cell of its own that never moves. The time is split into its numbers
+    // and the marks between them; each number sits right-aligned in a slot as wide as the most digits it has had (in this
+    // format), the marks get fixed widths, and the whole is laid out from the right edge.
+    var slots = {}, slotsKey = '';
+    function clock(s, right, y, h, size, key) {
+      if (key !== slotsKey) { slots = {}; slotsKey = key; }
+      var px_ = size * FONT;
+      g.font = '700 ' + px_ + 'px "RA Serif", Georgia, serif';
+      var dw = 0; for (var d = 0; d < 10; d++) dw = Math.max(dw, g.measureText(String(d)).width);
+      dw += px_ * 0.06;
+      var parts = String(s).trim().match(/\d+|[^\d]+/g) || [];
+      var items = [], nIndex = 0, nCount = (String(s).match(/\d+/g) || []).length;
+      var lastMin = /bar|sec/i.test(key) ? 3 : 2;   // ticks and milliseconds have three digits, frames two
+      parts.forEach(function (p) {
+        if (/^\d/.test(p)) { var n = nIndex++; slots[n] = Math.max(slots[n] || (n === 0 ? 3 : n === nCount - 1 ? lastMin : 2), p.length); items.push({ num: p, slot: slots[n] }); }
+        else { var m = p.replace(/\s+/g, ''); items.push({ sep: m, w: m ? dw * 0.55 + px_ * 0.25 : px_ * 0.3 }); }
+      });
+      var x = right, ty = y + h / 2;
+      function glyph(ch, cx) {   // one character, centred in its cell, with the glow
+        var tw = g.measureText(ch).width, tx = cx - tw / 2;
+        [[0, 0, 0.22], [0.8, 0, 0.12], [-0.8, 0, 0.12], [0, 0.8, 0.12]].forEach(function (o) {
+          g.fillStyle = 'rgba(' + AMBER + ',' + o[2] + ')'; g.fillText(ch, tx + o[0], ty + o[1]);
+        });
+        g.fillStyle = 'rgba(' + AMBER + ',0.95)'; g.fillText(ch, tx, ty);
+      }
+      for (var i = items.length - 1; i >= 0; i--) {
+        var it = items[i];
+        if (it.num !== undefined) {
+          for (var k = it.slot - 1, j = it.num.length - 1; k >= 0; k--, j--) {
+            if (j >= 0) glyph(it.num.charAt(j), x - dw / 2);
+            x -= dw;
+          }
+        } else {
+          if (it.sep) glyph(it.sep, x - it.w / 2);
+          x -= it.w;
+        }
+      }
+    }
+    var mz = document.createElement('div'); mz.className = 'zone';
+    mz.style.left = (px + D[0]) + 'px'; mz.style.top = (py + D[1] + 50) + 'px'; mz.style.width = D[2] + 'px'; mz.style.height = '60px';
+    stage.appendChild(mz);
+    mz.addEventListener('pointerdown', function (e) { e.preventDefault(); diag = !diag; dirty(); }, { passive: false });
+    // tap the counter: Cubase swaps its primary and secondary time formats (Transport > Exchange Time Formats, CC 65)
+    var tz = document.createElement('div'); tz.className = 'zone';
+    tz.style.left = (px + D[0] + D[2] - 330) + 'px'; tz.style.top = (py + D[1]) + 'px'; tz.style.width = '330px'; tz.style.height = '56px';
+    stage.appendChild(tz);
+    tz.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      send(65, 127); setTimeout(function () { send(65, 0); }, 80);
+    }, { passive: false });
+
+    var queued = false;
+    function dirty() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
+    function frame() {
+      queued = false;
+      // the meter falls back gently, as a VFD meter does
+      var mono = T[9] === 'MONO' || !hasR;
+      for (var mi = 0; mi < 2; mi++) meterShown[mi] = Math.max(meter[mono ? 0 : mi], meterShown[mi] - 0.025);
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, D[2], D[3]);
+      g.textBaseline = 'middle';
+      var live = wsOpen && cubase;
+      var x0 = 14, y0 = 10, w = D[2] - 28, h = D[3] - 20;
+      if (live) {
+        text(T[3] || '—', x0, y0, w * 0.55, 34, 28, 'left', true, 1, true);
+        text((T[8] || '').toUpperCase(), x0 + w - 300, y0 + 2, 120, 14, 9.5, 'left', false, 0.6);
+        clock(T[1] || '', x0 + w, y0, 34, 26, T[8] || '');
+      } else {
+        text(wsOpen ? 'WAITING FOR CUBASE' : 'NO LINK', x0, y0, w, 34, 22, 'left', true, 0.7);
+      }
+      // the meter: 48 segments, the last six hot
+      var my = y0 + 48, mw = w, segs = 48;
+      for (var ch = 0; ch < 2; ch++) {
+        var yy = my + ch * 13;
+        for (var s = 0; s < segs; s++) {
+          if (!live || s / segs >= meterShown[ch]) break;
+          var sx = x0 + 18 + (mw - 18) * s / segs;
+          g.fillStyle = 'rgba(' + segColour(s, segs) + ',0.9)';
+          g.fillRect(sx, yy, (mw - 18) / segs - 2, 8);
+        }
+      }
+      if (diag) text('CHECK  ·  SCRIPT ' + (T[14] || '?') + '  ·  ' + (T[13] || 'no meter data from Cubase yet'), x0, y0 + 90, w, 20, 11, 'left', false, 1, true);
+      // the five cells' values
+      var cw = w / 5, held = [volHeld, panHeld, false, false, false];
+      for (var i = 0; i < 5; i++) {
+        var cx = x0 + cw * i + 5, cy = y0 + h - 46, cwid = cw - 10;
+        if (held[i]) {   // the one under your finger: its cell lights up
+          g.strokeStyle = 'rgba(' + AMBER + ',0.85)'; g.lineWidth = 1.4;
+          roundRect(cx, cy, cwid, 46, 3); g.stroke();
+        }
+        if (!live) continue;
+        if (i < 2) text((i ? T[5] : T[4]) || '', cx, cy + 20, cwid, 26, 15, 'center', true, 1, true);
+        else if (i === 2) {   // SENDS: 1 to 8, bright when on
+          var on = T[7] || '', step = cwid / 9;
+          for (var n = 0; n < 8; n++) text(String(n + 1), cx + step * (n + 0.5), cy + 20, step, 26, 12, 'center', true, on.charAt(n) === '1' ? 1 : 0.22);
+        }
+        else if (i === 3) text(chanText(), cx, cy + 20, cwid, 26, 12, 'center', true, chanText() === '—' ? 0.4 : 1);
+        else {   // ARM · MON, each bright when on
+          var arm = !noArm && feedback[58] > 63, mon = !noArm && feedback[59] > 63;
+          g.font = '700 ' + 12 * FONT + 'px "RA Serif", Georgia, serif';
+          var a = 'ARM', d = '  ·  ', m = 'MON', wa = spaced(a, 12 * FONT), wd = spaced(d, 12 * FONT), wm = spaced(m, 12 * FONT);
+          var sx0 = cx + (cwid - wa - wd - wm) / 2;
+          text(a, sx0, cy + 20, wa, 26, 12, 'left', true, arm ? 1 : 0.3);
+          text(d, sx0 + wa, cy + 20, wd, 26, 12, 'left', true, 0.5);
+          text(m, sx0 + wa + wd, cy + 20, wm, 26, 12, 'left', true, mon ? 1 : 0.3);
+        }
+      }
+      if (meterShown[0] > meter[0] + 0.001 || meterShown[1] > meter[mono ? 0 : 1] + 0.001) dirty();
+    }
+    function roundRect(x, y, w, h, r) {
+      g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+      g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+    }
+    if (document.fonts && document.fonts.load) {
+      Promise.all([document.fonts.load('700 20px "RA Serif"'), document.fonts.load('400 20px "RA Serif"')]).then(dirty, dirty);
+    }
+    dirty();
+    return {
+      dirty: dirty,
+      cc: function (cc, v) {
+        if (cc !== 80 && cc !== 81) return;
+        if (cc === 81) hasR = true;
+        meter[cc - 80] = v / 127;
+        dirty();
+      },
+      cc14: fp.cc14,
+      cal: setCal,
+      text: function (k, s) {
+        if (T[k] === s) return;
+        T[k] = s; dirty();
+        if (k === 10) { noArm = NO_ARM.test(s); [58, 59].forEach(function (cc) { if (keys[cc]) { keys[cc].els.forEach(function (el) { el.style.opacity = noArm ? '0.4' : ''; }); refreshKey(cc); } }); }
+      }
+    };
+  }
+
+  // ------------------------------------------------------------------ the iPad's CHANNEL screen: EQ, three inserts, three sends, fader
+  // From Cubase (the script's protocol):
+  //   EQ band b (0..3): frequency  pitch bend ch 3+b  (cc14 72+b), its text sysex 0x20+b
+  //                     gain       pitch bend ch 7+b  (cc14 76+b), text 0x24+b
+  //                     Q          CC 90+b (7-bit),               text 0x28+b
+  //                     type       CC 85+b (read only),           text 0x2C+b
+  //                     on         CC 102+b (a press toggles)
+  //   EQ bypass: CC 106 runs Cubase's "Toggle EQ Bypass of Selected Tracks" (Cubase doesn't report it: the Deck keeps it, per track)
+  //   inserts 1-3: bypass CC 107-109, names sysex 0x30-0x32
+  //   sends 1-3: on CC 110-112, level pitch bend ch 11-13 (cc14 80-82), names 0x33-0x35, level texts 0x36-0x38
+  //   0x39: the script's own report on what it found (the check line: tap the track name)
+  function makeChannel(stg, L, V) {
+    var px = L.plate[0], py = L.plate[1];
+    var fp = makeFaderPan(stg, L, V, function () {});
+    var dpr = Math.min(3, Math.max(2, window.devicePixelRatio || 2));
+    var AMBER = '255,179,71';
+    var T = {}, check = false, fine = false;
+    var NEED_SCRIPT = '2026-12-04a';
+    var PAGE_VERSION = '2026-12-04a';   // this page's own version: shown in the band menus and the check line   // the oldest Cubase script that has the channel screen's part
+    var eqOff = {};   // per track: the EQ bypassed from the Deck
+    function track() { return T[3] || ''; }
+
+    // ---- what the numbers on the wire mean: learned from Cubase's own texts (like the fader's scale), first guesses until then
+    var CAL_KEY = 'deck-eq-cal-2', cal;   // (version 1's tables could hold wrong pairs: they are left behind)
+    try { cal = JSON.parse(localStorage.getItem(CAL_KEY)) || null; } catch (e) { cal = null; }
+    if (!cal) cal = { f: [[], [], [], []], g: [[], [], [], []], q: [[], [], [], []] };
+    var saveT = 0;
+    function saveCal() { clearTimeout(saveT); saveT = setTimeout(function () { try { localStorage.setItem(CAL_KEY, JSON.stringify(cal)); } catch (e) {} }, 1000); }
+    var GUESS = {   // n 0..1 -> value (frequency and Q in log, as Cubase sweeps them)
+      f: function (n) { return Math.log(20) + n * Math.log(1000); },
+      g: function (n) { return -24 + 48 * n; },
+      q: function (n) { return Math.log(0.5) + n * Math.log(24); }
+    };
+    function table(kind, b) { return cal[kind][b]; }
+    function learn(kind, b, n, v) {
+      if (n == null || !isFinite(v)) return;
+      var t = table(kind, b), key = Math.round(n * 256);
+      for (var i = 0; i < t.length; i++) if (Math.round(t[i][0] * 256) === key) { t[i] = [n, v]; saveCal(); return; }
+      t.push([n, v]); t.sort(function (a, c) { return a[0] - c[0]; }); saveCal();
+    }
+    function valueOf(kind, b, n) {   // the value Cubase shows for n
+      var t = table(kind, b), G = GUESS[kind];
+      if (t.length < 2) return G(n);
+      if (n <= t[0][0]) return t[0][1] + G(n) - G(t[0][0]);
+      if (n >= t[t.length - 1][0]) return t[t.length - 1][1] + G(n) - G(t[t.length - 1][0]);
+      for (var i = 1; i < t.length; i++) if (n <= t[i][0]) { var a = t[i - 1], c = t[i]; return a[1] + (c[1] - a[1]) * (n - a[0]) / Math.max(1e-9, c[0] - a[0]); }
+      return G(n);
+    }
+    function normOf(kind, b, v) {   // n for a value: bisection on valueOf (it rises with n)
+      var lo = 0, hi = 1;
+      for (var i = 0; i < 30; i++) { var m = (lo + hi) / 2; if (valueOf(kind, b, m) < v) lo = m; else hi = m; }
+      return (lo + hi) / 2;
+    }
+    function num(s) { var m = /([+-]?\d+(?:[.,]\d+)?)/.exec(s || ''); return m ? parseFloat(m[1].replace(',', '.')) : NaN; }
+    function hzOf(s) { var v = num(s); return /k/i.test(s || '') ? v * 1000 : v; }
+
+    // ---- the four bands, as Cubase last told us (and as the finger moves them)
+    var band = [0, 1, 2, 3].map(function (b) { return { hz: [80, 400, 2500, 10000][b], db: 0, q: [0.7, 1.4, 1.4, 0.7][b], on: true, type: '', busy: 0 }; });
+    // Each band's frequency (f), gain (g) and Q (q) on the wire. A number is only paired with Cubase's text for it once both have
+    // stood still (a quarter of a second, no new number since the text came): pairs taken mid-drag could be from different moments.
+    // n: the number last sent or received, nAt: when it changed; val / valAt: Cubase's own value (from its text) and when it came.
+    var wire = { f: [], g: [], q: [] };
+    ['f', 'g', 'q'].forEach(function (kind) { for (var b = 0; b < 4; b++) wire[kind].push({ n: null, nAt: 0, sentAt: 0, val: null, valAt: 0, t: 0 }); });
+    var CC_OF = { f: function (b) { return 72 + b; }, g: function (b) { return 76 + b; }, q: function (b) { return 90 + b; } };
+    function sendN(kind, b, n) {
+      var w = wire[kind][b], now = Date.now();
+      w.n = n; w.nAt = now; w.sentAt = now;
+      if (kind === 'q') queue7(CC_OF.q(b), Math.max(0, Math.min(127, Math.round(n * 127))));
+      else queue14(CC_OF[kind](b), Math.round(Math.max(0, Math.min(1, n)) * 16383));
+    }
+    function heardN(kind, b, n) {   // a number from Cubase: an echo of ours (ignored), or the value moved in Cubase itself
+      var w = wire[kind][b], now = Date.now();
+      if (now - w.sentAt < 500) return false;
+      if (w.n !== n) { w.n = n; w.nAt = now; }
+      return true;
+    }
+    function heardVal(kind, b, v) {   // Cubase's text: learn from it once things are still
+      var w = wire[kind][b]; w.val = v; w.valAt = Date.now();
+      clearTimeout(w.t);
+      w.t = setTimeout(function () {
+        var now = Date.now();
+        if (w.n != null && now - w.nAt >= 250 && w.valAt >= w.nAt && !(drag && drag.b === b)) learn(kind, b, w.n, w.val);
+      }, 260);
+    }
+    // After the finger lets go: Cubase must end up where the finger put the band. Its texts are compared with the target and,
+    // with the scale just learned from them, the number is corrected (up to five times).
+    function settle(b, targets) {
+      band[b].busy++;
+      var tries = 0;
+      (function check() {
+        var again = false;
+        Object.keys(targets).forEach(function (kind) {
+          var w = wire[kind][b], t = targets[kind];
+          if (w.val == null || w.valAt < w.sentAt) { again = true; return; }   // still waiting for Cubase's text
+          var err = kind === 'g' ? Math.abs(w.val - t) : Math.abs(w.val - t);   // (f and q in log)
+          var tol = kind === 'f' ? 0.01 : kind === 'q' ? 0.04 : 0.15;
+          if (err > tol && tries < 5) {
+            if (w.n != null) learn(kind, b, w.n, w.val);
+            sendN(kind, b, normOf(kind, b, t)); again = true;
+          }
+        });
+        tries++;
+        if (again && tries < 8) setTimeout(check, 300);
+        else { band[b].busy--; syncFromCubase(b); dirty(); }
+      })();
+    }
+    function syncFromCubase(b) {   // show what Cubase has
+      var B = band[b];
+      if (wire.f[b].val != null) B.hz = Math.exp(wire.f[b].val);
+      if (wire.g[b].val != null) B.db = wire.g[b].val;
+      if (wire.q[b].val != null) B.q = Math.exp(wire.q[b].val);
+    }
+    function idle(b) { return !(drag && drag.b === b) && !band[b].busy; }
+    var drag = null;   // { b, id, hz0, db0, x0, y0, fine timer, still } while a finger moves a band
+    var pinch = null;  // { id, d0, q0 } a second finger setting Q
+
+    function kindOf(b) {   // the band's shape, from Cubase's name for its type
+      var t = (band[b].type || '').toLowerCase();
+      if (/cut|pass|\bhp|\blp|\bhc|\blc/.test(t)) return /high.?cut|low.?pass|\blp|\bhc/.test(t) ? 'lp' : /low.?cut|high.?pass|\bhp|\blc/.test(t) ? 'hp' : (b < 2 ? 'hp' : 'lp');
+      if (/shelf|shlf/.test(t)) return /low|lo\b/.test(t) ? 'ls' : /high|hi\b/.test(t) ? 'hs' : (b < 2 ? 'ls' : 'hs');
+      if (/notch/.test(t)) return 'notch';
+      if (t) return 'peak';
+      return b === 0 ? 'ls' : b === 3 ? 'hs' : 'peak';
+    }
+    function variant(b) { var m = (band[b].type || '').toLowerCase().match(/\b(iv|i{1,3})\b/); return m ? m[1] : 'i'; }
+    // the response of one biquad (RBJ, at 48 kHz) at f, in dB
+    function bq(kind, hz, db, q, f) {
+      var sr = 48000, w0 = 2 * Math.PI * hz / sr, A = Math.pow(10, db / 40), cs = Math.cos(w0), sn = Math.sin(w0), al = sn / (2 * Math.max(0.1, q));
+      var b0, b1, b2, a0, a1, a2;
+      if (kind === 'peak') { b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A; }
+      else if (kind === 'hp') { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+      else if (kind === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+      else if (kind === 'notch') { b0 = 1; b1 = -2 * cs; b2 = 1; a0 = 1 + al; a1 = -2 * cs; a2 = 1 - al; }
+      else {
+        var s2 = 2 * Math.sqrt(A) * al, sg = kind === 'ls' ? -1 : 1;
+        b0 = A * ((A + 1) + sg * (A - 1) * cs + s2); b1 = -sg * 2 * A * ((A - 1) + sg * (A + 1) * cs); b2 = A * ((A + 1) + sg * (A - 1) * cs - s2);
+        a0 = (A + 1) - sg * (A - 1) * cs + s2; a1 = sg * 2 * ((A - 1) - sg * (A + 1) * cs); a2 = (A + 1) - sg * (A - 1) * cs - s2;
+      }
+      var wv = 2 * Math.PI * f / sr, c1 = Math.cos(wv), s1 = -Math.sin(wv), c2 = Math.cos(2 * wv), s2b = -Math.sin(2 * wv);
+      var nr = b0 + b1 * c1 + b2 * c2, ni = b1 * s1 + b2 * s2b, dr = a0 + a1 * c1 + a2 * c2, di = a1 * s1 + a2 * s2b;
+      return 10 * Math.log10((nr * nr + ni * ni) / Math.max(1e-30, dr * dr + di * di));
+    }
+    // the band as Cubase draws it, near enough:
+    //  high / low pass: Q plays no part (Cubase shows 0.0); type I is 12 dB per octave, type II 24 dB per octave
+    //  shelves: no wild resonance; type I a plain shelf, the others with a little of the band's Q in the corner
+    function bandDb(b, f) {
+      var B = band[b]; if (!B.on) return 0;
+      var k = kindOf(b), v = variant(b);
+      if (k === 'hp' || k === 'lp') return v === 'ii' ? bq(k, B.hz, 0, 0.5412, f) + bq(k, B.hz, 0, 1.3066, f) : bq(k, B.hz, 0, 0.7071, f);
+      if (k === 'ls' || k === 'hs') {
+        var qe = v === 'i' ? 0.7071 : Math.max(0.5, Math.min(1.2, 0.7071 * Math.pow(Math.max(0.1, B.q) / 0.7071, 0.2)));
+        return bq(k, B.hz, B.db, qe, f);
+      }
+      return bq(k, B.hz, B.db, B.q, f);
+    }
+
+    // ---- the EQ's glass
+    var E = L.eq, EX = px + E[0], EY = py + E[1], EW = E[2], EH = E[3];
+    var cv = document.createElement('canvas'); cv.className = 'vfd';
+    cv.style.left = EX + 'px'; cv.style.top = EY + 'px'; cv.style.width = EW + 'px'; cv.style.height = EH + 'px';
+    cv.width = Math.round(EW * dpr); cv.height = Math.round(EH * dpr);
+    stg.appendChild(cv);
+    var g = cv.getContext('2d');
+    var plot = { x: 40, y: 44, w: EW - 56, h: EH - 44 - 78 }, RANGE = 12;
+    function xOf(f) { return plot.x + plot.w * Math.log(f / 20) / Math.log(1000); }
+    function fOf(x) { return 20 * Math.pow(1000, (x - plot.x) / plot.w); }
+    function yOf(db) { return plot.y + plot.h / 2 - plot.h / 2 * Math.max(-RANGE, Math.min(RANGE, db)) / RANGE; }
+    // text in the suite's VFD style (Old Standard, a little spaced, glowing)
+    function spaced(c, s, size) { var w = 0, k = size * 0.06; for (var i = 0; i < s.length; i++) w += c.measureText(s[i]).width + k; return w - (s.length ? k : 0); }
+    function vtext(c, s, x, y, w, h, size, align, bold, alpha) {
+      s = String(s == null ? '' : s); if (!s) return;
+      c.font = (bold ? '700 ' : '400 ') + size + 'px "RA Serif", Georgia, serif';
+      var tw = spaced(c, s, size);
+      if (tw > w) { while (s.length > 1 && spaced(c, s + '…', size) > w) s = s.slice(0, -1); s += '…'; tw = spaced(c, s, size); }
+      var tx = align === 'left' ? x : align === 'right' ? x + w - tw : x + (w - tw) / 2, ty = y + h / 2, a = alpha == null ? 1 : alpha, k = size * 0.06;
+      c.textBaseline = 'middle';
+      [[0, 0, 0.22], [0.8, 0, 0.12], [-0.8, 0, 0.12], [0, 0.8, 0.12], [0, 0, 0.95]].forEach(function (o) {
+        c.fillStyle = 'rgba(' + AMBER + ',' + (o[2] * a) + ')';
+        var xx = tx + o[0]; for (var i = 0; i < s.length; i++) { c.fillText(s[i], xx, ty + o[1]); xx += c.measureText(s[i]).width + k; }
+      });
+    }
+    function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+    function fmtHz(f) { return f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2) + ' kHz' : Math.round(f) + ' Hz'; }
+    function fmtDb(d) { return (d > 0 ? '+' : '') + d.toFixed(1) + ' dB'; }
+    var TYPES = { ls: 'LOW SHELF', hs: 'HIGH SHELF', peak: 'PEAK', hp: 'LOW CUT', lp: 'HIGH CUT', notch: 'NOTCH' };
+
+    var queued = false;
+    function dirty() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
+    function frame() {
+      queued = false;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, EW, EH);
+      var live = wsOpen && cubase, off = !!eqOff[track()];
+      vtext(g, live ? (track() || '—') : (wsOpen ? 'WAITING FOR CUBASE' : 'NO LINK'), 14, 8, EW - 300, 28, live ? 22 : 18, 'left', true, live ? 1 : 0.7);
+      // EQ ON / OFF
+      g.strokeStyle = 'rgba(' + AMBER + ',' + (off ? 0.3 : 0.6) + ')'; g.lineWidth = 1.4; rr(g, EW - 118, 8, 104, 28, 3); g.stroke();
+      vtext(g, off ? 'EQ  OFF' : 'EQ  ON', EW - 118, 8, 104, 28, 13, 'center', true, off ? 0.4 : 1);
+      if (fine) vtext(g, 'FINE', EW - 200, 8, 70, 28, 11, 'center', true, 0.9);
+      // the grid
+      [20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000, 20000].forEach(function (f) {
+        var major = f === 20 || f === 100 || f === 1000 || f === 10000 || f === 20000;
+        g.fillStyle = 'rgba(' + AMBER + ',' + (major ? 0.16 : 0.06) + ')'; g.fillRect(xOf(f) - 0.4, plot.y, 0.8, plot.h);
+      });
+      [[20, '20'], [30, '30'], [50, '50'], [100, '100'], [200, '200'], [300, '300'], [500, '500'], [1000, '1k'], [2000, '2k'], [3000, '3k'], [5000, '5k'], [10000, '10k'], [20000, '20k']].forEach(function (p) {
+        vtext(g, p[1], xOf(p[0]) - 20, plot.y + plot.h + 6, 40, 12, 9, 'center', false, 0.5);
+      });
+      for (var db = -12; db <= 12; db += 3) {
+        g.fillStyle = 'rgba(' + AMBER + ',' + (db === 0 ? 0.22 : db % 6 === 0 ? 0.09 : 0.045) + ')'; g.fillRect(plot.x, yOf(db) - 0.4, plot.w, db === 0 ? 1 : 0.8);
+        vtext(g, db > 0 ? '+' + db : String(db), plot.x - 36, yOf(db) - 6, 30, 12, 8.5, 'right', false, 0.45);
+      }
+      if (!live) return;
+      var sel = drag ? drag.b : -1, fade = off ? 0.35 : 1;
+      if (sel >= 0) {   // the band under the finger: its own shape, filled faintly
+        g.beginPath(); g.moveTo(plot.x, yOf(0));
+        for (var x = plot.x; x <= plot.x + plot.w; x += 1.5) g.lineTo(x, yOf(bandDb(sel, fOf(x))));
+        g.lineTo(plot.x + plot.w, yOf(0)); g.closePath(); g.fillStyle = 'rgba(' + AMBER + ',0.13)'; g.fill();
+      }
+      g.beginPath();
+      for (var xx = plot.x; xx <= plot.x + plot.w; xx += 1) {
+        var f = fOf(xx), t = 0; for (var b = 0; b < 4; b++) t += bandDb(b, f);
+        if (xx === plot.x) g.moveTo(xx, yOf(t)); else g.lineTo(xx, yOf(t));
+      }
+      g.lineJoin = 'round'; g.lineCap = 'round';
+      [[9, 0.06], [5, 0.12], [2.4, 0.95]].forEach(function (s) { g.strokeStyle = 'rgba(' + AMBER + ',' + (s[1] * fade) + ')'; g.lineWidth = s[0]; g.stroke(); });
+      // the handles
+      for (var hb = 0; hb < 4; hb++) {
+        var B = band[hb], tot = 0; for (var k2 = 0; k2 < 4; k2++) tot += bandDb(k2, B.hz);
+        var hx = xOf(B.hz), hy = yOf(tot), isSel = hb === sel, r = isSel ? 17 : 13;
+        if (isSel) {
+          g.fillStyle = 'rgba(' + AMBER + ',0.10)'; g.beginPath(); g.arc(hx, hy, r * 2.2, 0, 7); g.fill();
+          var bw = 2 * Math.asinh(1 / (2 * Math.max(0.1, B.q))) / Math.log(2), x0 = xOf(B.hz / Math.pow(2, bw / 2)), x1 = xOf(B.hz * Math.pow(2, bw / 2));
+          g.fillStyle = 'rgba(' + AMBER + ',0.55)'; g.fillRect(x0 - 0.6, hy - 10, 1.2, 20); g.fillRect(x1 - 0.6, hy - 10, 1.2, 20); g.fillRect(x0, hy - 0.6, x1 - x0, 1.2);
+        }
+        g.fillStyle = '#070807'; g.beginPath(); g.arc(hx, hy, r, 0, 7); g.fill();
+        var al = (B.on ? (isSel ? 0.95 : 0.8) : 0.3) * fade;
+        g.fillStyle = g.strokeStyle = 'rgba(' + AMBER + ',' + al + ')';
+        if (isSel) { g.beginPath(); g.arc(hx, hy, r, 0, 7); g.fill(); } else { g.lineWidth = 1.8; g.beginPath(); g.arc(hx, hy, r, 0, 7); g.stroke(); }
+        g.font = '700 ' + (isSel ? 15 : 12) + 'px "RA Serif", Georgia, serif'; g.textBaseline = 'middle';
+        var lbl = String(hb + 1), lw = g.measureText(lbl).width;
+        g.fillStyle = isSel ? '#1a0e04' : 'rgba(' + AMBER + ',' + ((B.on ? 0.95 : 0.35) * fade) + ')'; g.fillText(lbl, hx - lw / 2, hy + 0.5);
+      }
+      // the four cells: type, frequency, gain, Q (Cubase's own texts when they have come in)
+      var cw = EW / 4;
+      for (var cb = 0; cb < 4; cb++) {
+        var C = band[cb], cx = cw * cb + 5, cy = EH - 46, cwd = cw - 10, on = C.on, moving = drag && drag.b === cb;
+        g.strokeStyle = 'rgba(' + AMBER + ',' + (cb === sel ? 0.6 : 0.25) + ')'; g.lineWidth = cb === sel ? 1.4 : 0.8; rr(g, cx, cy, cwd, 40, 3); g.stroke();
+        var ty = (T[0x2C + cb] || TYPES[kindOf(cb)]).toUpperCase();
+        vtext(g, (cb + 1) + '  ' + ty, cx + 10, cy + 2, cwd * 0.55, 18, 9, 'left', false, on ? 0.7 : 0.3);
+        vtext(g, moving || !T[0x20 + cb] ? fmtHz(C.hz) : T[0x20 + cb], cx, cy + 2, cwd - 10, 18, 13, 'right', true, on ? 1 : 0.3);
+        vtext(g, moving || !T[0x24 + cb] ? fmtDb(C.db) : T[0x24 + cb], cx, cy + 20, cwd - 10, 20, 11, 'right', false, on ? 0.85 : 0.25);
+        vtext(g, 'Q ' + (pinch && drag && drag.b === cb || !T[0x28 + cb] ? C.q.toFixed(1) : T[0x28 + cb]), cx + 10, cy + 20, cwd * 0.5, 20, 10, 'left', false, on ? 0.55 : 0.25);
+      }
+      if (T[14] && T[14] < NEED_SCRIPT) {   // Cubase is still running an older script, without the channel screen's part
+        g.fillStyle = 'rgba(7,8,7,0.85)'; g.fillRect(plot.x, plot.y + 4, plot.w, 22);
+        vtext(g, 'CUBASE RUNS AN OLDER SCRIPT (' + T[14] + '): RUN INSTALL CUBASE SCRIPT, THEN RELOAD SCRIPTS IN CUBASE', plot.x + 6, plot.y + 4, plot.w - 12, 22, 10.5, 'left', true, 1);
+      }
+      if (check) {   // the check line: what Cubase reports (tap the track name to show or hide it)
+        g.fillStyle = 'rgba(7,8,7,0.85)'; g.fillRect(plot.x, plot.y + plot.h - 52, plot.w, 52);
+        vtext(g, 'INSERTS: ' + [0, 1, 2].map(function (i) { return T[0x30 + i] || '-'; }).join(' | ') + '   SENDS: ' + [0, 1, 2].map(function (i) { return T[0x33 + i] || '-'; }).join(' | '),
+          plot.x + 6, plot.y + plot.h - 50, plot.w - 12, 14, 9.5, 'left', false, 1);
+        vtext(g, 'CHECK  ·  DECK ' + PAGE_VERSION + '  ·  SCRIPT ' + (T[14] || '?') + '  ·  ' + (T[0x39] || 'nothing from the script yet'), plot.x + 6, plot.y + plot.h - 32, plot.w - 12, 14, 9.5, 'left', false, 1);
+        vtext(g, [0, 1, 2, 3].map(function (b) { return (b + 1) + ': ' + (T[0x2C + b] || '?') + ' [' + (typeVal[b] == null ? '-' : typeVal[b]) + '] ' + (T[0x20 + b] || '?') + ' n' + (wire.f[b].n == null ? '-' : wire.f[b].n.toFixed(3)); }).join('   '),
+          plot.x + 6, plot.y + plot.h - 16, plot.w - 12, 14, 9.5, 'left', false, 1);
+      }
+      drawMenu();
+      drawRows();
+    }
+
+    // ---- touch on the EQ: a finger on a band point moves it (sideways frequency, up and down gain);
+    // held still for half a second it goes fine; a second finger, moved up and down, sets Q; a cell toggles its band; EQ ON bypasses
+    var ez = document.createElement('div'); ez.className = 'zone';
+    ez.style.left = EX + 'px'; ez.style.top = EY + 'px'; ez.style.width = EW + 'px'; ez.style.height = EH + 'px';
+    stg.appendChild(ez);
+    function local(e) {   // the finger in the glass's own units
+      var r = ez.getBoundingClientRect();
+      var u = (e.clientX - r.left) / r.width, v = (e.clientY - r.top) / r.height;
+      if (view.portrait) { var t = u; u = v; v = 1 - t; }
+      return { x: u * EW, y: v * EH };
+    }
+    function bandAt(p) {
+      var best = -1, bd = 46;
+      for (var b = 0; b < 4; b++) {
+        var tot = 0; for (var k = 0; k < 4; k++) tot += bandDb(k, band[b].hz);
+        var hy = yOf(tot);
+        var d = Math.hypot(p.x - xOf(band[b].hz), p.y - hy); if (d < bd) { bd = d; best = b; }
+      }
+      return best;
+    }
+    var pendC = {}, schedC = false;
+    function queue14(cc, v) { pendC['p' + cc] = [cc, v]; flushSoon(); }
+    function queue7(cc, v) { pendC['c' + cc] = [cc, v]; flushSoon(); }
+    function flushSoon() { if (!schedC) { schedC = true; requestAnimationFrame(function () { schedC = false; for (var k in pendC) { var m = pendC[k]; if (k[0] === 'p') send14(m[0], m[1]); else send(m[0], m[1]); } pendC = {}; }); } }
+    function tap(cc) { send(cc, 127); setTimeout(function () { send(cc, 0); }, 80); }
+    // a band on or off: the Deck says which (on 127, off 0), so a band that is off in Cubase (as all four are on a fresh
+    // channel) is switched on from here too
+    function setOn(b, on) { send(102 + b, on ? 127 : 0); band[b].on = on; dirty(); }
+    ez.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      var p = local(e);
+      if (drag && !pinch && e.pointerId !== drag.id) {   // a second finger: Q
+        try { ez.setPointerCapture(e.pointerId); } catch (x) {}
+        pinch = { id: e.pointerId, p: p, y0: p.y, q0: band[drag.b].q };
+        return;
+      }
+      if (drag) return;
+      if (menu && p.y >= 40) { menuTap(p); return; }
+      if (p.y < 40) {
+        if (p.x > EW - 124) { eqOff[track()] = !eqOff[track()]; tap(106); dirty(); }       // EQ ON / OFF
+        else if (p.x < EW - 300) { check = !check; dirty(); }                                // the check line
+        return;
+      }
+      if (menu) { menuTap(p); return; }   // the band's menu is open: it takes every tap
+      if (p.y > EH - 50) {   // a band's box: its menu (on / off, and every type Cubase has for it)
+        var cb = Math.floor(p.x / (EW / 4));
+        if (cb >= 0 && cb < 4) openMenu(cb);
+        return;
+      }
+      var b = bandAt(p); if (b < 0) return;
+      // touching a band switches it on (as in Cubase's own EQ): always said, with today's script (on is simply on, so it is
+      // safe to say it again, and right even before Cubase has told the Deck the band's state); with an older one, only when off
+      if (!band[b].on || (T[14] && T[14] >= NEED_SCRIPT)) setOn(b, true);
+      try { ez.setPointerCapture(e.pointerId); } catch (x) {}
+      drag = { b: b, id: e.pointerId, p: p, last: p, still: Date.now() };
+      fine = false;
+      drag.timer = setInterval(function () { if (drag && !fine && !pinch && Date.now() - drag.still > 500) { fine = true; dirty(); } }, 100);
+      dirty();
+    }, { passive: false });
+    ez.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var p = local(e);
+      if (pinch && e.pointerId === pinch.id) pinch.p = p;
+      else if (e.pointerId === drag.id) {
+        var dx = p.x - drag.last.x, dy = p.y - drag.last.y; drag.last = p; drag.p = p;
+        if (Math.hypot(dx, dy) > 1.5 && !fine) drag.still = Date.now();
+        if (pinch) return;
+        var k = fine ? 0.12 : 1, B = band[drag.b]; drag.moved = true;
+        B.hz = Math.max(20, Math.min(20000, B.hz * Math.pow(1000, dx * k / plot.w)));
+        if (kindOf(drag.b) !== 'hp' && kindOf(drag.b) !== 'lp') B.db = Math.max(-24, Math.min(24, B.db - dy * k / plot.h * 2 * RANGE));
+        B.at = Date.now();
+        sendN('f', drag.b, normOf('f', drag.b, Math.log(B.hz)));
+        if (kindOf(drag.b) !== 'hp' && kindOf(drag.b) !== 'lp') sendN('g', drag.b, normOf('g', drag.b, B.db));
+        dirty();
+        return;
+      } else return;
+      // Q: the second finger up and down, anywhere on the EQ (up: a narrower band, higher Q; 6 cm up doubles it four times)
+      var BQ = band[drag.b], dy = pinch.p.y - pinch.y0;
+      BQ.q = Math.max(0.3, Math.min(24, pinch.q0 * Math.pow(2, -dy / 60))); BQ.at = Date.now();
+      sendN('q', drag.b, normOf('q', drag.b, Math.log(BQ.q))); drag.qMoved = true;
+      dirty();
+    });
+    function lift(e) {
+      if (pinch && e.pointerId === pinch.id) { pinch = null; dirty(); return; }
+      if (drag && e.pointerId === drag.id) {
+        var b = drag.b, B = band[b], moved = drag.moved, qm = drag.qMoved;
+        clearInterval(drag.timer); drag = null; pinch = null; fine = false;
+        if (moved || qm) {
+          var t = {};
+          if (moved) { t.f = Math.log(B.hz); if (kindOf(b) !== 'hp' && kindOf(b) !== 'lp') t.g = B.db; }
+          if (qm) t.q = Math.log(B.q);
+          settle(b, t);
+        }
+        dirty();
+      }
+    }
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (t) { ez.addEventListener(t, lift); });
+    // ---- a band's menu: ON / OFF, and its types by name. Cubase doesn't say which types a band has, nor where each sits on
+    // the type control: the first time a band's menu opens, the Deck steps the control through its whole range, writes down the
+    // name Cubase gives at each step, and puts the band's type back. The list is kept (Cubase's types don't change).
+    var TYPES_KEY = 'deck-eq-types-1', typeList;
+    try { typeList = JSON.parse(localStorage.getItem(TYPES_KEY)) || [null, null, null, null]; } catch (e) { typeList = [null, null, null, null]; }
+    var typeVal = [null, null, null, null], typeAt = [0, 0, 0, 0];
+    var menu = null;   // { b, reading }
+    function openMenu(b) {
+      menu = { b: b, reading: !typeList[b] };
+      if (menu.reading) readTypes(b);
+      dirty();
+    }
+    function readTypes(b) {
+      var back = typeVal[b] == null ? 0 : typeVal[b], startName = T[0x2C + b], seen = [], v = 0;
+      (function step() {
+        if (!menu || menu.b !== b) { send(85 + b, back); return; }
+        if (v > 0) seen.push([v - 4, T[0x2C + b] || '']);
+        if (v > 128) {
+          send(85 + b, back);
+          // runs of the same name: each type, and the middle of its run (the safest number for it)
+          var list = [];
+          seen.forEach(function (q) {
+            var last = list[list.length - 1];
+            if (last && last.name === q[1]) { last.to = q[0]; } else if (q[1]) list.push({ name: q[1], from: q[0], to: q[0] });
+          });
+          list.forEach(function (t) { t.v = Math.round((t.from + t.to) / 2); });
+          // put the band's own type back: by its name (the surest), else by its number
+          for (var i = 0; i < list.length; i++) if (list[i].name === startName) { back = list[i].v; break; }
+          send(85 + b, back);
+          typeList[b] = list.length ? list : null;
+          try { localStorage.setItem(TYPES_KEY, JSON.stringify(typeList)); } catch (e) {}
+          if (menu && menu.b === b) menu.reading = false;
+          dirty(); return;
+        }
+        send(85 + b, Math.min(127, v)); v += 4;
+        setTimeout(step, 110);
+      })();
+    }
+    // the menu: over the plot, above the band's box, and never taller than the glass; a long list goes into two or more columns
+    var ROW = 26, COLW = 230, HEAD = 36, ONROW = 30;
+    function menuRect() {
+      var n = (typeList[menu.b] || []).length, room = Math.max(1, Math.floor((EH - 52 - 8 - HEAD - ONROW - 6) / ROW));
+      var cols = menu.reading ? 1 : Math.max(1, Math.ceil(n / room)), per = menu.reading ? 1 : Math.ceil(n / cols);
+      var w = COLW * cols, h = HEAD + ONROW + per * ROW + 6;
+      var cw = EW / 4, x = Math.max(8, Math.min(EW - w - 8, cw * menu.b + cw / 2 - w / 2));
+      return { x: x, y: Math.max(8, EH - 52 - h), w: w, h: h, cols: cols, per: per };
+    }
+    function menuTap(p) {
+      var R = menuRect();
+      if (p.x < R.x || p.x > R.x + R.w || p.y < R.y || p.y > R.y + R.h) { menu = null; dirty(); return; }   // outside: close
+      if (p.y < R.y + HEAD) { if (p.x > R.x + R.w - 44) { menu = null; dirty(); } return; }                 // the header (× closes)
+      if (menu.reading) return;
+      var b = menu.b;
+      if (p.y < R.y + HEAD + ONROW) { setOn(b, !band[b].on); return; }                                        // ON / OFF
+      var col = Math.floor((p.x - R.x) / COLW), row = Math.floor((p.y - R.y - HEAD - ONROW) / ROW), idx = col * R.per + row;
+      if (typeList[b] && row >= 0 && row < R.per && typeList[b][idx]) { send(85 + b, typeList[b][idx].v); menu = null; }
+      dirty();
+    }
+    function drawMenu() {
+      if (!menu) return;
+      var R = menuRect(), b = menu.b;
+      g.fillStyle = 'rgba(5,6,5,0.96)'; rr(g, R.x, R.y, R.w, R.h, 4); g.fill();
+      g.strokeStyle = 'rgba(' + AMBER + ',0.6)'; g.lineWidth = 1.4; rr(g, R.x, R.y, R.w, R.h, 4); g.stroke();
+      vtext(g, 'BAND ' + (b + 1), R.x + 14, R.y + 6, 90, 24, 12, 'left', true, 0.8);
+      vtext(g, 'DECK ' + PAGE_VERSION, R.x + 104, R.y + 6, R.w - 150, 24, 8.5, 'right', false, 0.35);
+      vtext(g, '×', R.x + R.w - 38, R.y + 6, 28, 24, 16, 'center', true, 0.7);
+      if (menu.reading) { vtext(g, "READING CUBASE'S TYPES…", R.x + 14, R.y + HEAD, R.w - 28, ONROW, 11, 'left', false, 0.9); return; }
+      vtext(g, band[b].on ? 'ON   (TAP: OFF)' : 'OFF   (TAP: ON)', R.x + 16, R.y + HEAD + 2, R.w - 32, ONROW - 4, 12, 'left', true, 0.9);
+      g.fillStyle = 'rgba(' + AMBER + ',0.25)'; g.fillRect(R.x + 10, R.y + HEAD + ONROW, R.w - 20, 0.8);
+      (typeList[b] || []).forEach(function (t, i) {
+        var col = Math.floor(i / R.per), row = i % R.per, x = R.x + col * COLW, y = R.y + HEAD + ONROW + row * ROW, cur = t.name === T[0x2C + b];
+        if (cur) { g.fillStyle = 'rgba(' + AMBER + ',0.16)'; g.fillRect(x + 6, y + 2, COLW - 12, ROW - 3); }
+        vtext(g, t.name.toUpperCase(), x + 16, y + 1, COLW - 28, ROW - 2, 11.5, 'left', cur, cur ? 1 : 0.7);
+      });
+    }
+
+    // ---- the rows: three inserts (name, dimmed when bypassed), three sends (name, level bar to drag, its level)
+    var RX = Math.min(L.inserts[0][0], L.sends[0][0]), RY = L.inserts[0][1], RW = L.sends[0][0] + L.sends[0][2] - RX, RH = L.inserts[2][1] + L.inserts[2][3] - RY;
+    var rc = document.createElement('canvas'); rc.className = 'vfd';
+    rc.style.left = (px + RX) + 'px'; rc.style.top = (py + RY) + 'px'; rc.style.width = RW + 'px'; rc.style.height = RH + 'px';
+    rc.width = Math.round(RW * dpr); rc.height = Math.round(RH * dpr);
+    stg.appendChild(rc);
+    var q = rc.getContext('2d');
+    var level = [null, null, null], levelHeld = [false, false, false];
+    function drawRows() {
+      q.setTransform(dpr, 0, 0, dpr, 0, 0); q.clearRect(0, 0, RW, RH);
+      if (!(wsOpen && cubase)) return;
+      for (var i = 0; i < 3; i++) {
+        var R = L.inserts[i], x = R[0] - RX, y = R[1] - RY, name = T[0x30 + i] || '', byp = feedback[107 + i] > 63;
+        vtext(q, String(i + 1), x + 6, y, 14, R[3], 10, 'left', false, 0.5);
+        vtext(q, name ? name.toUpperCase() : '—', x + 22, y, R[2] - 26, R[3], 12, 'left', true, !name ? 0.25 : byp ? 0.35 : 1);
+        var S = L.sends[i], sx = S[0] - RX, sy = S[1] - RY, sname = T[0x33 + i] || '', on = feedback[110 + i] > 63, lv = level[i];
+        vtext(q, String(i + 1), sx + 6, sy, 14, 16, 10, 'left', false, 0.5);
+        vtext(q, sname ? sname.toUpperCase() : 'SEND ' + (i + 1), sx + 22, sy, S[2] - 80, 16, 12, 'left', true, on ? 1 : 0.35);
+        if (lv != null) {
+          var bx = sx + 22, by = sy + S[3] - 9, bw = S[2] - 96, segs = 24;
+          for (var s = 0; s < segs; s++) {
+            q.fillStyle = 'rgba(' + AMBER + ',' + (s / segs < lv ? (on ? 0.9 : 0.3) : 0.10) + ')';
+            q.fillRect(bx + bw * s / segs, by, bw / segs - 1.5, 5);
+          }
+          vtext(q, T[0x36 + i] || '', sx + S[2] - 70, sy + S[3] - 14, 68, 14, 9.5, 'right', false, on ? 0.8 : 0.35);
+        }
+        if (levelHeld[i]) { q.strokeStyle = 'rgba(' + AMBER + ',0.85)'; q.lineWidth = 1.2; rr(q, sx + 1, sy + 1, S[2] - 2, S[3] - 2, 2); q.stroke(); }
+      }
+    }
+    // a send's level: drag sideways on its window; the bar's length is the whole travel
+    [0, 1, 2].forEach(function (i) {
+      var S = L.sends[i], z = document.createElement('div'); z.className = 'zone';
+      z.style.left = (px + S[0] - 8) + 'px'; z.style.top = (py + S[1] - 8) + 'px'; z.style.width = (S[2] + 16) + 'px'; z.style.height = (S[3] + 16) + 'px';
+      stg.appendChild(z);
+      var id = null, lastX = 0;
+      z.addEventListener('pointerdown', function (e) {
+        e.preventDefault(); if (id !== null) return;
+        id = e.pointerId; lastX = e.clientX; try { z.setPointerCapture(id); } catch (x) {}
+        if (level[i] == null) level[i] = 0.75;
+        levelHeld[i] = true; dirty();
+      }, { passive: false });
+      z.addEventListener('pointermove', function (e) {
+        if (e.pointerId !== id) return;
+        var d = toPlate(e.clientX - lastX, 0); lastX = e.clientX;
+        level[i] = Math.max(0, Math.min(1, level[i] + d.x / (S[2] - 96)));
+        queue14(80 + i, Math.round(level[i] * 16383)); dirty();
+      });
+      function up(e) { if (e.pointerId !== id) return; id = null; levelHeld[i] = false; dirty(); }
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (t) { z.addEventListener(t, up); });
+    });
+
+    if (document.fonts && document.fonts.load) Promise.all([document.fonts.load('700 20px "RA Serif"'), document.fonts.load('400 20px "RA Serif"')]).then(dirty, dirty);
+    dirty();
+    return {
+      dirty: dirty,
+      shown: function () { dirty(); },
+      cal: fp.cal,
+      cc14: function (cc, v) {
+        fp.cc14(cc, v);
+        var n = v / 16383;
+        if (cc >= 72 && cc <= 75) heardN('f', cc - 72, n);
+        if (cc >= 76 && cc <= 79) heardN('g', cc - 76, n);
+        if (cc >= 80 && cc <= 82 && !levelHeld[cc - 80]) { level[cc - 80] = n; dirty(); }
+      },
+      cc: function (cc, v) {
+        if (cc >= 102 && cc <= 105) { band[cc - 102].on = v > 63; dirty(); }
+        if (cc >= 90 && cc <= 93) heardN('q', cc - 90, v / 127);
+        if (cc >= 107 && cc <= 112) dirty();
+        if (cc >= 85 && cc <= 88) { typeVal[cc - 85] = v; typeAt[cc - 85] = Date.now(); }
+      },
+      text: function (k, s) {
+        if (T[k] === s) return;
+        T[k] = s;
+        var b, now = Date.now();
+        // Cubase's text for a band's value: the truth. Kept with the number that came with it, so the Deck learns the scale.
+        // Cubase's text for a band's value is the truth: the band is drawn from it (unless a finger has it), and it teaches the scale
+        if (k >= 0x20 && k <= 0x23) { b = k - 0x20; var f = hzOf(s); if (f > 0) { heardVal('f', b, Math.log(f)); if (idle(b)) band[b].hz = f; } }
+        if (k >= 0x24 && k <= 0x27) { b = k - 0x24; var d = num(s); if (isFinite(d)) { heardVal('g', b, d); if (idle(b)) band[b].db = d; } }
+        if (k >= 0x28 && k <= 0x2B) { b = k - 0x28; var qq = num(s); if (qq > 0) { heardVal('q', b, Math.log(qq)); if (idle(b)) band[b].q = qq; } }
+        if (k >= 0x2C && k <= 0x2F) band[k - 0x2C].type = s;
+        dirty();
+      }
+    };
+  }
+
+  // ------------------------------------------------------------------ SLEEP: the screen saver
+  // The SLEEP key (or 15 minutes untouched while Cubase is stopped) turns the Deck black, with the maker's mark faint
+  // and moving. It also lets go of the keep-awake lock, so the iPad's own Auto-Lock can switch the screen fully off.
+  // Tap anywhere to wake (the tap does nothing else); Cubase starting to play or record wakes it too.
+  function goSleep() {
+    if (asleep) return;
+    asleep = true; releaseAll(); unlock();
+    saver.style.display = 'block';
+    requestAnimationFrame(function () { requestAnimationFrame(function () { saver.className = 'on'; }); });
+    moveMark(); markTimer = setInterval(moveMark, 30000);
+  }
+  function wakeUp() {
+    if (!asleep) return;
+    asleep = false; lastTouch = Date.now();
+    clearInterval(markTimer); mark.className = 'mark';
+    saver.className = '';
+    setTimeout(function () { if (!asleep) saver.style.display = 'none'; }, 800);
+    wake();
+  }
+  function moveMark() {   // fade out, move somewhere new, fade in
+    mark.className = 'mark';
+    setTimeout(function () {
+      if (!asleep) return;
+      var w = window.innerWidth, h = window.innerHeight, mw = mark.offsetWidth || 160, mh = mark.offsetHeight || 40;
+      mark.style.left = Math.round(40 + Math.random() * Math.max(0, w - mw - 80)) + 'px';
+      mark.style.top = Math.round(40 + Math.random() * Math.max(0, h - mh - 80)) + 'px';
+      mark.className = 'mark show';
+    }, 3000);
+  }
+  function saverCC(cc, v) { if (asleep && (cc === 23 || cc === 24) && v > 63) wakeUp(); }
+  // a tap on the black screen wakes the Deck and goes no further: it is taken on the way down and on the way up
+  ['pointerdown', 'pointerup', 'pointermove', 'pointercancel'].forEach(function (t) {
+    saver.addEventListener(t, function (e) { e.preventDefault(); e.stopPropagation(); if (t === 'pointerup' || t === 'pointercancel') wakeUp(); }, { passive: false });
+  });
+  document.addEventListener('pointerdown', function () { lastTouch = Date.now(); }, true);
+  setInterval(function () {
+    var playing = cubase && (feedback[23] > 63 || feedback[24] > 63);
+    if (!asleep && !playing && Date.now() - lastTouch > AUTO_SLEEP_MIN * 60000) goSleep();
+  }, 20000);
+
+  // keep the screen awake while the Deck is open (where the device allows it), except while it sleeps
+  var lock = null;
+  function wake() {
+    if (asleep) return;
+    try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { lock = l; }).catch(function () {}); } catch (e) {}
+  }
+  function unlock() { try { if (lock) lock.release(); } catch (e) {} lock = null; }
+  wake(); document.addEventListener('visibilitychange', function () { if (!document.hidden) wake(); });
+})();
+</script>
+</body>
+</html>

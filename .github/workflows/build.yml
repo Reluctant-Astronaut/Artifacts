@@ -54,6 +54,21 @@ jobs:
           (cd out && ditto -c -k --keepParent vst3 Artifacts-VST3.zip && ditto -c -k --keepParent au Artifacts-AU.zip)
           printf 'commit %s\n%s\n' "$(git rev-parse --short HEAD)" "$(date -u '+%Y-%m-%d %H:%M UTC')" > out/build-info.txt
 
+      - name: Package the Deck (the iPad remote for Cubase) - its own Node.js for Apple Silicon, and its MIDI module
+        run: |
+          set -e
+          NODEV=v22.23.5
+          cd deck/Deck-RA1/bridge
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          ls node_modules/@julusian/midi/prebuilds/midi-darwin-arm64
+          for i in 1 2 3; do curl -fsSL --retry 3 -o node.tgz "https://nodejs.org/dist/$NODEV/node-$NODEV-darwin-arm64.tar.gz" && break; sleep 10; done
+          tar -xzf node.tgz "node-$NODEV-darwin-arm64/bin/node"
+          mkdir -p runtime && mv "node-$NODEV-darwin-arm64/bin/node" runtime/node && rm -rf node.tgz "node-$NODEV-darwin-arm64"
+          chmod +x runtime/node ../*.command autostart.sh
+          cd "$GITHUB_WORKSPACE/deck"
+          ditto -c -k --keepParent Deck-RA1 "$GITHUB_WORKSPACE/out/Deck-RA1.zip"
+          cp "$GITHUB_WORKSPACE/tools/ArtifactsButton/press.sh" "$GITHUB_WORKSPACE/out/press.sh"
+
       - name: Build the Artifacts Button (the red one-press installer app)
         env:
           ARTIFACTS_REPO: ${{ github.repository }}
@@ -125,7 +140,8 @@ jobs:
           gh release delete latest-build --yes --cleanup-tag || true
           gh release create latest-build --target "$GITHUB_SHA" --title "Artifacts - latest build" \
             --notes "Built from $(git rev-parse --short HEAD). Press the Artifacts Button to install it, or use Artifacts-Mac-Installer.zip." \
-            out/Artifacts-VST3.zip out/Artifacts-AU.zip out/build-info.txt out/Artifacts-Mac-Installer.zip out/Artifacts-Button.zip out/Artifacts-for-Mac.zip
+            out/Artifacts-VST3.zip out/Artifacts-AU.zip out/build-info.txt out/Artifacts-Mac-Installer.zip out/Artifacts-Button.zip out/Artifacts-for-Mac.zip \
+            out/Deck-RA1.zip out/press.sh
 
   windows:
     runs-on: windows-latest
