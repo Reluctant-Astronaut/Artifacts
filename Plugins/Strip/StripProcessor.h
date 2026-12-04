@@ -98,6 +98,28 @@ private:
     // ---- drift ----
     analog::Wander dGain, dTone, dSpeed, dSat, dBias, dBalL, dBalR;
 
+    // ---- the Console's preamp (in the manner of a Neve 1073): stepped gain, its 18 dB/octave low cut, a class-A stage
+    // and its input transformer (the lows saturate first and bloom a little) ----
+    struct HPF3 { double b0=1,b1=0,b2=0,a1=0,a2=0, z1=0,z2=0, p=0, zp=0, xp=0;   // 2nd + 1st order: 18 dB/octave
+        void set (double hz, double rate)
+        {
+            const double w = juce::MathConstants<double>::twoPi * hz / rate, cw = std::cos (w), al = std::sin (w) / 2.0;   // (Q 1: the 3rd-order Butterworth's pair)
+            const double a0 = 1 + al; b0 = (1 + cw) / 2 / a0; b1 = -(1 + cw) / a0; b2 = b0; a1 = -2 * cw / a0; a2 = (1 - al) / a0;
+            p = std::exp (-w);
+        }
+        float process (float x)
+        {
+            const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y;
+            const double h = 0.5 * (1.0 + p) * (y - xp) + p * zp; xp = y; zp = h;   // (one-pole high-pass)
+            return (float) h;
+        }
+        void reset() { z1 = z2 = zp = xp = 0; } };
+    HPF3 preHP[2]; int preHpIdx = -1;
+    analog::OnePoleLP preIronLP[2], preTopLP[2];
+    analog::OnePoleHP preDC[2];
+    juce::SmoothedValue<float> sPreGain, sPreOn;
+    std::atomic<float> *pPreOn = nullptr, *pPreGain = nullptr, *pPreHpf = nullptr;
+
     // ---- glue (bus compressor) ----
     analog::OnePoleHP glueSC[2];
     float glueEnvDb = 0.0f, glueRms = 0.0f, glueRef = 0.004f, glueShort = 0.0f, glueMakeup = 0.0f;   // (glueRef: the material's own level, learned)

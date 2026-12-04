@@ -51,6 +51,9 @@ struct Rig
     }
     void norm (const String& id, float n01)
     {
+        // (the Console's "vdrive" is its preamp's gain, in dB, not a valve's drive: the valve scenarios leave it at 0 dB)
+        if (id == "vdrive" && static_cast<ArtifactsProcessor*> (p.get())->apvts.getParameter ("vdrive") != nullptr
+            && static_cast<ArtifactsProcessor*> (p.get())->apvts.getParameter ("vdrive")->getName (40) == "Preamp Gain") n01 = 0.5f;
         if (auto* rp = static_cast<ArtifactsProcessor*> (p.get())->apvts.getParameter (id))
             rp->setValueNotifyingHost (n01);
     }

@@ -3988,7 +3988,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
     if (mockVariant == 2)
     {
         Layout::colW = 104; Layout::sectionGap = 64; Layout::outColW = 160;
-        Layout::W = Layout::marginX * 2 + 2 * Layout::colW + 2 * Layout::outColW + Layout::sectionGap;
+        Layout::W = Layout::marginX * 2 + 150 + 2 * Layout::colW + 2 * Layout::outColW + 2 * Layout::sectionGap;   // Preamp | Desk | Output
     }
     else if (mockVariant == 3)
     {
@@ -4132,15 +4132,22 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
     }
     if (mockVariant == 2)
     {
-        for (auto* k : { hum, vDrive, bias, sag, vType, tone, vMix, speed, tSat, wow, flutter, wear, drift })
+        for (auto* k : { hum, bias, sag, tone, vMix, speed, tSat, wow, flutter, wear, drift })
         {
             k->slider.setVisible (false); k->readout.setVisible (false); k->printed = false;
         }
         speedDrum.setVisible (false);
-        valveLamp.setVisible (false); valveSwitch.setVisible (false);
         tapeLamp.setVisible (false); tapeSwitch.setVisible (false);
         glue->name = "Compression";
-        for (auto* k : { hum, vDrive, bias, sag, vType, tone, vMix, speed, tSat, wow, flutter, wear, drift }) k->marks.clear();
+        for (auto* k : { hum, bias, sag, tone, vMix, speed, tSat, wow, flutter, wear, drift }) k->marks.clear();
+        // the preamp, in the manner of a 1073: gain in 5 dB steps, and its low cut
+        vDrive->name = "Gain";
+        vDrive->slider.getProperties().set ("brass", false);
+        vDrive->slider.setTooltip ("Preamp gain, in 5 dB steps: how hard the preamp, the desk and the compressor are driven. Bring the Output down to match");
+        vType->name = "Low Cut"; vType->stepLabels = { "OFF", "50", "80", "160", "300" }; vType->steps = 5;
+        vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.3f, juce::MathConstants<float>::pi * 2.7f, true);
+        vType->slider.setTooltip ("The preamp's low cut: 18 dB per octave, at 50, 80, 160 or 300 Hz");
+        valveLamp.setTooltip ("Preamp in / out"); valveSwitch.setTooltip ("Preamp in / out");
         vuL.setEdgewise (true); vuR.setEdgewise (true);
         peakLamp.setRed (true); peakLamp.setTooltip ("Output peak");
         plateArea.addAndMakeVisible (peakLamp);
@@ -5515,6 +5522,8 @@ void ArtifactsEditor::layoutPanel()
     if (mockVariant == 2)
     {
         auto shift = [] (Knob& k, int dx, int dy) { k.slider.setBounds (k.slider.getBounds().translated (dx, dy)); k.readout.setBounds (k.readout.getBounds().translated (dx, dy)); };
+        const auto pre = addSection ("Preamp", 1, 150, &valveLamp, &valveSwitch);
+        placeKnob (*vDrive, 0, 0, pre, 150); placeKnob (*vType, 0, 1, pre, 150);
         const auto desk = addSection ("Desk", 2, colW, &consoleLamp, &consoleSwitch);
         placeKnob (*cDrive, 0, 0, desk); placeKnob (*iron, 1, 0, desk);
         placeKnob (*channel, 0, 1, desk); placeKnob (*glue, 1, 1, desk);

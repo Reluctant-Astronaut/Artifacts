@@ -271,6 +271,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout StripProcessor::createLayout
 
     if constexpr (isConsole)
     {
+        // the preamp, in the manner of a Neve 1073 (its controls use the editor's valve slots: valveon, vdrive, vtype)
+        addChoice ("valveon", "Preamp In", outIn, 1);
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "vdrive", 1 }, "Preamp Gain", NormalisableRange<float> (-20.0f, 20.0f, 5.0f), 0.0f,
+            AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0.5f ? "+" : "") + String (roundToInt (v)) + " dB"; })));
+        addChoice ("vtype", "Preamp Low Cut", { "Off", "50 Hz", "80 Hz", "160 Hz", "300 Hz" }, 0);
         addChoice ("consoleon", "Desk In", outIn, 1);
         addPct ("cdrive", "Drive", 0.30f);
         addChoice ("xfmr", "Transformer", { "Nickel", "Steel", "Iron" }, 1);
@@ -325,8 +330,18 @@ StripProcessor::StripProcessor()
     };
     pConsoleOn = get ("consoleon"); pConsoleDrive = get ("cdrive", 0.3f); pXfmr = get ("xfmr", 1.0f);
     pHum = get ("hum"); pChannel = get ("channel", 1.0f); pGlue = get ("glue"); pDrift = get ("drift");
-    pValveOn = get ("valveon"); pValveDrive = get ("vdrive", 0.3f); pBias = get ("bias", 0.5f); pSag = get ("sag", 0.3f);
-    pValveType = get ("vtype", 1.0f); pTone = get ("tone", 1.0f); pValveMix = get ("vmix", 1.0f);
+    if constexpr (isConsole)   // (the Console has no valve: its valve slots are the preamp's)
+    {
+        pPreOn = get ("valveon"); pPreGain = get ("vdrive"); pPreHpf = get ("vtype");
+        pValveOn = get ("valve-none"); pValveDrive = get ("valve-none-drive", 0.3f); pValveType = get ("valve-none-type", 1.0f);
+    }
+    else
+    {
+        pPreOn = get ("pre-none"); pPreGain = get ("pre-none-gain"); pPreHpf = get ("pre-none-hpf");
+        pValveOn = get ("valveon"); pValveDrive = get ("vdrive", 0.3f); pValveType = get ("vtype", 1.0f);
+    }
+    pBias = get ("bias", 0.5f); pSag = get ("sag", 0.3f);
+    pTone = get ("tone", 1.0f); pValveMix = get ("vmix", 1.0f);
     pTapeOn = get ("tapeon"); pSpeed = get ("speed", 1.0f); pTapeSat = get ("tsat", 0.35f);
     pWow = get ("wow"); pFlutter = get ("flutter"); pWear = get ("wear");
     pMix = get ("mix", 1.0f); pOutput = get ("output");
@@ -403,6 +418,10 @@ void StripProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         ironLP[c].setCutoff (150.0f * tol.ironFreq, osRate); ironLP[c].reset();
         transLP[c].setCutoff (60000.0f, osRate);      transLP[c].reset();
         valveDC[c].setCutoff (8.0f, osRate);          valveDC[c].reset();
+        preIronLP[c].setCutoff (140.0f, osRate);      preIronLP[c].reset();
+        preTopLP[c].setCutoff (38000.0f, osRate);     preTopLP[c].reset();   // (its transformers let the top go gently, past hearing)
+        preDC[c].setCutoff (4.0f, osRate);            preDC[c].reset();
+        preHP[c].reset();
         millerLP[c].setCutoff (60000.0f, osRate);     millerLP[c].reset();
         sagEnv[c].set (3.0f, 120.0f, osRate);         sagEnv[c].reset();
         glueSC[c].setCutoff (80.0f, fs);              glueSC[c].reset();
@@ -451,13 +470,17 @@ void StripProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
                                Init { &sValveMix, pValveMix, 0.05 }, Init { &sTone, pTone, 0.05 }, Init { &sTapeSat, pTapeSat, 0.05 },
                                Init { &sWow, pWow, 0.2 }, Init { &sFlutter, pFlutter, 0.2 },
                                Init { &sWear, pWear, 0.1 }, Init { &sMix, pMix, 0.03 },
-                               Init { &sConsoleOn, pConsoleOn, 0.03 }, Init { &sValveOn, pValveOn, 0.03 }, Init { &sTapeOn, pTapeOn, 0.03 } })
+                               Init { &sConsoleOn, pConsoleOn, 0.03 }, Init { &sValveOn, pValveOn, 0.03 }, Init { &sTapeOn, pTapeOn, 0.03 },
+                               Init { &sPreOn, pPreOn, 0.03 } })
     {
         s->reset (sr, secs);
         s->setCurrentAndTargetValue (p->load());
     }
     sOut.reset (sr, 0.03);
     sOut.setCurrentAndTargetValue (dbToGain (pOutput->load()));
+    sPreGain.reset (sr, 0.03);
+    sPreGain.setCurrentAndTargetValue (dbToGain (pPreGain->load()));
+    preHpIdx = -1;
 }
 
 //==============================================================================
@@ -522,6 +545,8 @@ void StripProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     sMix.setTargetValue (pMix->load());
     sOut.setTargetValue (dbToGain (pOutput->load()));
     sConsoleOn.setTargetValue (pConsoleOn->load() > 0.5f ? 1.0f : 0.0f);
+    sPreOn.setTargetValue (pPreOn->load() > 0.5f ? 1.0f : 0.0f);
+    sPreGain.setTargetValue (dbToGain (pPreGain->load()));
     sValveOn.setTargetValue (pValveOn->load() > 0.5f ? 1.0f : 0.0f);
     sTapeOn.setTargetValue (pTapeOn->load() > 0.5f ? 1.0f : 0.0f);
 
@@ -589,6 +614,35 @@ void StripProcessor::processChunk (float* L, float* R, int n)
         dryDelay.pushSample (1, R[i]);
         dL[i] = dryDelay.popSample (0, (float) totalLatency);
         dR[i] = dryDelay.popSample (1, (float) totalLatency);
+    }
+
+    // ================= 0. The preamp's gain and low cut (base rate); the glue learns the material's level before it, so
+    // the preamp's gain drives the compressor harder, as on the desk =================
+    {
+        const int hp = isConsole ? juce::jlimit (0, 4, juce::roundToInt (pPreHpf->load())) : 0;
+        if (hp != preHpIdx)
+        {
+            preHpIdx = hp;
+            static constexpr double hz[] = { 0.0, 50.0, 80.0, 160.0, 300.0 };
+            if (hp > 0) for (auto& f : preHP) { f.set (hz[hp], sr); }
+        }
+        const float refC = 1.0f - std::exp (-1.0f / (6.0f * fs)), shortC = 1.0f - std::exp (-1.0f / (0.05f * fs));
+        for (int i = 0; i < n; ++i)
+        {
+            const float e2 = 0.5f * (L[i] * L[i] + R[i] * R[i]);
+            glueShort += shortC * (e2 - glueShort);
+            if (glueShort > 1.0e-6f && glueShort > glueRef * 0.05f) glueRef += refC * (glueShort - glueRef);   // (pauses do not count)
+            if constexpr (isConsole)
+            {
+                const float on = sPreOn.getNextValue(), g = sPreGain.getNextValue();
+                if (on > 0.0f)
+                {
+                    float l = L[i] * g, r = R[i] * g;
+                    if (preHpIdx > 0) { l = preHP[0].process (l); r = preHP[1].process (r); }
+                    L[i] += on * (l - L[i]); R[i] += on * (r - R[i]);
+                }
+            }
+        }
     }
 
     // ================= 1. Console input (base rate): tolerances, hum =================
@@ -676,6 +730,8 @@ void StripProcessor::processChunk (float* L, float* R, int n)
     const Ramp tgR   = ends ([&] (float t) { return tapeGain (tSat.at (t)) * satDrift; });
     const Ramp tcR   = ends ([&] (float t) { return CompTables::lookup (tables.tape, tSat.at (t)); });
     const bool runC = onC.a > 0.0f || onC.b > 0.0f;   // sections that are switched off are skipped
+    const float preOnNow = isConsole ? sPreOn.getCurrentValue() : 0.0f;
+    const bool runP = preOnNow > 0.0f;
     const bool runV = onV.a > 0.0f || onV.b > 0.0f;
     const bool runT = onT.a > 0.0f || onT.b > 0.0f;
 
@@ -713,6 +769,21 @@ void StripProcessor::processChunk (float* L, float* R, int n)
         {
             float* buf = c == 0 ? uL : uR;
             float x = buf[j];
+
+            // ---- the preamp: a class-A stage (clean at ordinary levels, about 0.5 % at -6 dBFS, mostly 2nd harmonic;
+            // driven, it thickens and then rounds off, as a 1073 does past +20 dBu) and its input transformer (the lows run
+            // out first and bloom a little, about half a dB) ----
+            if (runP)
+            {
+                constexpr float head = 2.5f;   // (full scale is about +18 dBu; the stage rounds off around +26)
+                const float v = x / head;
+                float y = head * fastTanh (v + 0.05f * v * v);
+                y = preDC[c].process (y);
+                const float lo = preIronLP[c].process (y);
+                y += 0.6f * (fastTanh (lo * 1.6f) / 1.6f - lo) + 0.06f * lo;
+                y = preTopLP[c].process (y);
+                x += preOnNow * (y - x);
+            }
 
             // ---- console line amp, then its output transformer ----
             if (runC)
@@ -780,7 +851,6 @@ void StripProcessor::processChunk (float* L, float* R, int n)
     };
     const float glueAtt = 1.0f - std::exp (-1.0f / (0.008f * fs)), glueRel = 1.0f - std::exp (-1.0f / (0.200f * fs));
     const float glueAvg = 1.0f - std::exp (-1.0f / (0.006f * fs));   // RMS detector: averages over a few cycles
-    const float refC = 1.0f - std::exp (-1.0f / (6.0f * fs)), shortC = 1.0f - std::exp (-1.0f / (0.05f * fs));
     const float makeC = 1.0f - std::exp (-1.0f / (2.0f * fs));
     const float driftG = dbToGain (driftGainDb);
 
@@ -807,8 +877,6 @@ void StripProcessor::processChunk (float* L, float* R, int n)
             const float bl = glueSC[0].process (l), br = glueSC[1].process (r);
             const float e2 = 0.5f * (bl * bl + br * br);
             glueRms += glueAvg * (e2 - glueRms);   // average level, so the gain doesn't ripple with the waveform
-            glueShort += shortC * (e2 - glueShort);
-            if (glueShort > 1.0e-6f && glueShort > glueRef * 0.05f) glueRef += refC * (glueShort - glueRef);   // (pauses do not count)
             const float levelDb = 10.0f * std::log10 (glueRms + 1e-10f);
             const float target = glueGr (levelDb);
             glueEnvDb += (target < glueEnvDb ? glueAtt : glueRel) * (target - glueEnvDb);
@@ -824,10 +892,7 @@ void StripProcessor::processChunk (float* L, float* R, int n)
         {
             glueEnvDb = 0.0f;   // off: start fresh next time it's turned up
             glueRms = 0.0f; glueMakeup = 0.0f;
-            // (but it keeps learning the material's level, so it is ready the moment it is turned up)
-            const float bl = glueSC[0].process (l), br = glueSC[1].process (r), e2 = 0.5f * (bl * bl + br * br);
-            glueShort += shortC * (e2 - glueShort);
-            if (glueShort > 1.0e-6f && glueShort > glueRef * 0.05f) glueRef += refC * (glueShort - glueRef);
+            // (it keeps learning the material's level all the while, before the preamp, so it is ready when turned up)
         }
 
         // ---- drift, DC, mix, output ----
