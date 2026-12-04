@@ -440,7 +440,7 @@ void StripProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     wowPh1 = wowPh2 = flutPh1 = flutPh2 = humPhase = 0.0;
     glueEnvDb = 0.0f;
-    glueRms = 0.0f;
+    glueRms = 0.0f; glueRef = 0.004f; glueShort = 0.0f; glueMakeup = 0.0f;
     heatAcc = 0.0f;
 
 
@@ -763,8 +763,13 @@ void StripProcessor::processChunk (float* L, float* R, int n)
     const float* cR = chunkBuf.getReadPointer (1);
 
     // ================= 3. Tape transport and playback, glue, output (base rate) =================
+    // the glue: a bus compressor. Its threshold sits relative to the material's own level (learned over seconds while it
+    // plays), so the knob means the same on a quiet track as on a loud mix: at half, a dB or two on the louder moments;
+    // fully up, several dB and a ratio of 4:1. What it takes on average is given back slowly (make-up that follows it),
+    // so it never boosts a quiet passage and the level stays put as it works.
     const float glueAmt = glue.b;
-    const float thr = -12.0f - 12.0f * glueAmt, ratio = 1.0f + 2.0f * glueAmt, knee = 10.0f;
+    const float refDb = 10.0f * std::log10 (glueRef + 1.0e-10f);
+    const float thr = refDb + 7.0f - 15.0f * glueAmt, ratio = 1.5f + 2.5f * glueAmt, knee = 8.0f;
     auto glueGr = [=] (float levelDb)
     {
         const float over = levelDb - thr;
@@ -773,9 +778,10 @@ void StripProcessor::processChunk (float* L, float* R, int n)
         if (2.0f * std::abs (over) <= knee) return slope * (over + knee * 0.5f) * (over + knee * 0.5f) / (2.0f * knee);
         return slope * over;
     };
-    const float makeup = -glueGr (-18.0f);
-    const float glueAtt = 1.0f - std::exp (-1.0f / (0.010f * fs)), glueRel = 1.0f - std::exp (-1.0f / (0.250f * fs));
-    const float glueAvg = 1.0f - std::exp (-1.0f / (0.012f * fs));   // RMS detector: averages over a few cycles
+    const float glueAtt = 1.0f - std::exp (-1.0f / (0.008f * fs)), glueRel = 1.0f - std::exp (-1.0f / (0.200f * fs));
+    const float glueAvg = 1.0f - std::exp (-1.0f / (0.006f * fs));   // RMS detector: averages over a few cycles
+    const float refC = 1.0f - std::exp (-1.0f / (6.0f * fs)), shortC = 1.0f - std::exp (-1.0f / (0.05f * fs));
+    const float makeC = 1.0f - std::exp (-1.0f / (2.0f * fs));
     const float driftG = dbToGain (driftGainDb);
 
     for (int i = 0; i < n; ++i)
@@ -799,21 +805,29 @@ void StripProcessor::processChunk (float* L, float* R, int n)
         if (glue.a > 0.0005f || glue.b > 0.0005f)
         {
             const float bl = glueSC[0].process (l), br = glueSC[1].process (r);
-            glueRms += glueAvg * (0.5f * (bl * bl + br * br) - glueRms);   // average level, so the gain doesn't ripple with the waveform
+            const float e2 = 0.5f * (bl * bl + br * br);
+            glueRms += glueAvg * (e2 - glueRms);   // average level, so the gain doesn't ripple with the waveform
+            glueShort += shortC * (e2 - glueShort);
+            if (glueShort > 1.0e-6f && glueShort > glueRef * 0.05f) glueRef += refC * (glueShort - glueRef);   // (pauses do not count)
             const float levelDb = 10.0f * std::log10 (glueRms + 1e-10f);
             const float target = glueGr (levelDb);
             glueEnvDb += (target < glueEnvDb ? glueAtt : glueRel) * (target - glueEnvDb);
+            if (glueShort > 1.0e-6f) glueMakeup += makeC * (-glueEnvDb * 0.9f - glueMakeup);   // (given back as it is taken, on average)
             const float b = onC.at (t);
             if (b > 0.0f)
             {
-                const float g = dbToGain (b * (glueEnvDb + makeup));
+                const float g = dbToGain (b * (glueEnvDb + glueMakeup));
                 l *= g; r *= g;
             }
         }
         else
         {
             glueEnvDb = 0.0f;   // off: start fresh next time it's turned up
-            glueRms = 0.0f;
+            glueRms = 0.0f; glueMakeup = 0.0f;
+            // (but it keeps learning the material's level, so it is ready the moment it is turned up)
+            const float bl = glueSC[0].process (l), br = glueSC[1].process (r), e2 = 0.5f * (bl * bl + br * br);
+            glueShort += shortC * (e2 - glueShort);
+            if (glueShort > 1.0e-6f && glueShort > glueRef * 0.05f) glueRef += refC * (glueShort - glueRef);
         }
 
         // ---- drift, DC, mix, output ----

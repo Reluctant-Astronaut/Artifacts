@@ -27,7 +27,7 @@ AudioProcessorValueTreeState::ParameterLayout MettaProcessor::createLayout()
     flt ("sag", "S Frequency", NormalisableRange<float> (3000.0f, 12000.0f, 1.0f, 0.5f), 6000.0f, hz);   // (where the test vocal's S's sit; Learn finds any voice's)
     flt ("bias", "De-ess Range", NormalisableRange<float> (0.0f, 12.0f, 0.1f), 6.0f,
          AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; }));
-    choice ("vtype", "Source", { "Voice", "Guitar", "Strings", "Reed" }, 0);
+    choice ("vtype", "Source", { "Voice", "Guitar", "Strings", "Reed", "Bus" }, 0);
     choice ("tapeon", "Learn", { "Off", "On" }, 0);
     choice ("noiseon", "Delta", { "Off", "On" }, 0);
     flt ("mix", "Mix", NormalisableRange<float> (0.0f, 1.0f, 0.001f), 1.0f, pct);
@@ -41,9 +41,12 @@ AudioProcessorValueTreeState::ParameterLayout MettaProcessor::createLayout()
 MettaProcessor::LoveSettings MettaProcessor::loveCurve (float love, int source)
 {
     love = jlimit (0.0f, 1.0f, love);
-    const float sharpBase[] = { 0.70f, 0.60f, 0.80f, 0.75f }, deessBase[] = { 0.0f, 0.0f, 0.0f, 0.0f };
-    const int s = jlimit (0, 3, source);
-    return { jlimit (0.0f, 1.0f, sharpBase[s] - 0.35f * love), 0.35f + 0.35f * love, jlimit (0.0f, 1.0f, deessBase[s] + (s == 0 ? 0.26f : 0.13f) * love) };
+    // (Bus: a whole mix - broad and slow, and the de-esser left to you)
+    const float sharpBase[] = { 0.70f, 0.60f, 0.80f, 0.75f, 0.40f }, deessBase[] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    const float deessSlope[] = { 0.26f, 0.13f, 0.13f, 0.13f, 0.0f };
+    const int s = jlimit (0, 4, source);
+    const float speed = s == 4 ? 0.2f + 0.2f * love : 0.35f + 0.35f * love;
+    return { jlimit (0.0f, 1.0f, sharpBase[s] - (s == 4 ? 0.2f : 0.35f) * love), speed, jlimit (0.0f, 1.0f, deessBase[s] + deessSlope[s] * love) };
 }
 
 MettaProcessor::MettaProcessor()
@@ -136,6 +139,8 @@ float MettaProcessor::tolerance (float hz, int source) const
         case 1:  return bump (150.0f, 2.5f, 1.2f) + bump (2600.0f, -1.5f, 0.7f) + bump (7000.0f, 1.0f, 0.8f);
         case 2:  return bump (450.0f, 2.0f, 1.0f) + bump (3200.0f, -2.0f, 0.6f) + bump (1200.0f, -0.5f, 0.5f);
         case 3:  return bump (1500.0f, -2.0f, 0.6f) + bump (6500.0f, -1.0f, 0.6f) + bump (300.0f, 1.5f, 1.0f);
+        // a mix: its kick, bass and the voices' bodies are its own; harshness lives in 2-5 kHz
+        case 4:  return bump (90.0f, 4.0f, 1.5f) + bump (400.0f, 2.0f, 1.2f) + bump (3500.0f, -1.0f, 0.8f) + bump (12000.0f, 1.5f, 0.8f) + 1.0f;
         default: return bump (350.0f, 2.0f, 1.2f) + bump (3200.0f, -2.0f, 0.8f) + bump (11000.0f, 1.0f, 0.8f);
     }
 }
@@ -221,7 +226,7 @@ void MettaProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer&)
     }
     for (int c = 0; c < 2; ++c) { meterIn[c].store (mIn[c] / (float) jmax (1, n)); meterOut[c].store (mOut[c] / (float) jmax (1, n)); }
     peakOut.store (peak);
-    grDb.store (heardNow + 0.5f * deessNow);   // (Love's glow: what is heard taken away)
+    grDb.store (heardNow + 0.3f * deessNow);   // (Love's glow: how deep it works on the harshness, and a little of the de-esser)
 }
 
 void MettaProcessor::processFrame()
@@ -231,7 +236,7 @@ void MettaProcessor::processFrame()
     const float love = P ("drift"), sharp = P ("glue"), speed = P ("wow");
     const float lowHz = jmin (P ("cdrive"), P ("hum")), highHz = jmax (P ("cdrive"), P ("hum"));
     const float essHz = P ("sag");
-    const int source = jlimit (0, 3, roundToInt (P ("vtype")));
+    const int source = jlimit (0, 4, roundToInt (P ("vtype")));
     const float frameT = (float) hop / (float) sr;
     auto coef = [frameT] (float tau) { return 1.0f - std::exp (-frameT / jmax (1.0e-4f, tau)); };
 
@@ -257,6 +262,7 @@ void MettaProcessor::processFrame()
         d += (S[(size_t) k] > d ? 0.7f : 0.35f) * (S[(size_t) k] - d);
     }
     const bool sounding = 10.0 * std::log10 (frameEnergy + 1.0e-12) > -70.0;
+    quietFrames = sounding ? 0 : quietFrames + 1;
 
     // 2. a voice or an instrument is a row of harmonics with gaps between them: what is heard as its tone is the line
     // over the tops of the harmonics (its envelope), so that is what is compared - every harmonic is not a ring.
@@ -333,7 +339,7 @@ void MettaProcessor::processFrame()
             {
                 float r = env[(size_t) k] - shapeDb[(size_t) k] - tolerance (f, source);
                 if (useLearned) r -= 0.8f * jmax (0.0f, learned[(size_t) bandOf[(size_t) k]]);
-                target = inFocus * jmin (cap, jmax (0.0f, r - thr) * depth);
+                target = inFocus * jmin (cap, jmax (0.0f, r - thr) * depth) * (source == 4 ? 0.6f : 1.0f);   // (a mix: gentler still)
             }
         }
         cutDb[(size_t) k] = target;
@@ -352,7 +358,7 @@ void MettaProcessor::processFrame()
         auto& c = cutSm[(size_t) k];
         c += (cutDb[(size_t) k] > c ? atk : rel) * (cutDb[(size_t) k] - c);
         if (binHz[(size_t) k] > 150.0f) deepest = jmax (deepest, c);
-        if (binHz[(size_t) k] > lowHz && binHz[(size_t) k] < highHz)   // (how much of what is heard in the focus is taken)
+        if (c > 0.15f && binHz[(size_t) k] > lowHz && binHz[(size_t) k] < highHz)   // (how deep it is working, where it works)
         { const double pw = std::pow (10.0, env[(size_t) k] * 0.1); wSum += pw; wCut += pw * c; }
     }
     smoothNow += (deepest > smoothNow ? 0.5f : coef (0.25f)) * (deepest - smoothNow);
@@ -416,7 +422,8 @@ void MettaProcessor::processFrame()
                 const float lf = std::log2 (f);
                 v.cut[(size_t) i] = at (cutSm) + jlimit (0.0f, 1.0f, (lf - essLo) / (essHi - essLo)) * deessNow;
             }
-            v.smoothDb = smoothNow; v.deessDb = deessNow; v.learning = learning; v.learned = useLearned; v.live = true;
+            v.smoothDb = smoothNow; v.deessDb = deessNow; v.learning = learning; v.learned = useLearned;
+            v.live = (float) quietFrames * frameT < 0.3f;   // (silence for a moment: the chart lies still)
             viewFresh = true;
         }
     }

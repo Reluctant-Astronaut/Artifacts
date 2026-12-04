@@ -119,7 +119,7 @@ public:
     std::vector<float> spectrum, shape, cut, ess;   // dB, on a log frequency axis 20 Hz .. 20 kHz (mock-up: drawn from a model)
     float lowHz = 250.0f, highHz = 14000.0f, essHz = 6500.0f;
     juce::String source { "VOICE" }, status;
-    bool learning = false, delta = false, learned = false;
+    bool learning = false, delta = false, learned = false, quiet = false;
     bool demo = juce::SystemStats::getEnvironmentVariable ("METTA_DEMO", "").isNotEmpty();   // (mock-ups: a drawn voice)
     // the focus is marked on the chart with the mouse, like Cubase's locators: drag across it to mark a new range, drag
     // either edge (or its flag) to move it, drag inside it to slide it; double-click for the whole range again
@@ -359,9 +359,12 @@ private:
     struct ClickArea : juce::Component, juce::SettableTooltipClient
     {
         std::function<void()> onClick;
-        void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
+        bool rightOnly = false;   // (a section's open space: only a right-click opens its menu)
+        void mouseDown (const juce::MouseEvent& e) override { if ((! rightOnly || e.mods.isPopupMenu()) && onClick) onClick(); }
     };
     ClickArea eqPresetHit;   // Duality's EQ page: the section's name opens the presets
+    ClickArea plateMenuHit, plateAreaHit;   // Duality's EMT-140: its name, or a right-click in it, opens its presets
+    void showPlateMenu();
     void choosePreset();               // Duality: the section's name opens the current effect's presets
     void showWordMenu (int index);     // Duality: a right-click on a word (copy, paste, clear its effects)
     DrumWindow dTime { juce::StringArray { "375 MS" } }, dDiv { juce::StringArray { "1/8" } }, dFeel { juce::StringArray { "DOTTED" } },

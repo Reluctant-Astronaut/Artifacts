@@ -49,11 +49,11 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "pdamp", 2 }, "Plate Damping", unit, 0.35f, pct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "ppre", 2 }, "Plate Pre-delay", skewed (0.0f, 250.0f, 40.0f), 20.0f,
         AudioParameterFloatAttributes().withLabel ("ms").withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "plowcut", 2 }, "Plate Low Cut", skewed (20.0f, 1000.0f, 150.0f), 60.0f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "plowcut", 2 }, "Plate Low Cut", skewed (20.0f, 1000.0f, 150.0f), 150.0f,
         AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction (hzText)));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "phighcut", 2 }, "Plate High Cut", skewed (2000.0f, 20000.0f, 8000.0f), 12000.0f,
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "phighcut", 2 }, "Plate High Cut", skewed (2000.0f, 20000.0f, 8000.0f), 11000.0f,
         AudioParameterFloatAttributes().withLabel ("Hz").withStringFromValueFunction (hzText)));
-    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "pduck", 2 }, "Plate Duck", unit, 0.0f, pct));
+    p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "pduck", 2 }, "Plate Duck", unit, 0.25f, pct));   // (a vocal plate: clear of the voice)
 
     // The point between the two
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "perspective", 1 }, "Perspective", StringArray { "Object", "Kensho", "Subject" }, 1));
@@ -72,7 +72,7 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "enote", 1 }, "Echo Note", notes, 5));
     }
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "efb", 1 }, "Echo Feedback", NormalisableRange<float> (0.0f, 0.95f, 0.001f), 0.35f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Wide", "Bounce", "Scatter", "Centre Out" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "etone", 1 }, "Echo Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), -0.3f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eamt", 1 }, "Echo Amount", unit, 0.5f, pct));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "tfreeze", 1 }, "Space Freeze", StringArray { "Off", "On" }, 0));
@@ -133,6 +133,19 @@ DualityProcessor::DualityProcessor()
                                m.fromFirstOccurrenceOf (":", false, false).getIntValue() });
     }
     if (! testMarks.empty()) testGates = 0;
+    // your default for the EMT-140 (set from its menu), if you made one: every new Duality starts with it (a project
+    // that is opened brings back its own afterwards)
+    if (testGates < 0)
+        if (auto x = parseXML (File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Reluctant Astronaut")
+                                   .getChildFile ("Duality").getChildFile ("Duality presets.xml")))
+            for (auto* e : x->getChildWithTagNameIterator ("Default"))
+                if (e->getIntAttribute ("effect", -1) == 10)
+                {
+                    static const char* const ids[] = { "pdecay", "pdamp", "ppre", "plowcut", "phighcut", "pduck", "width" };
+                    const auto v = StringArray::fromTokens (e->getStringAttribute ("values"), " ", "");
+                    for (int i = 0; i < 7 && i < v.size(); ++i)
+                        if (auto* prm = apvts.getParameter (ids[i])) prm->setValueNotifyingHost (prm->convertTo0to1 (v[i].getFloatValue()));
+                }
     pointParamsAt (own);
 }
 
@@ -455,6 +468,18 @@ void DualityProcessor::wordSends (AudioBuffer<float>& dry, int n)
         }
     }
     for (auto& v : throwVoices) if (v.used) gate (v.send, v.env, rel);
+    // (where each echo's word begins in this block, for the patterns: they count the repeats from there)
+    for (auto& v : echoVoices)
+        if (v.used)
+        {
+            v.onsetAt = -1;
+            for (int i = 0; i < n; ++i)
+            {
+                const float g = v.send[(size_t) i];
+                if (g > 0.5f && v.echo.prevGate <= 0.5f && v.onsetAt < 0) v.onsetAt = i;
+                v.echo.prevGate = g;
+            }
+        }
     for (auto& v : echoVoices)  if (v.used) gate (v.send, v.env, rel);
     // a double lets go of its word slowly (Fade): it fades as a second singer would, not cut where the word ends
     for (auto& v : doubleVoices)
@@ -474,7 +499,7 @@ void DualityProcessor::wordSends (AudioBuffer<float>& dry, int n)
             const float amt = jlimit (0.0f, 1.0f, st[4]);
             if ((int) v.outL.size() < n) { v.outL.resize ((size_t) n); v.outR.resize ((size_t) n); }
             std::fill (v.outL.begin(), v.outL.begin() + n, 0.0f); std::fill (v.outR.begin(), v.outR.begin() + n, 0.0f);
-            v.dbl.process (v.send.data(), v.outL.data(), v.outR.data(), n, st[0], st[1], st[2] > 0.5f, st[3], 1.2f * amt * amt);
+            v.dbl.process (v.send.data(), v.outL.data(), v.outR.data(), n, st[0], st[1], st[2] > 0.5f, st[3], 1.6f * std::pow (amt, 1.3f));
             if (v.eqOn) v.weq.set (v.eqSet, fxSampleRate);
             for (int i = 0; i < n; ++i)
             {
@@ -561,7 +586,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         const float lc = coef (jmin ((float) rate * 0.45f, 12000.0f)), hc = coef (120.0f);
         // Amount: on a curve (half way = a quarter of the level), so the useful settings get most of the knob
         const float amtBloom = jlimit (0.0f, 1.0f, st[5]);
-        const float g = amtBloom * amtBloom * 1.0f;
+        const float g = 2.2f * std::pow (amtBloom, 1.3f);   // (louder than it was: half way is clearly heard)
         if (v.eqOn) v.weq.set (v.eqSet, rate);
         for (int i = 0; i < n; ++i)
         {
@@ -580,10 +605,14 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         }
     }
 
-    // Echo: a delay in note values of the song's tempo (Sync) or in ms, in one of three characters:
-    //   Tape      - each repeat darker and rounder (saturating), wow and flutter, it bends when its time moves
-    //   Ping-Pong - the repeats cross from side to side, one side bright and one dark (so on a mono track too they
-    //               alternate, in colour)
+    // Echo: a delay in note values of the song's tempo (Sync) or in ms, in one of these characters:
+    //   Tape       - each repeat darker and rounder (saturating), wow and flutter, it bends when its time moves
+    //   Ping-Pong  - the repeats cross from side to side, one side bright and one dark (so on a mono track too they
+    //                alternate, in colour)
+    //   Wide       - far left, far right, then narrowing towards the middle
+    //   Bounce     - a ball bouncing: side to side, each repeat a little sooner than the last, coming to rest
+    //   Scatter    - each repeat somewhere else, never twice on the same side
+    //   Centre out - the first in the middle, then opening out to the sides
     // Tone tilts every repeat darker or brighter on top. Ducked under the voice: the repeats speak in its gaps.
     const double bpm = jlimit (20.0, 400.0, blockPos.getBpm().orFallback (120.0));
     const float echoDuck = Decibels::decibelsToGain (-7.0f);
@@ -593,7 +622,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         auto& echo = v.echo;
         const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
         if (v.eqOn) v.weq.set (v.eqSet, rate);
-        const int type = jlimit (0, 1, roundToInt (st[4]));   // (a word set to the old third type plays as Ping-Pong)
+        const int type = jlimit (0, 5, roundToInt (st[4]));
         const bool tape = type == 0;
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
         const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
@@ -610,7 +639,7 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         const float flutInc = (float) (MathConstants<double>::twoPi * 6.3 / rate), flutDepth = (float) (0.00009 * rate);
         const int size = (int) echo.l.size();
         auto wrap = [] (float& ph, float inc) { ph += inc; if (ph > MathConstants<float>::twoPi) ph -= MathConstants<float>::twoPi; };
-        const float level = (tape ? 1.4f : 1.1f) * amt * amt;   // (Amount on a curve, as the Bloom's)
+        const float level = (tape ? 2.6f : 2.4f) * std::pow (amt, 1.3f);   // (Amount on a gentle curve: half way is clearly heard)
         for (int i = 0; i < n; ++i)
         {
             echo.time += glide * (target - echo.time);
@@ -634,6 +663,59 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
                 x = std::tanh (1.54f * echo.inLp[1]) / 1.54f;
                 echo.l[(size_t) echo.w] = x + fb * f[0]; echo.r[(size_t) echo.w] = x + fb * f[1];
                 outL = f[0]; outR = f[1];
+            }
+            else if (type >= 2)   // the patterns: the repeats placed one by one across the stereo field
+            {
+                if (i == v.onsetAt) { echo.age = 0.0; echo.seed = echo.seed * 1664525u + 1013904223u; }
+                const double T = jmax (16.0, (double) echo.time);
+                const int k = (int) std::floor (echo.age / T);   // which repeat is sounding now (1: the first)
+                float mono;
+                if (type == 3)   // Bounce: a ball bouncing - each repeat a little sooner than the last, from side to side
+                {
+                    echo.l[(size_t) echo.w] = x;
+                    mono = 0.0f; outL = outR = 0.0f;
+                    double at = 0.0, step = T, gk = 1.0;
+                    for (int t = 1; t <= 16; ++t)
+                    {
+                        at += step; step *= 0.8; if (t > 1) gk *= fb * 0.85;   // (the bounces come closer: they die a little faster)
+                        if (at > (double) size - 24.0 || gk < 0.003) break;
+                        const float y = echo.read (echo.l, (float) at) * (float) gk;
+                        const float pan = (t & 1) ? -0.85f : 0.85f;
+                        outL += y * std::sqrt (0.5f * (1.0f - pan)); outR += y * std::sqrt (0.5f * (1.0f + pan));
+                    }
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        float& o = c == 0 ? outL : outR;
+                        echo.lp[c] += lc * (o - echo.lp[c]); echo.hp[c] += hc * (echo.lp[c] - echo.hp[c]);
+                        o = (echo.lp[c] - echo.hp[c]) * 0.7f;
+                    }
+                }
+                else
+                {
+                    // one loop; where each repeat sits is chosen as it comes round
+                    const float y = echo.read (echo.l, d);
+                    echo.lp[0] += lc * (y - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
+                    mono = echo.lp[0] - echo.hp[0];
+                    echo.l[(size_t) echo.w] = x + fb * mono;
+                    float pan = 0.0f;
+                    const int kk = jmax (1, k);
+                    if (type == 2)        // Wide: far left, far right, then narrowing towards the middle
+                        pan = ((kk & 1) ? -1.0f : 1.0f) * jmax (0.25f, 1.0f - 0.12f * (float) (kk - 1));
+                    else if (type == 4)   // Scatter: anywhere, never twice on the same side
+                    {
+                        juce::uint32 h = echo.seed ^ ((juce::uint32) kk * 2654435761u); h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+                        pan = ((kk & 1) ? -1.0f : 1.0f) * (0.3f + 0.7f * (float) (h & 0xffff) / 65535.0f);
+                    }
+                    else                  // Centre out: the first in the middle, then opening out to the sides
+                        pan = kk == 1 ? 0.0f : ((kk & 1) ? -1.0f : 1.0f) * jmin (0.8f, 0.27f * (float) (kk - 1));
+                    // (no clicks: the pan moves in about 25 ms - a repeat glides to its place, it does not jump; and before the first repeat of a new word comes round, what is
+                    // still ringing from the voice's last word stays where it was)
+                    if (k >= 1) echo.panNow += (1.0f - std::exp (-1.0f / (0.025f * (float) rate))) * (pan - echo.panNow);
+                    outL = mono * std::sqrt (0.5f * (1.0f - echo.panNow)) * 0.7f;   // (one loop carries every repeat: a little lower than Ping-Pong's two)
+                    outR = mono * std::sqrt (0.5f * (1.0f + echo.panNow)) * 0.7f;
+                }
+                juce::ignoreUnused (mono);
+                echo.age += 1.0;
             }
             else   // Ping-Pong
             {

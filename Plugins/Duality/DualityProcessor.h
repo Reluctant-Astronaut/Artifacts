@@ -129,10 +129,13 @@ private:
         float time = 0;             // samples, glides to the target (a tape echo bends as its time moves)
         float lp[2] {}, hp[2] {}, inLp[2] {}, wow = 0, flutter = 0, chorus = 0;
         bool side = false;   // (Ping-Pong: which side the next repeat comes from)
+        // the patterns (Wide, Bounce, Scatter, Centre out): how long since the word began (samples), the pan now
+        double age = 1.0e12; float panNow = 0.0f, prevGate = 0.0f; juce::uint32 seed = 1;
         void prepare (int maxSamples)
         {
             l.assign ((size_t) maxSamples, 0.0f); r.assign ((size_t) maxSamples, 0.0f); w = 0; time = 0;
             lp[0] = lp[1] = hp[0] = hp[1] = inLp[0] = inLp[1] = 0;
+            age = 1.0e12; panNow = 0.0f; prevGate = 0.0f;
         }
         float read (const std::vector<float>& b, float d) const;
     };
@@ -155,6 +158,7 @@ private:
         float env = 0;
         std::array<float, 8> set {};
         bool used = false;
+        int onsetAt = -1;   // (where its word began in this block, if it did)
         WordEq weq; std::array<float, 8> eqSet {}; bool eqOn = false;   // EQ on its word's effect (if the word has one)
     };
     std::array<ThrowVoice, DualityParams::voices> throwVoices;

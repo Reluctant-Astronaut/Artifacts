@@ -2394,10 +2394,14 @@ void WordsWindow::paintLive (juce::Graphics& g)
                     tag << "SPACE";
                     const double thrSec = wd.throwSet[0] > 0.5f ? 12.0 : (wd.throwSet[1] > 0.0f ? (double) wd.throwSet[1] : view.throwSeconds);
                     const float e1 = xAt (wd.t1 + jmin (3.0, thrSec * 0.5));
-                    Path p; p.startNewSubPath (b, cy - maxA * 0.8f); p.quadraticTo (b + (e1 - b) * 0.3f, cy - maxA * 0.2f, e1, cy);
-                    p.quadraticTo (b + (e1 - b) * 0.3f, cy + maxA * 0.2f, b, cy + maxA * 0.8f); p.closeSubPath();
+                    // the whole word in its space (it is heard from the word's first sound), then the tail after it
+                    Path p; p.startNewSubPath (a, cy - maxA * 0.8f); p.lineTo (b, cy - maxA * 0.8f);
+                    p.quadraticTo (b + (e1 - b) * 0.3f, cy - maxA * 0.2f, e1, cy);
+                    p.quadraticTo (b + (e1 - b) * 0.3f, cy + maxA * 0.2f, b, cy + maxA * 0.8f); p.lineTo (a, cy + maxA * 0.8f); p.closeSubPath();
                     g.setGradientFill (ColourGradient (ox.withAlpha (0.30f), b, cy, ox.withAlpha (0.0f), e1, cy, false));
                     g.fillPath (p);
+                    g.setColour (ox.withAlpha (0.30f));
+                    g.fillRect (Rectangle<float> (a, cy - maxA * 0.8f, jmax (1.0f, b - a), maxA * 1.6f));
                 }
                 if (wd.effects & 8)   // a second take: the word's shadow, a moment late
                 {
@@ -3143,7 +3147,7 @@ void SpectrumWindow::paint (juce::Graphics& g)
     auto xOf = [this] (float hz) { return this->xOf (hz); };
     auto hzOf = [this] (float x) { return this->hzOf (x); };
     const bool live = ! spectrum.empty();
-    if (live)   // the chart's scale follows the sound's level, slowly: its loudest band near the top
+    if (live && ! quiet)   // the chart's scale follows the sound's level, slowly: its loudest band near the top
     {
         float m = -120.0f; for (auto v : spectrum) m = jmax (m, v);
         const float want = jlimit (-60.0f, 6.0f, std::ceil ((m + 4.0f) / 6.0f) * 6.0f);
@@ -3244,8 +3248,9 @@ void SpectrumWindow::paint (juce::Graphics& g)
         if (live)
         {
             shapeDb = sample (shape, hz);
-            inDb[(size_t) i] = jmax (dbBottom, sample (spectrum, hz));
-            cutDb[(size_t) i] = jmax (0.0f, sample (cut, hz));
+            inDb[(size_t) i] = quiet ? dbBottom : jmax (dbBottom, sample (spectrum, hz));   // (silence: a still line along the bottom)
+            cutDb[(size_t) i] = quiet ? 0.0f : jmax (0.0f, sample (cut, hz));
+            if (quiet) shapeDb = dbBottom;
         }
         else
         {
@@ -4193,6 +4198,14 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         eqPresetHit.setMouseCursor (juce::MouseCursor::PointingHandCursor);
         eqPresetHit.setTooltip ("Presets: built-in ones, your own, and your default for new words");
         eqPresetHit.onClick = [this] { choosePreset(); };
+        for (auto* h : { &plateMenuHit, &plateAreaHit })
+        {
+            plateArea.addAndMakeVisible (*h);
+            h->onClick = [this] { showPlateMenu(); };
+            h->setTooltip ("The EMT-140: presets, your own, copy and paste, your default (right-click anywhere in it)");
+        }
+        plateMenuHit.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        plateAreaHit.rightOnly = true; plateAreaHit.toBack();
         juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { const auto pg = juce::SystemStats::getEnvironmentVariable ("DUALITY_PAGE", ""); sp->setWordsPage (pg == "throw" ? 0 : pg == "double" ? 3 : pg == "eq" ? 2 : 1); } });
         irWindow.setVisible (false);
         plateArea.addAndMakeVisible (wordsWindow);
@@ -4340,7 +4353,8 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         vDrive->name = "Amount"; sag->name = "Frequency"; bias->name = "Range";
         sag->slider.setVisible (true); sag->readout.setVisible (true); sag->printed = true;
         vDrive->slider.getProperties().set ("brass", false);
-        vType->name = "Source"; vType->stepLabels = { "VOICE", "GUITAR", "STRINGS", "REED" };
+        vType->name = "Source"; vType->stepLabels = { "VOICE", "GUITAR", "STRINGS", "REED", "BUS" }; vType->steps = 5;
+        vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.3f, juce::MathConstants<float>::pi * 2.7f, true);
         drift->name = "Love"; drift->printed = true;
         drift->slider.getProperties().set ("kintsugi", false); drift->slider.getProperties().set ("love", true);
         drift->slider.getProperties().set ("glow", juce::SystemStats::getEnvironmentVariable ("METTA_GLOW", "0").getDoubleValue());
@@ -4640,6 +4654,75 @@ namespace DualityUserPresets
     }
 }
 
+// The EMT-140's menu: its built-in settings, your own, copy and paste, and your default for every new Duality
+void ArtifactsEditor::showPlateMenu()
+{
+    static const char* const ids[] = { "pdecay", "pdamp", "ppre", "plowcut", "phighcut", "pduck", "width" };
+    constexpr int count = 7, plateEffect = 10;   // (the presets file keeps the plate's under "effect 10")
+    static std::vector<float> clip;
+    struct Built { const char* name; float v[count]; };
+    static const Built built[] = {
+        { "Vocal plate",     { 2.2f, 0.35f, 20.0f, 150.0f, 11000.0f, 0.25f, 1.0f } },
+        { "Short & bright",  { 1.1f, 0.15f, 10.0f, 180.0f, 15000.0f, 0.2f, 1.0f } },
+        { "Long & dark",     { 4.5f, 0.65f, 35.0f, 120.0f, 6500.0f, 0.3f, 1.2f } },
+        { "Ambient wash",    { 7.5f, 0.45f, 70.0f, 200.0f, 9000.0f, 0.4f, 1.5f } },
+        { "Clear of the voice", { 2.8f, 0.35f, 60.0f, 200.0f, 10000.0f, 0.7f, 1.0f } } };
+    auto current = [this]
+    {
+        std::vector<float> v;
+        for (auto* id : ids) v.push_back (proc.apvts.getRawParameterValue (id)->load());
+        return v;
+    };
+    const auto mine = DualityUserPresets::mine (plateEffect);
+    juce::PopupMenu m, del;
+    m.addSectionHeader ("EMT-140 PRESETS");
+    for (int i = 0; i < (int) std::size (built); ++i) m.addItem (1 + i, built[i].name);
+    if (! mine.empty())
+    {
+        m.addSeparator(); m.addSectionHeader ("MY PRESETS");
+        for (int i = 0; i < (int) mine.size(); ++i) { m.addItem (100 + i, mine[(size_t) i].first); del.addItem (300 + i, mine[(size_t) i].first); }
+    }
+    m.addSeparator();
+    m.addItem (200, "Save these settings as a preset...");
+    m.addItem (203, "Copy the plate's settings");
+    m.addItem (204, "Paste the plate's settings", ! clip.empty());
+    m.addSeparator();
+    m.addItem (201, "Make these my default (every new Duality starts with them)");
+    if (! DualityUserPresets::defaultFor (plateEffect).empty()) m.addItem (202, "Forget my default (back to Vocal plate)");
+    if (! mine.empty()) m.addSubMenu ("Delete a preset", del);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&plateMenuHit),
+                     [safe = juce::Component::SafePointer<ArtifactsEditor> (this), mine, current] (int r)
+    {
+        if (safe == nullptr || r <= 0) return;
+        auto apply = [&] (const std::vector<float>& v)
+        {
+            for (int i = 0; i < count && i < (int) v.size(); ++i)
+                if (auto* p = safe->proc.apvts.getParameter (ids[i]))
+                { p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 (v[(size_t) i])); p->endChangeGesture(); }
+        };
+        if (r >= 1 && r <= (int) std::size (built)) apply (std::vector<float> (built[r - 1].v, built[r - 1].v + count));
+        else if (r >= 100 && r < 100 + (int) mine.size()) apply (mine[(size_t) r - 100].second);
+        else if (r >= 300 && r < 300 + (int) mine.size()) DualityUserPresets::remove (plateEffect, mine[(size_t) r - 300].first);
+        else if (r == 203) clip = current();
+        else if (r == 204) apply (clip);
+        else if (r == 201) DualityUserPresets::setDefault (plateEffect, current());
+        else if (r == 202) { auto x = DualityUserPresets::load(); for (auto* e : x->getChildWithTagNameIterator ("Default")) if (e->getIntAttribute ("effect", -1) == plateEffect) { x->removeChildElement (e, true); break; } DualityUserPresets::save (*x); }
+        else if (r == 200)
+        {
+            auto* w = new juce::AlertWindow ("Save EMT-140 preset", "A name for these settings:", juce::MessageBoxIconType::NoIcon);
+            w->addTextEditor ("name", {});
+            w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            const auto values = current();
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([w, values] (int b)
+            {
+                const auto n = w->getTextEditorContents ("name").trim();
+                if (b == 1 && n.isNotEmpty()) DualityUserPresets::add (plateEffect, n, values);
+            }), true);
+        }
+    });
+}
+
 void ArtifactsEditor::choosePreset()
 {
     using namespace DualityParams;
@@ -4772,13 +4855,16 @@ void ArtifactsEditor::setWordsPage (int k)
     else if (wordsPage == DualityParams::doubleFx)
     {
         vDrive->name = "Timing"; bias->name = "Detune"; sag->name = "Spread"; vMix->name = "Amount"; vType->name = "Voices"; tSat->name = "Fade";
-        vType->stepLabels = { "ONE", "TWO" };
+        vType->stepLabels = { "ONE", "TWO" }; vType->steps = 2;
+        vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.7f, juce::MathConstants<float>::pi * 2.3f, true);
         show (vType, true); show (wear, false);
     }
-    else
+    else if (wordsPage == DualityParams::echoFx)   // (Space keeps its own names, set above)
     {
         vDrive->name = "Time"; bias->name = "Feedback"; sag->name = "Tone"; vMix->name = "Amount"; vType->name = "Type";
-        vType->stepLabels = { "TAPE", "PING-PONG" };
+        // Tape, or where the repeats go: side to side, wide and narrowing, bouncing, scattered, from the centre out
+        vType->stepLabels = { "TAPE", "PING-PONG", "WIDE", "BOUNCE", "SCATTER", "CENTRE" }; vType->steps = 6;
+        vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
         show (vType, true); show (wear, false);
         noiseSwitch.setTooltip (wordsPage == 1 ? "Sync: echo time in note values from the song's tempo" : "This effect's settings arrive with it");
     }
@@ -5045,22 +5131,22 @@ void ArtifactsEditor::timerCallback()
         if (const float lo = paramValue ("cdrive", 250.0f), hi = paramValue ("hum", 14000.0f); lo != spectrumWindow.lowHz || hi != spectrumWindow.highHz)
         { spectrumWindow.lowHz = lo; spectrumWindow.highHz = hi; spectrumWindow.repaint(); }
         spectrumWindow.essHz = paramValue ("sag", 6500.0f);
-        spectrumWindow.source = vType->stepLabels[juce::jlimit (0, 3, juce::roundToInt (paramValue ("vtype", 0.0f)))];
+        spectrumWindow.source = vType->stepLabels[juce::jlimit (0, 4, juce::roundToInt (paramValue ("vtype", 0.0f)))];
         spectrumWindow.delta = dOn; spectrumWindow.learning = tOn;
         if (SpectrumView v; proc.getSpectrumView (v))   // the live picture, some 30 times a second
         {
             spectrumWindow.spectrum = std::move (v.in); spectrumWindow.shape = std::move (v.shape); spectrumWindow.cut = std::move (v.cut);
-            spectrumWindow.learned = v.learned; spectrumWindow.learning = v.learning;
+            spectrumWindow.learned = v.learned; spectrumWindow.learning = v.learning; spectrumWindow.quiet = ! v.live;
             auto db = [] (float x) { return x < 0.05f ? juce::String ("0.0 dB") : juce::String::fromUTF8 ("\xe2\x88\x92") + juce::String (x, 1) + " dB"; };
             spectrumWindow.status = "SMOOTHING " + db (v.smoothDb) + juce::String::fromUTF8 ("   \xc2\xb7   ") + "DE-ESS " + db (v.deessDb);
             spectrumWindow.repaint();
         }
         if (juce::SystemStats::getEnvironmentVariable ("METTA_GLOW", "").isEmpty())
         {
-            // Love glows with what it takes (full at about 1.5 dB of what is heard: it is gentle), breathing with the sound: up in ~20 ms, down in ~150 ms;
+            // Love glows with how deep it works where it works (full at about 2.5 dB), soft smoothing and de-essing alike, breathing with the sound: up in ~20 ms, down in ~150 ms;
             // past about 2 o'clock the glass runs hot - too much
             const bool on = proc.isEngaged();
-            const double target = on ? juce::jlimit (0.0, 1.0, proc.getGainReduction() / 1.5) : 0.0;
+            const double target = on ? juce::jlimit (0.0, 1.0, proc.getGainReduction() / 2.5) : 0.0;
             auto& props = drift->slider.getProperties();
             const double now = (double) props.getWithDefault ("glow", 0.0);
             const double k = target > now ? 1.0 - std::exp (-(1.0 / 60.0) / 0.02) : 1.0 - std::exp (-(1.0 / 60.0) / 0.15);
@@ -5470,6 +5556,8 @@ void ArtifactsEditor::layoutPanel()
     {
         auto shift = [] (Knob& k, int dx, int dy) { k.slider.setBounds (k.slider.getBounds().translated (dx, dy)); k.readout.setBounds (k.readout.getBounds().translated (dx, dy)); };
         const auto rev = addSection ("EMT-140", 3, colW, &consoleLamp);
+        plateMenuHit.setBounds (rev.x + (3 * colW) / 2 - 90, bracketY - 16, 150, 32);
+        plateAreaHit.setBounds (rev.x - 10, bracketY - 16, 3 * colW + 20, 2 * rowH + 60); plateAreaHit.toBack();
         placeKnob (*cDrive, 0, 0, rev); placeKnob (*hum, 1, 0, rev); placeKnob (*glue, 2, 0, rev);
         placeKnob (*tone, 0, 1, rev); placeKnob (*drift, 1, 1, rev); placeKnob (*flutter, 2, 1, rev);
         {
@@ -5487,6 +5575,7 @@ void ArtifactsEditor::layoutPanel()
         const auto ir = addSection (wordsPageTitle(), 3, wcw, &tapeLamp);
         placeKnob (*vDrive, 1, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
         placeKnob (throwPage ? *wear : *vType, 0, 1, ir, wcw); placeKnob (*sag, 1, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
+        if (wordsPage == DualityParams::echoFx) shift (*vType, -16, 0);   // (its six names need the room)
         placeKnob (*tSat, 0, 0, ir, wcw);   // (the EQ page's Low; hidden on the others)
         eqPresetHit.setBounds (ir.x + (3 * wcw) / 2 - 170, bracketY - 16, 340, 32);
         {   // SYNC: lamp and lever, beside Time

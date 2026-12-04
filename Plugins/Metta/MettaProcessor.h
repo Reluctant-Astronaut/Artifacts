@@ -13,7 +13,7 @@
 //   Love      - the hero: how much. Too little and the harsh rings stay; too much and the sound goes dull. Around
 //               12 o'clock is the sweet spot. It sets Sharpness, Speed and the de-esser's Amount as it turns.
 //   De-ess    - Amount, Frequency (where the S's are), Range (the most it takes)
-//   Output    - Source (Voice, Guitar, Strings, Reed: what it expects to hear), Learn (it learns the sound's own
+//   Output    - Source (Voice, Guitar, Strings, Reed, Bus - a whole mix: what it expects to hear), Learn (it learns the sound's own
 //               shape, so what is normal for this voice or instrument is left alone), Delta (hear only what is taken
 //               away), Mix, Output
 // How: the sound is taken apart into 512 narrow bands (a short-time Fourier transform, 1024 points at 44.1/48 kHz,
@@ -52,7 +52,7 @@ public:
     bool getSpectrumView (SpectrumView&) override;
     bool isEngaged() const override { return ! bypassedNow.load(); }
 
-    // what Love sets at a position (0..1), for a source (0 voice, 1 guitar, 2 strings, 3 reed): Sharpness, Speed, De-ess
+    // what Love sets at a position (0..1), for a source (0 voice, 1 guitar, 2 strings, 3 reed, 4 bus): Sharpness, Speed, De-ess
     struct LoveSettings { float sharpness, speed, deess; };
     static LoveSettings loveCurve (float love, int source);
 
@@ -100,6 +100,7 @@ private:
     std::array<float, learnBands> learned {};
     std::atomic<bool> hasLearned { false }, learningNow { false };
     bool wasLearning = false;
+    int quietFrames = 0;
     // the spectrum window's picture: written by the audio thread, read by the editor
     juce::SpinLock viewLock;
     SpectrumView viewOut;

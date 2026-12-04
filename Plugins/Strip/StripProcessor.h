@@ -100,7 +100,7 @@ private:
 
     // ---- glue (bus compressor) ----
     analog::OnePoleHP glueSC[2];
-    float glueEnvDb = 0.0f, glueRms = 0.0f;
+    float glueEnvDb = 0.0f, glueRms = 0.0f, glueRef = 0.004f, glueShort = 0.0f, glueMakeup = 0.0f;   // (glueRef: the material's own level, learned)
 
     // ---- output ----
     analog::OnePoleHP outDC[2];
