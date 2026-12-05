@@ -12,6 +12,9 @@ void PlaybackRenderer::prepareToPlay (double sr, int maximumSamplesPerBlock, int
     numChannels = channels; sampleRate = sr; maxBlock = maximumSamplesPerBlock;
     temp.setSize (jmax (1, numChannels), jmax (1, maxBlock));
     buffered = alwaysNonRealtime == AlwaysNonRealtime::no;
+    // (made afresh each time: the host re-prepares when it moves, adds or removes events, and a reader kept from before
+    // could belong to a recording that is gone - or to another one the host has since put at the same place in memory)
+    readers.clear();
     for (auto* region : getPlaybackRegions())
     {
         auto* source = region->getAudioModification()->getAudioSource();
@@ -26,6 +29,7 @@ void PlaybackRenderer::prepareToPlay (double sr, int maximumSamplesPerBlock, int
         }
         else
             r.reader = std::move (plain);
+        r.id = source->getPersistentID();
         readers.emplace (source, std::move (r));
     }
 }
@@ -59,7 +63,7 @@ bool PlaybackRenderer::processBlock (AudioBuffer<float>& buffer, AudioProcessor:
             auto* source = region->getAudioModification()->getAudioSource();
             const auto it = readers.find (source);
             // the source must be at the session's rate (Cubase keeps it so); a mono vocal plays on both sides
-            if (it == readers.end() || std::abs (source->getSampleRate() - sampleRate) > 0.5) { ok = false; continue; }
+            if (it == readers.end() || it->second.id != source->getPersistentID() || std::abs (source->getSampleRate() - sampleRate) > 0.5) { ok = false; continue; }
             if (it->second.buffering != nullptr) it->second.buffering->setReadTimeout (realtime == AudioProcessor::Realtime::no ? 100 : 0);
 
             const int count = (int) range.getLength(), start = (int) (range.getStart() - block.getStart());

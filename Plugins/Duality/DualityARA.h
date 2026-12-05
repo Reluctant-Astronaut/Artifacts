@@ -53,6 +53,7 @@ namespace DualityARA
         {
             std::unique_ptr<juce::AudioFormatReader> reader;
             juce::BufferingAudioReader* buffering = nullptr;   // when the reader reads ahead (real-time playback)
+            std::string id;                                     // (the recording it reads: checked before every read)
         };
         ProcessingLock& lock;
         juce::SharedResourcePointer<SharedTimeSliceThread> thread;

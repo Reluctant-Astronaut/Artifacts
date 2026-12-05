@@ -72,9 +72,11 @@ AudioProcessorValueTreeState::ParameterLayout DualityProcessor::createLayout()
         p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "enote", 1 }, "Echo Note", notes, 5));
     }
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "efb", 1 }, "Echo Feedback", NormalisableRange<float> (0.0f, 0.95f, 0.001f), 0.35f, pct));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Wide", "Bounce", "Scatter", "Centre Out" }, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "etype", 1 }, "Echo Type", StringArray { "Tape", "Ping-Pong", "Scatter", "Centre" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "etone", 1 }, "Echo Tone", NormalisableRange<float> (-1.0f, 1.0f, 0.001f), -0.3f, signedPct));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eamt", 1 }, "Echo Amount", unit, 0.5f, pct));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "espace", 1 }, "Echo Spacing",
+        StringArray { "Same as Time", "1/4 of Time", "1/3 of Time", "1/2 of Time", "2/3 of Time", "3/4 of Time", "1 1/2 x Time", "2 x Time" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "tfreeze", 1 }, "Space Freeze", StringArray { "Off", "On" }, 0));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "tdecay", 1 }, "Space Decay", skewed (0.5f, 20.0f, 4.0f), 4.5f,
         AudioParameterFloatAttributes().withLabel ("s").withStringFromValueFunction ([] (float v, int) { return String (v, v < 10.0f ? 1 : 0) + " s"; })));
@@ -605,29 +607,37 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         }
     }
 
-    // Echo: a delay in note values of the song's tempo (Sync) or in ms, in one of these characters:
-    //   Tape       - each repeat darker and rounder (saturating), wow and flutter, it bends when its time moves
-    //   Ping-Pong  - the repeats cross from side to side, one side bright and one dark (so on a mono track too they
-    //                alternate, in colour)
-    //   Wide       - far left, far right, then narrowing towards the middle
-    //   Bounce     - a ball bouncing: side to side, each repeat a little sooner than the last, coming to rest
-    //   Scatter    - each repeat somewhere else, never twice on the same side
-    //   Centre out - the first in the middle, then opening out to the sides
+    // Echo: Time is how long after the word its first repeat comes (in note values of the song's tempo, Sync, or in ms);
+    // Spacing is the time between the repeats after that, as a part of Time (Same: evenly spaced, as a plain delay).
+    // Its characters:
+    //   Tape      - in the middle; each repeat darker and rounder (saturating), wow and flutter, it bends when its time moves
+    //   Ping-Pong - side to side, left then right (one side bright, one dark: on a mono track too they alternate, in colour)
+    //   Scatter   - each repeat somewhere else in the stereo field, at random (never twice in the same place)
+    //   Centre    - the first in the middle, then out towards the sides, at random
     // Tone tilts every repeat darker or brighter on top. Ducked under the voice: the repeats speak in its gaps.
     const double bpm = jlimit (20.0, 400.0, blockPos.getBpm().orFallback (120.0));
     const float echoDuck = Decibels::decibelsToGain (-7.0f);
+    auto hash01 = [] (juce::uint32 seed, int k)   // (a number 0..1 that is the same for the same word and repeat)
+    {
+        juce::uint32 h = seed ^ ((juce::uint32) k * 2654435761u); h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
+        return (float) (h & 0xffffff) / 16777215.0f;
+    };
     for (auto& v : echoVoices)
     {
         if (! v.used) continue;
         auto& echo = v.echo;
-        const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount
+        const auto& st = v.set;   // sync, time ms, note, feedback, type, tone, amount, spacing
         if (v.eqOn) v.weq.set (v.eqSet, rate);
-        const int type = jlimit (0, 5, roundToInt (st[4]));
+        const int type = jlimit (0, 3, roundToInt (st[4]));
         const bool tape = type == 0;
         const int note = jlimit (0, numNotes - 1, roundToInt (st[2]));
         const double seconds = st[0] > 0.5f ? noteQuarters[note] * 60.0 / bpm : jlimit (20.0f, 2000.0f, st[1]) * 0.001;
-        const float target = (float) jlimit (16.0, (double) echo.l.size() * 0.4, seconds * rate);
+        const int size = (int) echo.l.size();
+        const float target = (float) jlimit (16.0, (double) size * 0.45, seconds * rate);
+        const float ratio = DualityParams::spacingRatio[jlimit (0, DualityParams::numSpacings - 1, roundToInt (st[7]))];
+        const float gapTarget = (float) jlimit (16.0, (double) size - 64.0, (double) target * ratio);
         if (echo.time <= 0.0f) echo.time = target;
+        if (echo.gap <= 0.0f) echo.gap = gapTarget;
         const float glide = tape ? 1.0f - std::exp (-1.0f / (0.25f * (float) rate)) : 1.0f - std::exp (-1.0f / (0.02f * (float) rate));
         const float fb = jlimit (0.0f, 0.95f, st[3]);
         float lpHz, hpHz; tone (st[5], lpHz, hpHz);
@@ -637,94 +647,79 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
         const float amt = jlimit (0.0f, 1.0f, st[6]);
         const float wowInc = (float) (MathConstants<double>::twoPi * 0.5 / rate), wowDepth = (float) (0.0007 * rate);
         const float flutInc = (float) (MathConstants<double>::twoPi * 6.3 / rate), flutDepth = (float) (0.00009 * rate);
-        const int size = (int) echo.l.size();
         auto wrap = [] (float& ph, float inc) { ph += inc; if (ph > MathConstants<float>::twoPi) ph -= MathConstants<float>::twoPi; };
         const float level = (tape ? 2.6f : 2.4f) * std::pow (amt, 1.3f);   // (Amount on a gentle curve: half way is clearly heard)
+        const float panC = 1.0f - std::exp (-1.0f / (0.010f * (float) rate));
         for (int i = 0; i < n; ++i)
         {
             echo.time += glide * (target - echo.time);
-            float d = echo.time;
-            if (tape) { wrap (echo.wow, wowInc); wrap (echo.flutter, flutInc); d += wowDepth * std::sin (echo.wow) + flutDepth * std::sin (echo.flutter); }
-            const float yl = echo.read (echo.l, d), yr = echo.read (echo.r, d);
+            echo.gap += glide * (gapTarget - echo.gap);
+            float d1 = echo.time, d2 = echo.gap;
+            if (tape)
+            {
+                wrap (echo.wow, wowInc); wrap (echo.flutter, flutInc);
+                const float m = wowDepth * std::sin (echo.wow) + flutDepth * std::sin (echo.flutter);
+                d1 += m; d2 += m;
+            }
             float x = v.send[(size_t) i];
+            if (tape)   // (its highs rolled off before the saturation, as a tape machine's record path does, so the
+            {           // saturation's overtones of a bright word do not fold back down as noise)
+                echo.inLp[0] += inC * (x - echo.inLp[0]); echo.inLp[1] += inC * (echo.inLp[0] - echo.inLp[1]);
+                x = std::tanh (1.54f * echo.inLp[1]) / 1.54f;
+            }
+            echo.pre[(size_t) echo.w] = x;
+            const float first = echo.read (echo.pre, d1);   // the first repeat: Time after the word
             float outL = 0, outR = 0;
             if (tape)
             {
-                float f[2] = { yl, yr };
-                for (int c = 0; c < 2; ++c)
-                {
-                    echo.lp[c] += lc * (f[c] - echo.lp[c]); f[c] = echo.lp[c];
-                    echo.hp[c] += hc * (f[c] - echo.hp[c]); f[c] -= echo.hp[c];
-                    f[c] = std::tanh (2.2f * f[c]) / 2.2f;
-                }
-                // (the first repeat is coloured too; its highs rolled off before the saturation, as a tape machine's record
-                // path does, so the saturation's overtones of a bright word do not fold back down as noise)
-                echo.inLp[0] += inC * (x - echo.inLp[0]); echo.inLp[1] += inC * (echo.inLp[0] - echo.inLp[1]);
-                x = std::tanh (1.54f * echo.inLp[1]) / 1.54f;
-                echo.l[(size_t) echo.w] = x + fb * f[0]; echo.r[(size_t) echo.w] = x + fb * f[1];
-                outL = f[0]; outR = f[1];
+                // one loop, in the middle: the first repeat goes round it, Spacing apart, darker and rounder each time
+                float z = first + echo.read (echo.l, d2);
+                echo.lp[0] += lc * (z - echo.lp[0]); z = echo.lp[0];
+                echo.hp[0] += hc * (z - echo.hp[0]); z -= echo.hp[0];
+                z = std::tanh (2.2f * z) / 2.2f;
+                echo.l[(size_t) echo.w] = fb * z;
+                outL = outR = z;
             }
-            else if (type >= 2)   // the patterns: the repeats placed one by one across the stereo field
+            else if (type == 1)   // Ping-Pong: the first on the left, then right, left... (left bright, right darker)
+            {
+                const float yl = echo.read (echo.l, d2), yr = echo.read (echo.r, d2);
+                float zl = first + yl;
+                echo.lp[0] += lc * (zl - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]); zl = echo.lp[0] - echo.hp[0];
+                echo.lp[1] += darkC * (yr - echo.lp[1]); echo.hp[1] += hc * (echo.lp[1] - echo.hp[1]); const float zr = echo.lp[1] - echo.hp[1];
+                echo.r[(size_t) echo.w] = fb * zl; echo.l[(size_t) echo.w] = fb * zr;
+                outL = zl; outR = zr;
+            }
+            else   // Scatter and Centre: one loop; where each repeat sits is chosen as it comes round
             {
                 if (i == v.onsetAt) { echo.age = 0.0; echo.seed = echo.seed * 1664525u + 1013904223u; }
-                const double T = jmax (16.0, (double) echo.time);
-                const int k = (int) std::floor (echo.age / T);   // which repeat is sounding now (1: the first)
-                float mono;
-                if (type == 3)   // Bounce: a ball bouncing - each repeat a little sooner than the last, from side to side
+                float z = first + echo.read (echo.l, d2);
+                echo.lp[0] += lc * (z - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]); z = echo.lp[0] - echo.hp[0];
+                echo.l[(size_t) echo.w] = fb * z;
+                // which repeat is sounding: the first comes Time after the word, the rest Spacing apart
+                const double since = echo.age - (double) echo.time;
+                const int k = since < 0.0 ? 0 : 1 + (int) std::floor (since / jmax (16.0, (double) echo.gap));
+                if (k >= 1)
                 {
-                    echo.l[(size_t) echo.w] = x;
-                    mono = 0.0f; outL = outR = 0.0f;
-                    double at = 0.0, step = T, gk = 1.0;
-                    for (int t = 1; t <= 16; ++t)
+                    float pan;
+                    if (type == 2)   // Scatter: anywhere, at random, never close to where the last one was
                     {
-                        at += step; step *= 0.8; if (t > 1) gk *= fb * 0.85;   // (the bounces come closer: they die a little faster)
-                        if (at > (double) size - 24.0 || gk < 0.003) break;
-                        const float y = echo.read (echo.l, (float) at) * (float) gk;
-                        const float pan = (t & 1) ? -0.85f : 0.85f;
-                        outL += y * std::sqrt (0.5f * (1.0f - pan)); outR += y * std::sqrt (0.5f * (1.0f + pan));
+                        auto at = [&] (int j) { const float m = 0.35f + 0.65f * hash01 (echo.seed, j); return hash01 (echo.seed, j + 211) < 0.5f ? -m : m; };
+                        const float prev = k > 1 ? at (k - 1) : 0.0f;
+                        pan = at (k);
+                        if (std::abs (pan - prev) < 0.7f) pan = -pan;   // (too near the last: the other side)
                     }
-                    for (int c = 0; c < 2; ++c)
+                    else             // Centre: the first in the middle, then out towards the sides, at random
                     {
-                        float& o = c == 0 ? outL : outR;
-                        echo.lp[c] += lc * (o - echo.lp[c]); echo.hp[c] += hc * (echo.lp[c] - echo.hp[c]);
-                        o = (echo.lp[c] - echo.hp[c]) * 0.7f;
+                        const float reach = jmin (1.0f, 0.35f + 0.15f * (float) (k - 2) + 0.35f * hash01 (echo.seed, k));
+                        pan = k == 1 ? 0.0f : (hash01 (echo.seed, k + 57) < 0.5f ? -reach : reach);
                     }
+                    // (no clicks: a repeat glides to its place in about 10 ms; before a new word's first repeat comes round,
+                    // what is still ringing from the voice's last word stays where it was)
+                    echo.panNow += panC * (pan - echo.panNow);
                 }
-                else
-                {
-                    // one loop; where each repeat sits is chosen as it comes round
-                    const float y = echo.read (echo.l, d);
-                    echo.lp[0] += lc * (y - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
-                    mono = echo.lp[0] - echo.hp[0];
-                    echo.l[(size_t) echo.w] = x + fb * mono;
-                    float pan = 0.0f;
-                    const int kk = jmax (1, k);
-                    if (type == 2)        // Wide: far left, far right, then narrowing towards the middle
-                        pan = ((kk & 1) ? -1.0f : 1.0f) * jmax (0.25f, 1.0f - 0.12f * (float) (kk - 1));
-                    else if (type == 4)   // Scatter: anywhere, never twice on the same side
-                    {
-                        juce::uint32 h = echo.seed ^ ((juce::uint32) kk * 2654435761u); h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-                        pan = ((kk & 1) ? -1.0f : 1.0f) * (0.3f + 0.7f * (float) (h & 0xffff) / 65535.0f);
-                    }
-                    else                  // Centre out: the first in the middle, then opening out to the sides
-                        pan = kk == 1 ? 0.0f : ((kk & 1) ? -1.0f : 1.0f) * jmin (0.8f, 0.27f * (float) (kk - 1));
-                    // (no clicks: the pan moves in about 25 ms - a repeat glides to its place, it does not jump; and before the first repeat of a new word comes round, what is
-                    // still ringing from the voice's last word stays where it was)
-                    if (k >= 1) echo.panNow += (1.0f - std::exp (-1.0f / (0.025f * (float) rate))) * (pan - echo.panNow);
-                    outL = mono * std::sqrt (0.5f * (1.0f - echo.panNow)) * 0.7f;   // (one loop carries every repeat: a little lower than Ping-Pong's two)
-                    outR = mono * std::sqrt (0.5f * (1.0f + echo.panNow)) * 0.7f;
-                }
-                juce::ignoreUnused (mono);
+                outL = z * std::sqrt (0.5f * (1.0f - echo.panNow)) * 0.7f;
+                outR = z * std::sqrt (0.5f * (1.0f + echo.panNow)) * 0.7f;
                 echo.age += 1.0;
-            }
-            else   // Ping-Pong
-            {
-                // left: the tone as set; right: darker. Each repeat crosses over
-                echo.lp[0] += lc * (yl - echo.lp[0]); echo.hp[0] += hc * (echo.lp[0] - echo.hp[0]);
-                echo.lp[1] += darkC * (yr - echo.lp[1]); echo.hp[1] += hc * (echo.lp[1] - echo.hp[1]);
-                const float fl = echo.lp[0] - echo.hp[0], fr = echo.lp[1] - echo.hp[1];
-                echo.l[(size_t) echo.w] = x + fb * fr; echo.r[(size_t) echo.w] = fb * fl;
-                outL = fl; outR = fr;
             }
             if (++echo.w >= size) echo.w = 0;
             if (v.eqOn) { outL = v.weq.process (0, outL); outR = v.weq.process (1, outR); }
@@ -734,7 +729,6 @@ void DualityProcessor::wordReturns (AudioBuffer<float>& out, int n)
             oR[i] += outR * k;
         }
     }
-
 }
 
 void DualityProcessor::processStereo (AudioBuffer<float>& buffer)

@@ -4839,8 +4839,10 @@ juce::String ArtifactsEditor::wordsPageTitle() const
 void ArtifactsEditor::setWordsPage (int k)
 {
     if (mockVariant != 3) return;
+    const bool layoutChanges = (wordsPage == DualityParams::echoFx) != (juce::jlimit (0, 5, k) == DualityParams::echoFx);
     wordsPage = juce::jlimit (0, 5, k);
     throwPage = wordsPage == 0 || wordsPage == DualityParams::eqFx;   // (Space and EQ: Size / Low Freq bottom left, no Type)
+    if (layoutChanges) juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<ArtifactsEditor> (this)] { if (sp != nullptr) { sp->resized(); sp->repaint(); } });   // (Echo's knobs sit differently)
     applyKeys.edit = wordsPage; applyKeys.repaint();
     if (auto* v = proc.apvts.getRawParameterValue ("esync")) wordsSync = v->load() > 0.5f;
     auto show = [] (Knob* kn, bool on) { kn->slider.setVisible (on); kn->readout.setVisible (on); kn->printed = on; };
@@ -4869,10 +4871,11 @@ void ArtifactsEditor::setWordsPage (int k)
     else if (wordsPage == DualityParams::echoFx)   // (Space keeps its own names, set above)
     {
         vDrive->name = "Time"; bias->name = "Feedback"; sag->name = "Tone"; vMix->name = "Amount"; vType->name = "Type";
-        // Tape, or where the repeats go: side to side, wide and narrowing, bouncing, scattered, from the centre out
-        vType->stepLabels = { "TAPE", "PING-PONG", "WIDE", "BOUNCE", "SCATTER", "CENTRE" }; vType->steps = 6;
-        vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
-        show (vType, true); show (wear, false);
+        wear->name = "Spacing";   // (Time: when the first repeat comes; Spacing: how far apart the rest are, as a part of Time)
+        // Tape (in the middle), or where the repeats go: side to side, scattered at random, from the centre out
+        vType->stepLabels = { "TAPE", "PING-PONG", "SCATTER", "CENTRE" }; vType->steps = 4;
+        vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.5f, juce::MathConstants<float>::pi * 2.5f, true);
+        show (vType, true); show (wear, true);
         noiseSwitch.setTooltip (wordsPage == 1 ? "Sync: echo time in note values from the song's tempo" : "This effect's settings arrive with it");
     }
     noiseSwitch.setVisible (wordsPage <= 1); noiseLamp.setVisible (wordsPage <= 1);   // (Sync for Echo, Freeze for Space)
@@ -4922,7 +4925,7 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
                      : slot == "sag" ? "qmidf" : slot == "vmix" ? "qhighf" : "";
             if (wordsPage == 1)
                 return slot == "vdrive" ? (wordsSync ? "enote" : "etime") : slot == "bias" ? "efb" : slot == "sag" ? "etone"
-                     : slot == "vtype" ? "etype" : slot == "vmix" ? "eamt" : slot == "noiseon" ? "esync" : "";
+                     : slot == "vtype" ? "etype" : slot == "vmix" ? "eamt" : slot == "noiseon" ? "esync" : slot == "wear" ? "espace" : "";
             if (wordsPage == DualityParams::doubleFx)
                 return slot == "vdrive" ? "dtime" : slot == "bias" ? "ddetune" : slot == "vtype" ? "dvoices" : slot == "sag" ? "dspread"
                      : slot == "vmix" ? "damt" : slot == "tsat" ? "dfade" : "";
@@ -5582,12 +5585,27 @@ void ArtifactsEditor::layoutPanel()
         }
         const int wcw = (2 * colW + 16 + 130 + 18) / 3;
         const auto ir = addSection (wordsPageTitle(), 3, wcw, &tapeLamp);
-        placeKnob (*vDrive, 1, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
-        placeKnob (throwPage ? *wear : *vType, 0, 1, ir, wcw); placeKnob (*sag, 1, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
-        if (wordsPage == DualityParams::echoFx) shift (*vType, -16, 0);   // (its six names need the room)
+        const bool echoPage = wordsPage == DualityParams::echoFx;
+        if (echoPage)   // Echo: Time, Spacing, Feedback over Type, Tone, Amount; SYNC above Time
+        {
+            placeKnob (*vDrive, 0, 0, ir, wcw); placeKnob (*wear, 1, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
+            placeKnob (*vType, 0, 1, ir, wcw); placeKnob (*sag, 1, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
+        }
+        else
+        {
+            placeKnob (*vDrive, 1, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
+            placeKnob (throwPage ? *wear : *vType, 0, 1, ir, wcw); placeKnob (*sag, 1, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
+        }
         placeKnob (*tSat, 0, 0, ir, wcw);   // (the EQ page's Low; hidden on the others)
         eqPresetHit.setBounds (ir.x + (3 * wcw) / 2 - 170, bracketY - 16, 340, 32);
-        {   // SYNC: lamp and lever, beside Time
+        if (echoPage)   // SYNC: lamp over lever, between Time and Spacing
+        {
+            const int sx = ir.x + wcw + 2, sy = row1Y + knobSize / 2 - 4;
+            noiseLamp.setBounds (sx - 24, sy - 24 - 10, 48, 48);
+            noiseSwitch.setBounds (sx - 11, sy + 18, 22, 34);
+        }
+        else
+        {   // SYNC (Space: FREEZE): lamp and lever, beside Time
             const int sx = ir.x + wcw / 2, sy = row1Y + knobSize / 2 - 4;
             noiseLamp.setBounds (sx - 24 - 6 - 4, sy - 24, 48, 48);
             noiseSwitch.setBounds (sx + 8, sy - 17, 22, 34);
@@ -6319,7 +6337,8 @@ void ArtifactsEditor::renderPlate()
         {
             const auto nb = noiseSwitch.getBounds();
             pg.setFont (KintsugiFonts::serif (13.0f).withExtraKerningFactor (0.2f));
-            if (wordsPage <= 1) pg.drawText (throwPage ? "FREEZE" : "SYNC", Rectangle<int> (noiseLamp.getBounds().getCentreX() - 60, nb.getBottom() + 4, 160, 18), Justification::centred, false);
+            if (wordsPage <= 1) pg.drawText (throwPage ? "FREEZE" : "SYNC", (wordsPage == DualityParams::echoFx ? Rectangle<int> (nb.getCentreX() - 80, noiseLamp.getY() - 6, 160, 18)   // (Echo: over its lamp)
+                                                                     : Rectangle<int> (noiseLamp.getBounds().getCentreX() - 60, nb.getBottom() + 4, 160, 18)), Justification::centred, false);
         }
         if (mockVariant == 5)
         {

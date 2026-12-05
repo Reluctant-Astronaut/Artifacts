@@ -125,15 +125,15 @@ private:
     // each effect has a few voices: a marked word plays in one with its own settings, so tails with different settings overlap
     struct Echo
     {
-        std::vector<float> l, r; int w = 0;
-        float time = 0;             // samples, glides to the target (a tape echo bends as its time moves)
+        std::vector<float> l, r, pre; int w = 0;   // (pre: the word itself, for the first repeat; l and r: the loops after it)
+        float time = 0, gap = 0;    // samples, glide to their targets (a tape echo bends as its time moves): the first repeat's, and the spacing after
         float lp[2] {}, hp[2] {}, inLp[2] {}, wow = 0, flutter = 0, chorus = 0;
         bool side = false;   // (Ping-Pong: which side the next repeat comes from)
-        // the patterns (Wide, Bounce, Scatter, Centre out): how long since the word began (samples), the pan now
+        // Scatter and Centre: how long since the word began (samples), the pan now
         double age = 1.0e12; float panNow = 0.0f, prevGate = 0.0f; juce::uint32 seed = 1;
         void prepare (int maxSamples)
         {
-            l.assign ((size_t) maxSamples, 0.0f); r.assign ((size_t) maxSamples, 0.0f); w = 0; time = 0;
+            l.assign ((size_t) maxSamples, 0.0f); r.assign ((size_t) maxSamples, 0.0f); pre.assign ((size_t) maxSamples, 0.0f); w = 0; time = gap = 0;
             lp[0] = lp[1] = hp[0] = hp[1] = inLp[0] = inLp[1] = 0;
             age = 1.0e12; panNow = 0.0f; prevGate = 0.0f;
         }

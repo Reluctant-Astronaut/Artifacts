@@ -5,25 +5,29 @@
 // the plate, and the words' Echo, Space (once called Throw), Double and EQ. Their order is the order they are saved in; new ones go at the end.
 namespace DualityParams
 {
-    inline constexpr int numShared = 37;
+    inline constexpr int numShared = 38;
     inline const char* const sharedIDs[numShared] {
         "pdecay", "pdamp", "ppre", "plowcut", "phighcut", "pduck", "perspective", "width", "mix", "output",
         "esync", "etime", "enote", "efb", "etype", "etone", "eamt",
         "tfreeze", "tdecay", "tpre", "tsize", "ttone", "tamt",
         "dtime", "ddetune", "dvoices", "dspread", "damt",
-        "qlowg", "qlowf", "qmidg", "qmidf", "qhighg", "qhighf", "qmidq", "qpreset", "dfade" };
+        "qlowg", "qlowf", "qmidg", "qmidf", "qhighg", "qhighf", "qmidq", "qpreset", "dfade", "espace" };
     enum Index { pdecay, pdamp, ppre, plowcut, phighcut, pduck, perspective, width, mix, output,
                  esync, etime, enote, efb, etype, etone, eamt,
                  tfreeze, tdecay, tpre, tsize, ttone, tamt,
                  dtime, ddetune, dvoices, dspread, damt,
-                 qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset, dfade };
+                 qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset, dfade, espace };
 
     // the Focus keys' effects, as bits of a word's effects
     enum Effect { throwFx = 0, echoFx = 1, eqFx = 2, doubleFx = 3 };   // (2 was Swell for a day: an EQ from now on)
 
     // each word's own settings for its effects (the Words knobs edit the selected words'): which settings, in what order
-    inline constexpr int numEcho = 7, numThrow = 6, numDouble = 6, numEq = 8;
-    inline constexpr Index echoSet[numEcho]   { esync, etime, enote, efb, etype, etone, eamt };
+    inline constexpr int numEcho = 8, numThrow = 6, numDouble = 6, numEq = 8;
+    // (Spacing, last: a word from before it had one reads 0 there, "Same" - its repeats spaced as its Time, as they were)
+    inline constexpr Index echoSet[numEcho]   { esync, etime, enote, efb, etype, etone, eamt, espace };
+    // Spacing: the time between the repeats after the first, as a part of Time (Time: how long after the word the first comes)
+    inline constexpr int numSpacings = 8;
+    inline constexpr float spacingRatio[numSpacings] { 1.0f, 0.25f, 1.0f / 3.0f, 0.5f, 2.0f / 3.0f, 0.75f, 1.5f, 2.0f };
     inline constexpr Index throwSet[numThrow] { tfreeze, tdecay, tpre, tsize, ttone, tamt };
     inline constexpr Index doubleSet[numDouble] { dtime, ddetune, dvoices, dspread, damt, dfade };
     inline constexpr Index eqSet[numEq] { qlowg, qlowf, qmidg, qmidf, qhighg, qhighf, qmidq, qpreset };
@@ -49,6 +53,7 @@ namespace DualityParams
         { "Slap",           { 1, 120.0f, 2, 0.10f, 0, 0.0f, 0.5f } },
         { "Quarter tape",   { 1, 500.0f, 8, 0.35f, 0, -0.3f, 0.5f } },
         { "Long ping-pong", { 1, 750.0f, 9, 0.50f, 1, -0.2f, 0.5f } },
+        { "Late, then quick", { 1, 500.0f, 8, 0.45f, 2, -0.2f, 0.5f, 3 } },
         { "Dub throw",      { 1, 1000.0f, 10, 0.65f, 0, -0.6f, 0.55f } } };
     inline constexpr EffectPreset doublePresets[] {
         { "Tight",             { 15.0f, 8.0f, 1, 0.5f, 0.55f, 0.2f } },
