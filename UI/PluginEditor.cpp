@@ -5566,6 +5566,8 @@ void ArtifactsEditor::layoutPanel()
     }
     if (mockVariant == 3)
     {
+        static constexpr int wordsNudge = 22;
+        static constexpr float echoMid = 1.2f;
         auto shift = [] (Knob& k, int dx, int dy) { k.slider.setBounds (k.slider.getBounds().translated (dx, dy)); k.readout.setBounds (k.readout.getBounds().translated (dx, dy)); };
         const auto rev = addSection ("EMT-140", 3, colW, &consoleLamp);
         plateMenuHit.setBounds (rev.x + (3 * colW) / 2 - 90, bracketY - 16, 150, 32);
@@ -5581,15 +5583,16 @@ void ArtifactsEditor::layoutPanel()
                 iron->slider.setBounds (juce::Rectangle<int> (114, 114).withCentre (c));
                 iron->readout.setBounds (iron->readout.getBounds().translated (0, 19));
             }
-            x += 90 + sectionGap;
+            x += 90 + sectionGap + wordsNudge;   // (the Words section sits a little nearer the Output than the Perspective)
         }
         const int wcw = (2 * colW + 16 + 130 + 18) / 3;
         const auto ir = addSection (wordsPageTitle(), 3, wcw, &tapeLamp);
+        x -= wordsNudge;
         const bool echoPage = wordsPage == DualityParams::echoFx;
         if (echoPage)   // Echo: Time, Spacing, Feedback over Type, Tone, Amount; SYNC above Time
-        {
-            placeKnob (*vDrive, 0, 0, ir, wcw); placeKnob (*wear, 1, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
-            placeKnob (*vType, 0, 1, ir, wcw); placeKnob (*sag, 1, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
+        {   // (Spacing and Tone nearer Feedback and Amount: room for the Type knob's CENTRE)
+            placeKnob (*vDrive, 0, 0, ir, wcw); placeKnob (*wear, echoMid, 0, ir, wcw); placeKnob (*bias, 2, 0, ir, wcw);
+            placeKnob (*vType, 0, 1, ir, wcw); placeKnob (*sag, echoMid, 1, ir, wcw); placeKnob (*vMix, 2, 1, ir, wcw);
         }
         else
         {
@@ -5600,7 +5603,7 @@ void ArtifactsEditor::layoutPanel()
         eqPresetHit.setBounds (ir.x + (3 * wcw) / 2 - 170, bracketY - 16, 340, 32);
         if (echoPage)   // SYNC: lamp over lever, between Time and Spacing
         {
-            const int sx = ir.x + wcw + 2, sy = row1Y + knobSize / 2 - 4;
+            const int sx = ir.x + juce::roundToInt (wcw * (0.5f + echoMid + 0.5f) * 0.5f) + 2, sy = row1Y + knobSize / 2 - 4;
             noiseLamp.setBounds (sx - 24, sy - 24 - 10, 48, 48);
             noiseSwitch.setBounds (sx - 11, sy + 18, 22, 34);
         }

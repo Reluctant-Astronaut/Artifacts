@@ -370,7 +370,7 @@ void DocumentController::listen (Thread& thread)
             auto placed = ears.placeLyrics (heard, lyrics, a16);
             std::lock_guard<std::mutex> w (wordsMutex);
             auto& e = wordsBySource[job.id];
-            e.words = std::move (placed); e.lyrics.clear();
+            carryEffects (e.words, placed); e.words = std::move (placed); e.lyrics.clear();
             e.state = Hearing::done; e.progress = 1.0f; e.error.clear();
             publishMarks (job.id);
             continue;
@@ -404,8 +404,29 @@ void DocumentController::listen (Thread& thread)
         auto& e = wordsBySource[job.id];
         e.note = note;
         e.lyrics.clear();
+        carryEffects (e.words, words);   // heard again: each word keeps the effects of the word it was before
         e.words = std::move (words); e.state = Hearing::done; e.progress = 1.0f; e.error.clear();
         publishMarks (job.id);
+    }
+}
+
+// a recording heard again: each new word takes the effects (and their settings) of the old word it overlaps most,
+// so transcribing again keeps the work done on the words
+void DocumentController::carryEffects (const std::vector<DualityWords::Word>& before, std::vector<DualityWords::Word>& now)
+{
+    if (before.empty()) return;
+    for (auto& wd : now)
+    {
+        const DualityWords::Word* best = nullptr; double most = 0.0;
+        for (auto& o : before)
+        {
+            if (o.effects == 0 || o.t1 <= wd.t0 || o.t0 >= wd.t1) continue;
+            const double overlap = jmin (o.t1, wd.t1) - jmax (o.t0, wd.t0);
+            if (overlap > most) { most = overlap; best = &o; }
+        }
+        // (at least a third of the shorter of the two: a word that only brushes a marked one stays as it is)
+        if (best != nullptr && most >= 0.33 * jmin (best->t1 - best->t0, wd.t1 - wd.t0))
+        { wd.effects = best->effects; wd.echo = best->echo; wd.thr = best->thr; wd.dbl = best->dbl; wd.eq = best->eq; }
     }
 }
 

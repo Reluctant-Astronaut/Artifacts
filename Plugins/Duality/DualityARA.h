@@ -167,6 +167,7 @@ namespace DualityARA
         void setHearing (const std::string& id, Hearing h, float progress, const juce::String& error = {});
         DualityWords::Ears ears;
         void publishMarks (const std::string& id);   // (wordsMutex held)
+        static void carryEffects (const std::vector<DualityWords::Word>& before, std::vector<DualityWords::Word>& now);
         void writeLog (const std::string& id, const juce::String& note, const std::vector<DualityWords::Word>& words);
        #endif
         juce::SpinLock marksLock;
