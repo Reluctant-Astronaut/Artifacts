@@ -38,7 +38,7 @@ struct LevelMeter : juce::Component
     }
 };
 
-class MainComponent : public juce::Component, private juce::ChangeListener, private juce::Timer
+class MainComponent : public juce::Component, private juce::ChangeListener, private juce::Timer, private juce::ComponentListener
 {
 public:
     MainComponent();
@@ -139,6 +139,10 @@ private:
     static juce::String findDevice (juce::AudioIODeviceType*, bool input, const juce::StringArray& keywords);
 
     void timerCallback() override;
+    // The device panel sets its own height (it grows when the Mac shows separate input/output
+    // devices, sample rate and buffer size), so the controls below it move down with it.
+    void componentMovedOrResized (juce::Component&, bool, bool wasResized) override { if (wasResized && ! inLayout) resized(); }
+    bool inLayout = false;
     Kind kind() const { return (Kind) juce::jmax (0, kindBox.getSelectedItemIndex()); }
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)

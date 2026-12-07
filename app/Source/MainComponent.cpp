@@ -78,6 +78,7 @@ MainComponent::MainComponent()
     deviceManager.addChangeListener (this);
     deviceManager.addAudioCallback (&audio);
     deviceSelector = std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 1, 32, 2, 32, false, false, false, false);
+    deviceSelector->addComponentListener (this);
 
     // ---------- tabs
     addAndMakeVisible (tabs);
@@ -257,6 +258,7 @@ MainComponent::~MainComponent()
         s->setValue ("hifiOutRight", hifiOutRight.getSelectedItemIndex());
         props.saveIfNeeded();
     }
+    deviceSelector->removeComponentListener (this);
     deviceManager.removeAudioCallback (&audio);
     deviceManager.removeChangeListener (this);
     deviceManager.closeAudioDevice();
@@ -664,6 +666,7 @@ void MainComponent::paint (juce::Graphics& g)
 
 void MainComponent::resized()
 {
+    const juce::ScopedValueSetter<bool> guard (inLayout, true);
     tabs.setBounds (getLocalBounds());
     auto page = tabs.getLocalBounds().withTrimmedTop (tabs.getTabBarDepth()).reduced (14);
 
@@ -671,7 +674,9 @@ void MainComponent::resized()
     {
         auto r = page;
         auto leftCol = r.removeFromLeft (440);
-        deviceSelector->setBounds (leftCol.removeFromTop (300));
+        const int selH = deviceSelector->getHeight() > 40 ? deviceSelector->getHeight() : 300;
+        deviceSelector->setBounds (leftCol.getX(), leftCol.getY(), leftCol.getWidth(), selH);
+        leftCol.removeFromTop (deviceSelector->getHeight()); // its own height after laying itself out
         leftCol.removeFromTop (8);
         auto row = [&] (juce::Label& l, juce::Component& c) { auto a = leftCol.removeFromTop (30); l.setBounds (a.removeFromLeft (150)); c.setBounds (a.reduced (2, 3)); };
         row (kindL, kindBox); row (nameL, nameEdit); row (outLL, outLeftBox); row (outRL, outRightBox); row (micChL, micChannelBox); row (micL, micBox);
