@@ -8,16 +8,12 @@
 #     Mac installer put them before (then it asks for your password once), so there is never a second copy
 #  5. lets Cubase try again if it had blocklisted an Artifacts plug-in, and refreshes the Audio Unit cache
 #  6. checks the result and offers to open Cubase
-#  7. (your own button, not the friends') updates the Deck: the iPad remote's bridge, its autostart and its Cubase script
-#
-# The button keeps itself up to date: each press first fetches the newest copy of this script from the same release and
-# runs that one, so a change to what the button does never needs a new button.
 #
 # Written for the bash 3.2 that ships with macOS. Log: ~/Library/Logs/Artifacts Button.log
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-HERE="${ARTI_HERE:-$(cd "$(dirname "$0")" && pwd)}"   # (the app's own folder, also when running the newest copy of this script)
+HERE="$(cd "$(dirname "$0")" && pwd)"
 export ARTI_ICON="${ARTI_ICON:-$HERE/AppIcon.icns}"
 SUPPORT="$HOME/Library/Application Support/Artifacts Button"
 LOG="$HOME/Library/Logs/Artifacts Button.log"
@@ -25,13 +21,16 @@ LOG="$HOME/Library/Logs/Artifacts Button.log"
 # that were tried and found good), from the "channel" file the app was built with
 TAG="${ARTIFACTS_TAG:-$(cat "$HERE/channel" 2>/dev/null | tr -d '[:space:]')}"; TAG="${TAG:-latest-build}"
 SYSROOT="${ARTIFACTS_SYSROOT:-}"          # tests only: a stand-in for the system disk
-PLUGINS="Console RA-1
+PLUGINS="Console 1073
 Kintsugi
 Duality
 Equanimity
 Samadhi
 Metta"
-RETIRED="Equanimity-1A Anemoia"            # names a plug-in had before, and Anemoia (shelved): removed so Cubase shows only the suite
+# names a plug-in had before, and Anemoia (shelved): removed so Cubase shows only the suite (one per line: names have spaces)
+RETIRED="Equanimity-1A
+Anemoia
+Console RA-1"
 USER_VST3="$HOME/Library/Audio/Plug-Ins/VST3";  SYS_VST3="$SYSROOT/Library/Audio/Plug-Ins/VST3"
 USER_AU="$HOME/Library/Audio/Plug-Ins/Components"; SYS_AU="$SYSROOT/Library/Audio/Plug-Ins/Components"
 
@@ -94,21 +93,6 @@ chooseRepo() {
     REPO="$r"; echo "$REPO" > "$SUPPORT/repo"; log "repository: $REPO"
 }
 [ -z "$REPO" ] && chooseRepo
-
-# the newest copy of this script, from the release: if it differs from this one, it is the one that runs
-if [ -z "${ARTI_UPDATED:-}" ] && [ -z "${ARTIFACTS_BASE_URL:-}" ]; then
-    NEW="$SUPPORT/press-newest.sh"
-    if curl -fsSL --retry 2 --connect-timeout 15 -o "$NEW.part" "https://github.com/$REPO/releases/download/$TAG/press.sh" 2>>"$LOG" \
-       && head -n 1 "$NEW.part" | grep -q '^#!/bin/bash' && bash -n "$NEW.part" 2>>"$LOG"; then
-        mv -f "$NEW.part" "$NEW"
-        if ! cmp -s "$NEW" "$0"; then
-            log "running the newest button script from the release"
-            ARTI_UPDATED=1 ARTI_HERE="$HERE" exec /bin/bash "$NEW" "$@"
-        fi
-    else
-        rm -f "$NEW.part"
-    fi
-fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/artifacts-button.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
@@ -250,57 +234,13 @@ fi
 status "Getting Cubase ready..."
 for bl in "$HOME/Library/Preferences/"Cubase*/*"VST3 Cache"/vst3blacklist.xml "$HOME/Library/Preferences/"Nuendo*/*"VST3 Cache"/vst3blacklist.xml; do
     [ -f "$bl" ] || continue
-    if grep -Eq 'Console RA-1|Kintsugi|Duality|Anemoia|Equanimity|Samadhi|Metta' "$bl"; then
+    if grep -Eq 'Console RA-1|Console 1073|Kintsugi|Duality|Anemoia|Equanimity|Samadhi|Metta' "$bl"; then
         cp "$bl" "$bl.before-artifacts-$(date +%Y%m%d-%H%M%S)"
         rm -f "$bl"
         log "Cubase had blocklisted an Artifacts plug-in: cleared $bl (backup kept beside it)"
     fi
 done
 killall -9 AudioComponentRegistrar >/dev/null 2>&1
-
-# ---------------------------------------------------------------- 7. the Deck (your own button only)
-DECKNOTE=""
-deckUpdate() {
-    [ "$TAG" = "latest-build" ] || return 0
-    local base="${ARTIFACTS_BASE_URL:-https://github.com/$REPO/releases/download/$TAG}" z="$TMP/Deck-RA1.zip"
-    curl -fsSL --retry 3 --connect-timeout 15 -o "$z" "$base/Deck-RA1.zip" >> "$LOG" 2>&1 || { log "no Deck in this build"; return 0; }
-    local sum; sum="$(shasum -a 256 "$z" | cut -d' ' -f1)"
-    # where the Deck lives: where its autostart runs it from, or where it was unzipped before, or ~/Music/Deck-RA1
-    local plist="$HOME/Library/LaunchAgents/com.reluctantastronaut.deck-ra1.plist" dir="" c
-    if [ -f "$plist" ]; then
-        dir="$(plutil -extract WorkingDirectory raw -o - "$plist" 2>/dev/null)"; dir="${dir%/bridge}"
-    fi
-    if [ -z "$dir" ] || [ ! -d "$dir" ]; then
-        dir=""
-        for c in "$HOME/Music/Deck-RA1" "$HOME/Documents/Deck-RA1" "$HOME/Desktop/Deck-RA1" "$HOME/Downloads/Deck-RA1" "$HOME/Deck-RA1" "/Applications/Deck-RA1"; do
-            [ -f "$c/bridge/server.js" ] && { dir="$c"; break; }
-        done
-    fi
-    [ -z "$dir" ] && dir="$HOME/Music/Deck-RA1"
-    if [ -f "$dir/.deck-build" ] && [ "$(cat "$dir/.deck-build")" = "$sum" ] && [ -f "$plist" ]; then log "Deck: up to date ($dir)"; return 0; fi
-    status "Updating the Deck..."
-    mkdir -p "$TMP/deck" && ditto -x -k "$z" "$TMP/deck" >> "$LOG" 2>&1 || { DECKNOTE="The Deck could not be unpacked (see the log)."; return 0; }
-    [ -f "$TMP/deck/Deck-RA1/bridge/server.js" ] || { DECKNOTE="The Deck in this build looks incomplete: it was left as it was."; return 0; }
-    xattr -dr com.apple.quarantine "$TMP/deck/Deck-RA1" 2>/dev/null
-    local oldScript="$HOME/Documents/Steinberg/Cubase/MIDI Remote/Driver Scripts/Local/ReluctantAstronaut/DeckRA1/ReluctantAstronaut_DeckRA1.js"
-    local scriptChanged=1
-    cmp -s "$oldScript" "$TMP/deck/Deck-RA1/cubase/ReluctantAstronaut/DeckRA1/ReluctantAstronaut_DeckRA1.js" && scriptChanged=0
-    # the new Deck replaces the old one in its place (its settings live elsewhere, in ~/Library/Application Support)
-    mkdir -p "$(dirname "$dir")"
-    rm -rf "$dir.updating" && ditto "$TMP/deck/Deck-RA1" "$dir.updating" >> "$LOG" 2>&1 || { DECKNOTE="The Deck could not be copied to $dir."; return 0; }
-    rm -rf "$dir.previous"; [ -d "$dir" ] && mv "$dir" "$dir.previous"
-    mv "$dir.updating" "$dir" || { [ -d "$dir.previous" ] && mv "$dir.previous" "$dir"; DECKNOTE="The Deck could not be updated in $dir."; return 0; }
-    rm -rf "$dir.previous"
-    echo "$sum" > "$dir/.deck-build"
-    # its Cubase script, and its bridge: running in the background from now on, starting by itself at login
-    mkdir -p "$(dirname "$(dirname "$oldScript")")" && cp -R "$dir/cubase/ReluctantAstronaut" "$(dirname "$(dirname "$(dirname "$oldScript")")")/" >> "$LOG" 2>&1
-    "$dir/bridge/autostart.sh" install >> "$LOG" 2>&1 || DECKNOTE="The Deck's bridge did not start: double-click Start Deck.command in $dir."
-    log "Deck: updated in $dir (Cubase script changed: $scriptChanged)"
-    DECKNOTE="${DECKNOTE:-The Deck is updated: close and reopen Deck RA-1 on the iPad.}"
-    [ $scriptChanged = 1 ] && DECKNOTE="$DECKNOTE Its Cubase script changed too: Cubase picks it up when it starts (if Cubase is open: Lower Zone > MIDI Remote > Reload Scripts)."
-    return 0
-}
-deckUpdate
 
 # ---------------------------------------------------------------- 6. check and finish
 BAD=""
@@ -317,7 +257,7 @@ See the log: ~/Library/Logs/Artifacts Button.log"
 log "installed OK: $(echo $WHERE | tr '\n' ' ')"
 
 if [ -n "$APP" ]; then
-    echo "@done Ready. Open Cubase (or press the green button).${BUILD:+ Build: $BUILD}${DECKNOTE:+ $DECKNOTE}"
+    echo "@done Ready. Open Cubase (or press the green button).${BUILD:+ Build: $BUILD}"
     log "done"; exit 0
 fi
 CUBASE="$(ls -d /Applications/Cubase*.app /Applications/*/Cubase*.app 2>/dev/null | sort | tail -n 1)"
@@ -326,9 +266,7 @@ msg="Artifacts is installed and ready:
 $(echo "$PLUGINS" | paste -sd ',' - | sed 's/,/, /g')
 (VST3 for Cubase, Audio Units for Logic)${BUILD:+
 
-Build: $BUILD}${DECKNOTE:+
-
-$DECKNOTE}"
+Build: $BUILD}"
 if [ -n "$CUBASE" ]; then
     a="$(ask "$msg" "Open $(basename "$CUBASE" .app)" "Done" "Open $(basename "$CUBASE" .app)")"
     [ "$a" = "Open $(basename "$CUBASE" .app)" ] && open "$CUBASE"

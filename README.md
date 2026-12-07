@@ -4,7 +4,7 @@ A Reluctant Astronaut plugin suite, made with AI and GitHub.
 
 | Plugin | What it is |
 |---|---|
-| Console RA-1 | Desk channel: drive, transformer (Nickel/Steel/Iron), channel tolerance, compression, VU meters |
+| Console 1073 | Desk channel: drive, transformer (Nickel/Steel/Iron), channel tolerance, compression, VU meters |
 | Kintsugi | Valve, tape (wow, flutter, hum, wear) and a living Instability knob |
 | Duality | The EMT-140 plate, and (as an ARA extension) effects on single words of a vocal: Space, Echo, Double, EQ; Perspective: Object (plate), Kensho (both) or Subject (words) |
 | Equanimity | A Pultec EQP-1A program equalizer: coupled low boost and atten, high boost with bandwidth, midrange peaks and dip (MEQ-5 style), high atten, auto gain, tube makeup stage, Path (L/R, M/S, solo) |

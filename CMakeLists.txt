@@ -90,7 +90,7 @@ set_target_properties(ArtifactsAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 set(ARTIFACTS_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/Shared ${CMAKE_CURRENT_SOURCE_DIR}/UI)
 
-# One plugin of the suite.  variant: 1 Kintsugi, 2 Console RA-1, 3 Duality, 4 Anemoia, 5 Equanimity
+# One plugin of the suite.  variant: 1 Kintsugi, 2 Console 1073, 3 Duality, 4 Anemoia, 5 Equanimity
 function(artifacts_plugin TARGET PRODUCT CODE VARIANT)
     string(TOLOWER ${TARGET} TARGET_LC)
     set(ARA_ARGS "")

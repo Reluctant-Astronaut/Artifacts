@@ -1,4 +1,4 @@
-**Artifacts** - six plug-ins by Reluctant Astronaut: **Console RA-1** and **Kintsugi** (analog console and tape character), **Duality** (the EMT-140 plate, and effects on single words of a vocal: space, echo, double, EQ), **Equanimity** (Pultec-style EQ) and **Samadhi** (a two-stage vocal compressor: a fast FET stage, a valve, a slow opto stage, all on one Effort dial) and **Mettā** (a de-harsher for voices and acoustic instruments, with a de-esser). Free, for friends and family.
+**Artifacts** - six plug-ins by Reluctant Astronaut: **Console 1073** and **Kintsugi** (analog console and tape character), **Duality** (the EMT-140 plate, and effects on single words of a vocal: space, echo, double, EQ), **Equanimity** (Pultec-style EQ) and **Samadhi** (a two-stage vocal compressor: a fast FET stage, a valve, a slow opto stage, all on one Effort dial) and **Mettā** (a de-harsher for voices and acoustic instruments, with a de-esser). Free, for friends and family.
 
 ### Mac (Logic, Cubase, Studio One, Reaper, Ableton ...)
 1. Download **Artifacts-for-Mac.zip** below and open it. Drag **Artifacts Button** to your Applications folder.

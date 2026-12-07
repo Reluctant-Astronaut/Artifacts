@@ -4137,7 +4137,8 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
             k->slider.setVisible (false); k->readout.setVisible (false); k->printed = false;
         }
         speedDrum.setVisible (false);
-        tapeLamp.setVisible (false); tapeSwitch.setVisible (false);
+        tapeLamp.setTooltip ("Auto gain: as loud out as in, however hard the preamp and the desk are driven");
+        tapeSwitch.setTooltip ("Auto gain on / off");
         glue->name = "Compression";
         for (auto* k : { hum, bias, sag, tone, vMix, speed, tSat, wow, flutter, wear, drift }) k->marks.clear();
         // the preamp, in the manner of a 1073: gain in 5 dB steps, and its low cut
@@ -4901,6 +4902,7 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
 {
     // The panel is built from slots (the names of the Console and Kintsugi controls); the other plugins
     // bind their own controls to the same slots
+    if (mockVariant == 2 && slot == "tapeon") return "autogain";   // the Console: its Auto Gain lamp and lever
     if (mockVariant == 5)   // Equanimity: the slots that carry its controls; every other slot has no parameter
     {
         static const std::pair<const char*, const char*> banked[] = {   // the controls each bank has its own copy of
@@ -5534,6 +5536,11 @@ void ArtifactsEditor::layoutPanel()
         placeKnob (*mix, 0, 0, out, outColW);
         const int vcx = out.x + 134;
         shift (*mix, vcx - (out.x + outColW / 2), 0);
+        {   // Auto Gain: lamp and lever (27 px apart, as on the section headings) left of Mix, its name under them
+            const int acx = out.x + 30, acy = row1Y + knobSize / 2 - 6;
+            tapeLamp.setBounds (acx - 14 - 24, acy - 24, 48, 48);
+            tapeSwitch.setBounds (acx + 13 - 11, acy - 17, 22, 34);
+        }
         {
             const int cx = out.x + 2 * outColW - 38;
             const int top = row1Y - 6, bottom = row1Y + 2 * rowH + 22;
@@ -6288,7 +6295,7 @@ void ArtifactsEditor::renderPlate()
         pg.drawText ("ASTRONAUT", nameCx - 130, H - 46, 260, 22, Justification::centred);
 
         pg.setFont (KintsugiFonts::serif (47.0f).withExtraKerningFactor (0.14f));
-        pg.drawText (String::fromUTF8 (mockVariant == 2 ? "CONSOLE" : mockVariant == 3 ? "DUALITY" : mockVariant == 4 ? "ANEMOIA" : mockVariant == 5 ? "EQUANIMITY" : mockVariant == 6 ? "SAMADHI" : mockVariant == 7 ? "METT\xc4\x80" : "KINTSUGI"), 62, 28, 600, 54, Justification::centredLeft);
+        pg.drawText (String::fromUTF8 (mockVariant == 2 ? "CONSOLE 1073" : mockVariant == 3 ? "DUALITY" : mockVariant == 4 ? "ANEMOIA" : mockVariant == 5 ? "EQUANIMITY" : mockVariant == 6 ? "SAMADHI" : mockVariant == 7 ? "METT\xc4\x80" : "KINTSUGI"), 62, 28, 600, 54, Justification::centredLeft);
    // centred on the header, level with the logo
 
         // Section brackets:  |---- TITLE (lamp) ----|
@@ -6538,6 +6545,13 @@ void ArtifactsEditor::renderPlate()
             g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
             g.drawText ("LEARN", tapeLamp.getBounds().getCentreX() + 13 - 60, tapeSwitch.getBottom() + 3, 120, 12, Justification::centred);
             g.drawText ("DELTA", noiseLamp.getBounds().getCentreX() + 13 - 60, noiseSwitch.getBottom() + 3, 120, 12, Justification::centred);
+        }
+        if (mockVariant == 2)   // the Console's Auto Gain engraving, under its lamp and lever
+        {
+            g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));
+            g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
+            const int acx = (tapeLamp.getBounds().getCentreX() + tapeSwitch.getBounds().getCentreX()) / 2;
+            g.drawText ("AUTO GAIN", acx - 60, tapeSwitch.getBottom() + 5, 120, 12, Justification::centred);
         }
         if (mockVariant == 6)   // the Auto Gain switch's engraving, under the hero
         {

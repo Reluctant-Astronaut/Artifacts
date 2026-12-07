@@ -3,7 +3,7 @@
 
 using namespace analog;
 
-// One engine, two plugins: Console RA-1 (variant 2) is the desk channel on its own, with the bus compressor;
+// One engine, two plugins: Console 1073 (variant 2) is the desk channel on its own, with the bus compressor;
 // Kintsugi (variant 1) is the valve, the tape machine, the hum and the instability, without the console.
 #ifndef ARTIFACTS_VARIANT
  #define ARTIFACTS_VARIANT 1
@@ -283,6 +283,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout StripProcessor::createLayout
             AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return "No. " + String (v); })));
         addPct ("glue", "Compression", 0.0f);   // off on tracks; turn it up on the master
         addChoice ("meter", "Meter", { "In", "GR", "Out" }, 2);
+        // as loud out as in, however hard the preamp and the desk are driven (off: a project from before keeps its levels)
+        addChoice ("autogain", "Auto Gain", { "Off", "On" }, 0);
     }
     else
     {
@@ -344,7 +346,7 @@ StripProcessor::StripProcessor()
     pTone = get ("tone", 1.0f); pValveMix = get ("vmix", 1.0f);
     pTapeOn = get ("tapeon"); pSpeed = get ("speed", 1.0f); pTapeSat = get ("tsat", 0.35f);
     pWow = get ("wow"); pFlutter = get ("flutter"); pWear = get ("wear");
-    pMix = get ("mix", 1.0f); pOutput = get ("output");
+    pMix = get ("mix", 1.0f); pOutput = get ("output"); pAutoGain = get ("autogain");
 
     // Every new instance takes the next channel on the imaginary desk, so each track is a little different
     const int ch = instanceCount.fetch_add (1) % 24 + 1;
@@ -461,6 +463,9 @@ void StripProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     glueEnvDb = 0.0f;
     glueRms = 0.0f; glueRef = 0.004f; glueShort = 0.0f; glueMakeup = 0.0f;
     heatAcc = 0.0f;
+    for (auto& a : agHp) a[0] = a[1] = 0.0f;
+    for (auto& a : agSh) a[0] = a[1] = 0.0f;
+    loudIn = loudOut = 0.0f; autoGain = 1.0f;
 
 
     struct Init { juce::SmoothedValue<float>* s; std::atomic<float>* p; double secs; };
@@ -604,6 +609,19 @@ void StripProcessor::processChunk (float* L, float* R, int n)
         valveTone.setCutoffFrequency (std::min (2000.0f * std::pow (10.0f, tone.b * 1.3f), osRate * 0.45f));
         tapeHF.setCutoffFrequency (std::min (spd.hfHz * tol.hfFreq * (1.0f - 0.6f * wear.b * std::sqrt (wear.b)) * driftTone, fs * 0.48f));
     }
+
+    // ---- auto gain: K-weighted loudness of the input and of the processed path over ~3 s; the correction follows
+    // slowly (1.5 s), so it levels the sound of the settings, never the song's dynamics ----
+    const bool agOn = pAutoGain->load() > 0.5f;
+    const auto agCoef = [fs] (double secs) { return (float) (1.0 - std::exp (-1.0 / (secs * (double) fs))); };
+    const float loudC = agCoef (3.0), agC = agCoef (1.5);
+    const float khC = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 60.0f / fs),
+                ksC = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 1500.0f / fs);
+    const auto kweight = [&] (int io, int c, float x)
+    {
+        agHp[io][c] += khC * (x - agHp[io][c]); const float hp = x - agHp[io][c];
+        agSh[io][c] += ksC * (hp - agSh[io][c]); return hp + 0.58f * (hp - agSh[io][c]);   // (+4 dB above ~1.5 kHz)
+    };
 
     // Dry copy, delayed to line up with the processed signal
     float* dL = dryBuf.getWritePointer (0);
@@ -906,6 +924,18 @@ void StripProcessor::processChunk (float* L, float* R, int n)
             const float fl = outDC[0].process (l), fr = outDC[1].process (r);
             l += dc * (fl - l);
             r += dc * (fr - r);
+        }
+        // auto gain: the processed path as loud as what came in (both measured at the same moment: the dry copy is aligned)
+        {
+            const float a = kweight (0, 0, dL[i]), b = kweight (0, 1, dR[i]);
+            loudIn += loudC * (0.5f * (a * a + b * b) - loudIn);
+            const float c = kweight (1, 0, l), d = kweight (1, 1, r);
+            loudOut += loudC * (0.5f * (c * c + d * d) - loudOut);
+            if (agOn && loudIn > 1.0e-6f && loudOut > 1.0e-9f)   // (above about -60 dB: silence and fades leave it where it is)
+                autoGain += agC * (juce::jlimit (0.1f, 4.0f, std::sqrt (loudIn / loudOut)) - autoGain);
+            else if (! agOn)
+                autoGain += agC * 4.0f * (1.0f - autoGain);
+            l *= autoGain; r *= autoGain;
         }
         // Mix: hard ends, so 100 % is purely the processed path and 0 % is purely the (delayed) dry path
         const float m = mix.at (t), og = outG.at (t);

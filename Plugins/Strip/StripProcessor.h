@@ -126,6 +126,10 @@ private:
 
     // ---- output ----
     analog::OnePoleHP outDC[2];
+    // ---- auto gain (the Console): loudness in and out over seconds, the processed path brought back to the input's level ----
+    std::atomic<float>* pAutoGain = nullptr;
+    float agHp[2][2] {}, agSh[2][2] {};   // [in/out][channel]: the K-weighting's states
+    float loudIn = 0.0f, loudOut = 0.0f, autoGain = 1.0f;
 
     // ---- smoothed controls ----
     juce::SmoothedValue<float> sConsoleDrive, sHum, sGlue, sDrift,

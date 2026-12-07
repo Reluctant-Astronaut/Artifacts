@@ -11,7 +11,7 @@ function(artifacts_add TARGET PRODUCT CODE VARIANT SOURCES)
     target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/Strip ${CMAKE_CURRENT_LIST_DIR}/Duality ${CMAKE_CURRENT_LIST_DIR}/Anemoia ${CMAKE_CURRENT_LIST_DIR}/Equanimity ${CMAKE_CURRENT_LIST_DIR}/Samadhi ${CMAKE_CURRENT_LIST_DIR}/Metta)
 endfunction()
 
-artifacts_add(Console  "Console RA-1" ArC1 2 "${STRIP_SOURCES}" Dynamics)
+artifacts_add(Console  "Console 1073" ArC1 2 "${STRIP_SOURCES}" Dynamics)
 artifacts_add(Kintsugi "Kintsugi"     ArK1 1 "${STRIP_SOURCES}" Distortion)
 
 set(DUALITY_SOURCES ${CMAKE_CURRENT_LIST_DIR}/Duality/DualityProcessor.cpp ${CMAKE_CURRENT_LIST_DIR}/Duality/DualityARA.cpp)

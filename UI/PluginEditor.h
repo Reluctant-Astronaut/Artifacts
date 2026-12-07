@@ -266,7 +266,7 @@ public:
     // 3 = tolex with piping and chrome corners, 4 = hammertone steel, 5 = glazed ceramic mended with gold
     static constexpr int defaultCaseStyle = 5;   // the glazed ceramic case, mended with gold
     static inline int caseStyleOverride = -1;   // for previews
-    static inline int mockVariant = ARTIFACTS_VARIANT;   // 1 Kintsugi, 2 Console RA-1, 3 Duality, 4 Anemoia, 5 Equanimity (set per plugin at build time)
+    static inline int mockVariant = ARTIFACTS_VARIANT;   // 1 Kintsugi, 2 Console 1073, 3 Duality, 4 Anemoia, 5 Equanimity (set per plugin at build time)
     bool sizeReady = false, laidOut = false;
     float pendingTextBoost = 1.0f; double resizeAt = 0;   // re-drawn with larger writing once resizing stops
     void applyTextBoost (float b);
