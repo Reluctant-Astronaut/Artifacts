@@ -34,6 +34,7 @@ jobs:
 
       - name: Build the Hi-Fi sound device (BlackHole, renamed)
         run: |
+          set -o pipefail
           mkdir -p out/driver
           bash tools/hifi-driver/build-driver.sh out/driver 2>&1 | tee -a build.log
 
@@ -48,9 +49,9 @@ jobs:
             codesign --force --deep --sign - "$b"
             codesign --verify --deep --verbose "$b"
           done
-          (cd out/plugin && ditto -c -k . ../Acoustics-Plugin.zip)
+          (cd out && ditto -c -k --keepParent plugin Acoustics-Plugin.zip)
           (cd out/app && ditto -c -k --keepParent "Acoustics Measure.app" ../Acoustics-Measure.zip)
-          (cd out/driver && ditto -c -k . ../Acoustics-HiFi-Device.zip)
+          (cd out && ditto -c -k --keepParent driver Acoustics-HiFi-Device.zip)
           printf 'commit %s\n%s\n' "$(git rev-parse --short HEAD)" "$(date -u '+%Y-%m-%d %H:%M UTC')" > out/build-info.txt
 
       - name: Validate the VST3 with pluginval
@@ -75,7 +76,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat tests.log build.log pluginval.log > all.log 2>/dev/null || echo "no log" > all.log
+          : > all.log
+          for f in tests.log build.log pluginval.log; do [ -f $f ] && { echo "==== $f"; cat $f; } >> all.log; done
           gh release delete acoustics-log --yes --cleanup-tag || true
           gh release create acoustics-log --target "$GITHUB_SHA" --latest=false --prerelease \
             --title "Acoustics - build log" --notes "Log of the latest Acoustics build ($(git rev-parse --short HEAD))." all.log

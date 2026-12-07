@@ -79,8 +79,8 @@ xattr -dr com.apple.quarantine "$TMP/p" "$TMP/a" "$TMP/d" 2>/dev/null || true
 status "Installing the plug-in…"
 VST3="$HOME/Library/Audio/Plug-Ins/VST3"; AU="$HOME/Library/Audio/Plug-Ins/Components"
 mkdir -p "$VST3" "$AU"
-for b in "$TMP"/p/vst3/*.vst3; do [ -d "$b" ] && { rm -rf "$VST3/$(basename "$b")"; ditto "$b" "$VST3/$(basename "$b")"; } >> "$LOG" 2>&1; done
-for b in "$TMP"/p/au/*.component; do [ -d "$b" ] && { rm -rf "$AU/$(basename "$b")"; ditto "$b" "$AU/$(basename "$b")"; } >> "$LOG" 2>&1; done
+for b in "$TMP"/p/plugin/vst3/*.vst3; do [ -d "$b" ] && { rm -rf "$VST3/$(basename "$b")"; ditto "$b" "$VST3/$(basename "$b")"; } >> "$LOG" 2>&1; done
+for b in "$TMP"/p/plugin/au/*.component; do [ -d "$b" ] && { rm -rf "$AU/$(basename "$b")"; ditto "$b" "$AU/$(basename "$b")"; } >> "$LOG" 2>&1; done
 # let Logic/GarageBand see the new Audio Unit straight away
 killall -9 AudioComponentRegistrar >/dev/null 2>&1 || true
 
@@ -100,12 +100,13 @@ log "app installed in $DEST"
 
 # ---------------------------------------------------------------- 4. Hi-Fi sound device (needs the password once)
 NOTE=""
-if [ -d "$TMP/d/$DRIVER" ]; then
-    NEWV="$(defaults read "$TMP/d/$DRIVER/Contents/Info" RAAcousticsDriverBuild 2>/dev/null || echo new)"
+DDIR="$TMP/d/driver"
+if [ -d "$DDIR/$DRIVER" ]; then
+    NEWV="$(defaults read "$DDIR/$DRIVER/Contents/Info" RAAcousticsDriverBuild 2>/dev/null || echo new)"
     OLDV="$(defaults read "$HAL/$DRIVER/Contents/Info" RAAcousticsDriverBuild 2>/dev/null || echo none)"
     if [ "$NEWV" != "$OLDV" ]; then
         status "Adding the Hi-Fi sound device - macOS will ask for your password…"
-        cp -R "$TMP/d/$DRIVER" "$TMP/$DRIVER.install"
+        cp -R "$DDIR/$DRIVER" "$TMP/$DRIVER.install"
         if osascript -e "do shell script \"rm -rf '$HAL/$DRIVER' && mkdir -p '$HAL' && cp -R '$TMP/$DRIVER.install' '$HAL/$DRIVER' && chown -R root:wheel '$HAL/$DRIVER' && xattr -dr com.apple.quarantine '$HAL/$DRIVER'; killall coreaudiod\" with administrator privileges" >> "$LOG" 2>&1; then
             log "Hi-Fi device installed ($NEWV)"
             NOTE=" The Hi-Fi sound device 'RA Acoustics Hi-Fi' was added (sound may have paused for a second)."

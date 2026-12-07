@@ -12,11 +12,14 @@ git clone --depth 1 --branch "$BH_TAG" https://github.com/ExistentialAudio/Black
 cd "$work/bh"
 name="RA Acoustics Hi-Fi"
 bundle="com.reluctantastronaut.acoustics.hifi"
+# The name has spaces, which Xcode's preprocessor setting would split, so it is written into the source
+# instead (BlackHole only sets these when they are not defined yet).
+printf '#define kDriver_Name "%s"\n#define kPlugIn_BundleID "%s"\n#define kNumber_Of_Channels 2\n' "$name" "$bundle" > "$work/top.c"
+cat BlackHole/BlackHole.c >> "$work/top.c" && mv "$work/top.c" BlackHole/BlackHole.c
 xcodebuild -project BlackHole.xcodeproj -configuration Release -target BlackHole \
   CONFIGURATION_BUILD_DIR="$work/build" ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM="" \
-  PRODUCT_BUNDLE_IDENTIFIER=$bundle \
-  GCC_PREPROCESSOR_DEFINITIONS='$GCC_PREPROCESSOR_DEFINITIONS kNumber_Of_Channels=2 kPlugIn_BundleID=\"'$bundle'\" kDriver_Name=\"'"$name"'\"' -quiet
+  PRODUCT_BUNDLE_IDENTIFIER=$bundle -quiet
 drv="$work/build/BlackHole.driver"
 # its own plug-in UUID, so it never collides with a real BlackHole install
 uuid=$(uuidgen)
