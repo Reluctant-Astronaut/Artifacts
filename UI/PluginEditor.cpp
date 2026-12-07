@@ -3988,7 +3988,7 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
     if (mockVariant == 2)
     {
         Layout::colW = 104; Layout::sectionGap = 64; Layout::outColW = 160;
-        Layout::W = Layout::marginX * 2 + 150 + 2 * Layout::colW + 2 * Layout::outColW + 2 * Layout::sectionGap;   // Preamp | Desk | Output
+        Layout::W = Layout::marginX * 2 + 4 * 100 + 2 * Layout::colW + 2 * Layout::outColW + 2 * Layout::sectionGap;   // Preamp (with its EQ) | Desk | Output
     }
     else if (mockVariant == 3)
     {
@@ -4132,19 +4132,31 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
     }
     if (mockVariant == 2)
     {
-        for (auto* k : { hum, bias, sag, tone, vMix, speed, tSat, wow, flutter, wear, drift })
+        for (auto* k : { glue, tone, vMix, speed, tSat, wear, drift })
         {
             k->slider.setVisible (false); k->readout.setVisible (false); k->printed = false;
         }
         speedDrum.setVisible (false);
         tapeLamp.setTooltip ("Auto gain: as loud out as in, however hard the preamp and the desk are driven");
         tapeSwitch.setTooltip ("Auto gain on / off");
-        glue->name = "Compression";
-        for (auto* k : { hum, bias, sag, tone, vMix, speed, tSat, wow, flutter, wear, drift }) k->marks.clear();
+        for (auto* k : { hum, bias, sag, tone, vMix, speed, tSat, wow, flutter, wear, drift, glue }) k->marks.clear();
+        // the 1073's EQ: Low, Mid and High, each knob's frequency switch under it (the High is fixed at 12 kHz)
+        hum->name = "Low"; sag->name = "Mid"; bias->name = "High";
+        for (auto* k : { hum, sag, bias }) { k->slider.getProperties().set ("brass", false); k->stepLabels = { "-", "+" }; }
+        hum->slider.setTooltip ("Low shelf: up to 16 dB of boost or cut at the frequency below");
+        sag->slider.setTooltip ("Mid: a broad bell, up to 18 dB, at the frequency below; it narrows as it is pushed");
+        bias->slider.setTooltip ("High shelf at 12 kHz: up to 16 dB of air, or a softer top");
+        wow->name = "Low Freq"; wow->stepLabels = { "35", "60", "110", "220" }; wow->steps = 4;
+        wow->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.35f, juce::MathConstants<float>::pi * 2.65f, true);
+        wow->slider.setTooltip ("The low shelf's frequency (Hz)");
+        flutter->name = "Mid Freq"; flutter->stepLabels = { ".36", ".7", "1.6", "3.2", "4.8", "7.2" }; flutter->steps = 6;
+        flutter->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.2f, juce::MathConstants<float>::pi * 2.8f, true);
+        flutter->slider.setTooltip ("The mid's frequency (kHz)");
+        for (auto* k : { wow, flutter }) { k->slider.getProperties().set ("pointer", true); k->slider.setEnabled (true); }   // red pointers, as the Low Cut
         // the preamp, in the manner of a 1073: gain in 5 dB steps, and its low cut
         vDrive->name = "Gain";
         vDrive->slider.getProperties().set ("brass", false);
-        vDrive->slider.setTooltip ("Preamp gain, in 5 dB steps: how hard the preamp, the desk and the compressor are driven. Bring the Output down to match");
+        vDrive->slider.setTooltip ("Preamp gain, in 5 dB steps: how hard the preamp and the desk are driven. Bring the Output down to match, or turn on Auto Gain");
         vType->name = "Low Cut"; vType->stepLabels = { "OFF", "50", "80", "160", "300" }; vType->steps = 5;
         vType->slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.3f, juce::MathConstants<float>::pi * 2.7f, true);
         vType->slider.setTooltip ("The preamp's low cut: 18 dB per octave, at 50, 80, 160 or 300 Hz");
@@ -4158,11 +4170,11 @@ ArtifactsEditor::ArtifactsEditor (ArtifactsProcessor& p)
         {
             if (auto* p = proc.apvts.getParameter ("meter"))   // In, GR, Out, and round again
             {
-                const int next = (juce::roundToInt (paramValue ("meter", 2.0f)) + 1) % 3;
+                const int next = juce::roundToInt (paramValue ("meter", 1.0f)) == 0 ? 1 : 0;   // In and Out
                 p->beginChangeGesture(); p->setValueNotifyingHost (p->convertTo0to1 ((float) next)); p->endChangeGesture();
             }
         };
-        meterSwitch.setTooltip ("Meter: input, gain reduction or output");
+        meterSwitch.setTooltip ("Meter: input or output");
         plateArea.addAndMakeVisible (meterSwitch);
     }
     if (mockVariant == 3)
@@ -4902,7 +4914,12 @@ juce::String ArtifactsEditor::rid (const juce::String& slot) const
 {
     // The panel is built from slots (the names of the Console and Kintsugi controls); the other plugins
     // bind their own controls to the same slots
-    if (mockVariant == 2 && slot == "tapeon") return "autogain";   // the Console: its Auto Gain lamp and lever
+    if (mockVariant == 2)   // the Console: its Auto Gain lamp and lever, and the 1073 EQ's knobs
+    {
+        static const std::pair<const char*, const char*> map[] = { { "tapeon", "autogain" }, { "hum", "eqlow" }, { "wow", "eqlowf" },
+            { "sag", "eqmid" }, { "flutter", "eqmidf" }, { "bias", "eqhigh" } };
+        for (auto& m : map) if (slot == m.first) return m.second;
+    }
     if (mockVariant == 5)   // Equanimity: the slots that carry its controls; every other slot has no parameter
     {
         static const std::pair<const char*, const char*> banked[] = {   // the controls each bank has its own copy of
@@ -5126,6 +5143,7 @@ void ArtifactsEditor::timerCallback()
         tapeLamp.setGlow (tOn ? 1.0f : 0.0f);
     }
     if (mockVariant == 1) hum->slider.setEnabled (true);   // hum lives on the Kintsugi on its own: not tied to a section switch
+    if (mockVariant == 2) for (auto* k : { hum, wow, sag, flutter, bias }) k->slider.setEnabled (vOn);   // the Console: the EQ is the preamp's
     if (mockVariant == 6)   // Samadhi: the hero and Warmth belong to no one stage; the slow stage's lamp is its own
     {
         drift->slider.setEnabled (true); tSat->slider.setEnabled (true); tone->slider.setEnabled (true);
@@ -5244,16 +5262,12 @@ void ArtifactsEditor::timerCallback()
             if (changed) drift->slider.repaint();
         }
     }
-    else if (mockVariant == 2)   // the Console's three-way meter: what goes in, how much the compressor is taking, what comes out
+    else if (mockVariant == 2)   // the Console's meter: what goes in, or what comes out (the lever's top and bottom)
     {
-        const int mode = juce::roundToInt (paramValue ("meter", 2.0f));
-        meterSwitch.setMode (mode);
-        if (mode == 1) { vuL.setDirectVU (-proc.getGainReduction()); vuR.setDirectVU (-proc.getGainReduction()); }
-        else
-        {
-            vuL.setMeanSquare (mode == 0 ? proc.getInputLevel (0) : proc.getMeterLevel (0));
-            vuR.setMeanSquare (mode == 0 ? proc.getInputLevel (1) : proc.getMeterLevel (1));
-        }
+        const bool in = juce::roundToInt (paramValue ("meter", 1.0f)) == 0;
+        meterSwitch.setMode (in ? 0 : 2);
+        vuL.setMeanSquare (in ? proc.getInputLevel (0) : proc.getMeterLevel (0));
+        vuR.setMeanSquare (in ? proc.getInputLevel (1) : proc.getMeterLevel (1));
     }
     else
     {
@@ -5527,11 +5541,14 @@ void ArtifactsEditor::layoutPanel()
     if (mockVariant == 2)
     {
         auto shift = [] (Knob& k, int dx, int dy) { k.slider.setBounds (k.slider.getBounds().translated (dx, dy)); k.readout.setBounds (k.readout.getBounds().translated (dx, dy)); };
-        const auto pre = addSection ("Preamp", 1, 150, &valveLamp, &valveSwitch);
-        placeKnob (*vDrive, 0, 0, pre, 150); placeKnob (*vType, 0, 1, pre, 150);
+        const auto pre = addSection ("Preamp", 4, 100, &valveLamp, &valveSwitch);   // Gain over Low Cut, then the EQ: Low, Mid, High
+        placeKnob (*vDrive, 0, 0, pre, 100); placeKnob (*vType, 0, 1, pre, 100);
+        placeKnob (*hum, 1, 0, pre, 100); placeKnob (*wow, 1, 1, pre, 100);
+        placeKnob (*sag, 2, 0, pre, 100); placeKnob (*flutter, 2, 1, pre, 100);
+        placeKnob (*bias, 3, 0, pre, 100);
         const auto desk = addSection ("Desk", 2, colW, &consoleLamp, &consoleSwitch);
         placeKnob (*cDrive, 0, 0, desk); placeKnob (*iron, 1, 0, desk);
-        placeKnob (*channel, 0, 1, desk); placeKnob (*glue, 1, 1, desk);
+        placeKnob (*channel, 0.5f, 1, desk);
         const auto out = addSection ("Output", 2, outColW, &peakLamp);
         placeKnob (*mix, 0, 0, out, outColW);
         const int vcx = out.x + 134;
@@ -6552,6 +6569,10 @@ void ArtifactsEditor::renderPlate()
             g.setFont (KintsugiFonts::serif (9.5f).withExtraKerningFactor (0.16f));
             const int acx = (tapeLamp.getBounds().getCentreX() + tapeSwitch.getBounds().getCentreX()) / 2;
             g.drawText ("AUTO GAIN", acx - 60, tapeSwitch.getBottom() + 5, 120, 12, Justification::centred);
+            // the High's fixed frequency, engraved where the others have their switch
+            const auto hb = bias->slider.getBounds();
+            g.setFont (KintsugiFonts::serif (11.0f).withExtraKerningFactor (0.16f));
+            g.drawText ("12 KHZ", hb.getCentreX() - 50, wow->slider.getBounds().getCentreY() - 7, 100, 14, Justification::centred);
         }
         if (mockVariant == 6)   // the Auto Gain switch's engraving, under the hero
         {
@@ -6590,7 +6611,7 @@ void ArtifactsEditor::renderPlate()
             const auto sb = meterSwitch.getBounds();
             const bool sam = mockVariant == 6;   // (Samadhi: the fast stage's reduction, the slow stage's, the output)
             g.drawText (sam ? "FAST" : "IN",  sb.getX() - 14, sb.getY() - 15, sb.getWidth() + 28, 12, Justification::centred);
-            g.drawText (sam ? "SLOW" : "GR",  sb.getX() - 40, sb.getCentreY() - 6, 36, 12, Justification::centredRight);
+            if (sam) g.drawText ("SLOW", sb.getX() - 40, sb.getCentreY() - 6, 36, 12, Justification::centredRight);
             g.drawText ("OUT", sb.getX() - 10, sb.getBottom() + 3, sb.getWidth() + 20, 12, Justification::centred);
         }
 

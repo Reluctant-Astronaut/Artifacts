@@ -233,8 +233,9 @@ namespace
             { "Desk", {} },   // the defaults
             { "Clean Channel", { { "cdrive", 0.22f }, { "xfmr", 0.0f } } },
             { "Warm Tracking", { { "cdrive", 0.45f }, { "xfmr", 1.0f } } },
-            { "Iron Weight", { { "cdrive", 0.55f }, { "xfmr", 2.0f }, { "glue", 0.2f } } },
-            { "Bus Glue", { { "glue", 0.55f }, { "cdrive", 0.35f }, { "xfmr", 2.0f } } },
+            { "Iron Weight", { { "cdrive", 0.55f }, { "xfmr", 2.0f } } },
+            { "Vocal Presence", { { "vtype", 2.0f }, { "vdrive", 5.0f }, { "eqmid", 2.0f }, { "eqmidf", 3.0f }, { "eqhigh", 2.0f } } },
+            { "Warm Acoustic", { { "vtype", 1.0f }, { "eqlow", 2.0f }, { "eqlowf", 2.0f }, { "eqmid", -2.0f }, { "eqmidf", 0.0f } } },
         };
         static const std::vector<Program> kintsugiList {
             { "Valve and Tape", {} },   // the defaults
@@ -276,13 +277,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout StripProcessor::createLayout
         p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "vdrive", 1 }, "Preamp Gain", NormalisableRange<float> (-20.0f, 20.0f, 5.0f), 0.0f,
             AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return (v > 0.5f ? "+" : "") + String (roundToInt (v)) + " dB"; })));
         addChoice ("vtype", "Preamp Low Cut", { "Off", "50 Hz", "80 Hz", "160 Hz", "300 Hz" }, 0);
+        // the 1073's EQ (its frequencies are the hardware's switch positions)
+        const auto db = AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
+            { return (v > 0.05f ? "+" : "") + String (v, std::abs (v) < 9.95f ? 1 : 0) + " dB"; });
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eqlow", 1 }, "EQ Low", NormalisableRange<float> (-16.0f, 16.0f, 0.5f), 0.0f, db));
+        addChoice ("eqlowf", "EQ Low Freq", { "35 Hz", "60 Hz", "110 Hz", "220 Hz" }, 1);
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eqmid", 1 }, "EQ Mid", NormalisableRange<float> (-18.0f, 18.0f, 0.5f), 0.0f, db));
+        addChoice ("eqmidf", "EQ Mid Freq", { "360 Hz", "700 Hz", "1.6 kHz", "3.2 kHz", "4.8 kHz", "7.2 kHz" }, 3);
+        p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { "eqhigh", 1 }, "EQ High (12 kHz)", NormalisableRange<float> (-16.0f, 16.0f, 0.5f), 0.0f, db));
         addChoice ("consoleon", "Desk In", outIn, 1);
         addPct ("cdrive", "Drive", 0.30f);
         addChoice ("xfmr", "Transformer", { "Nickel", "Steel", "Iron" }, 1);
         p.push_back (std::make_unique<AudioParameterInt> (ParameterID { "channel", 1 }, "Channel", 1, 24, 1,
             AudioParameterIntAttributes().withStringFromValueFunction ([] (int v, int) { return "No. " + String (v); })));
-        addPct ("glue", "Compression", 0.0f);   // off on tracks; turn it up on the master
-        addChoice ("meter", "Meter", { "In", "GR", "Out" }, 2);
+        // (no compressor: Samadhi is the suite's compressor; a project's old Compression setting is let go)
+        addChoice ("meter", "Meter", { "In", "Out" }, 1);
         // as loud out as in, however hard the preamp and the desk are driven (off: a project from before keeps its levels)
         addChoice ("autogain", "Auto Gain", { "Off", "On" }, 0);
     }
@@ -335,11 +344,13 @@ StripProcessor::StripProcessor()
     if constexpr (isConsole)   // (the Console has no valve: its valve slots are the preamp's)
     {
         pPreOn = get ("valveon"); pPreGain = get ("vdrive"); pPreHpf = get ("vtype");
+        pEqLow = get ("eqlow"); pEqLowF = get ("eqlowf", 1.0f); pEqMid = get ("eqmid"); pEqMidF = get ("eqmidf", 3.0f); pEqHigh = get ("eqhigh");
         pValveOn = get ("valve-none"); pValveDrive = get ("valve-none-drive", 0.3f); pValveType = get ("valve-none-type", 1.0f);
     }
     else
     {
         pPreOn = get ("pre-none"); pPreGain = get ("pre-none-gain"); pPreHpf = get ("pre-none-hpf");
+        pEqLow = get ("eq-none"); pEqLowF = get ("eq-none-lf", 1.0f); pEqMid = get ("eq-none-mid"); pEqMidF = get ("eq-none-mf", 3.0f); pEqHigh = get ("eq-none-hi");
         pValveOn = get ("valveon"); pValveDrive = get ("vdrive", 0.3f); pValveType = get ("vtype", 1.0f);
     }
     pBias = get ("bias", 0.5f); pSag = get ("sag", 0.3f);
@@ -486,6 +497,8 @@ void StripProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     sPreGain.reset (sr, 0.03);
     sPreGain.setCurrentAndTargetValue (dbToGain (pPreGain->load()));
     preHpIdx = -1;
+    for (auto& v : eqSet) v = 99.0f;   // (the EQ is made again for this rate)
+    eqFlat = true;
 }
 
 //==============================================================================
@@ -638,6 +651,7 @@ void StripProcessor::processChunk (float* L, float* R, int n)
     // the preamp's gain drives the compressor harder, as on the desk =================
     {
         const int hp = isConsole ? juce::jlimit (0, 4, juce::roundToInt (pPreHpf->load())) : 0;
+        setEq (sr);
         if (hp != preHpIdx)
         {
             preHpIdx = hp;
@@ -657,6 +671,11 @@ void StripProcessor::processChunk (float* L, float* R, int n)
                 {
                     float l = L[i] * g, r = R[i] * g;
                     if (preHpIdx > 0) { l = preHP[0].process (l); r = preHP[1].process (r); }
+                    if (! eqFlat)
+                    {
+                        l = eqHi[0].process (eqMid[0].process (eqLo[0].process (l)));
+                        r = eqHi[1].process (eqMid[1].process (eqLo[1].process (r)));
+                    }
                     L[i] += on * (l - L[i]); R[i] += on * (r - R[i]);
                 }
             }
@@ -1024,4 +1043,45 @@ juce::AudioProcessorEditor* StripProcessor::createEditor()
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new StripProcessor();
+}
+
+// ---- the 1073's EQ: coefficients made when a setting moves (RBJ shapes, voiced to the hardware's curves) ----
+void StripProcessor::setEq (double rate)
+{
+    const float now[5] { pEqLow->load(), pEqLowF->load(), pEqMid->load(), pEqMidF->load(), pEqHigh->load() };
+    bool same = true;
+    for (int i = 0; i < 5; ++i) same = same && std::abs (now[i] - eqSet[i]) < 1.0e-4f;
+    if (same) return;
+    const bool wasFlat = eqFlat;
+    std::copy (now, now + 5, eqSet);
+    eqFlat = std::abs (now[0]) < 0.01f && std::abs (now[2]) < 0.01f && std::abs (now[4]) < 0.01f;
+    if (eqFlat) return;
+    if (wasFlat) for (int c = 0; c < 2; ++c) { eqLo[c].reset(); eqMid[c].reset(); eqHi[c].reset(); }
+    static constexpr double loHz[] = { 35.0, 60.0, 110.0, 220.0 }, midHz[] = { 360.0, 700.0, 1600.0, 3200.0, 4800.0, 7200.0 };
+    const auto shelf = [rate] (Biquad& f, bool high, double hz, double dB, double q)
+    {
+        const double A = std::pow (10.0, dB / 40.0), w = juce::MathConstants<double>::twoPi * std::min (hz, rate * 0.45) / rate,
+                     cw = std::cos (w), al = std::sin (w) / (2.0 * q), sA = 2.0 * std::sqrt (A) * al;
+        const double s = high ? -1.0 : 1.0;
+        const double a0 = (A + 1) + s * (A - 1) * cw + sA;
+        f.b0 = A * ((A + 1) - s * (A - 1) * cw + sA) / a0;
+        f.b1 = s * 2 * A * ((A - 1) - s * (A + 1) * cw) / a0;
+        f.b2 = A * ((A + 1) - s * (A - 1) * cw - sA) / a0;
+        f.a1 = -s * 2 * ((A - 1) + s * (A + 1) * cw) / a0;
+        f.a2 = ((A + 1) + s * (A - 1) * cw - sA) / a0;
+    };
+    const auto bell = [rate] (Biquad& f, double hz, double dB, double q)
+    {
+        const double A = std::pow (10.0, dB / 40.0), w = juce::MathConstants<double>::twoPi * std::min (hz, rate * 0.45) / rate,
+                     cw = std::cos (w), al = std::sin (w) / (2.0 * q);
+        const double a0 = 1 + al / A;
+        f.b0 = (1 + al * A) / a0; f.b1 = -2 * cw / a0; f.b2 = (1 - al * A) / a0; f.a1 = -2 * cw / a0; f.a2 = (1 - al / A) / a0;
+    };
+    const int lf = juce::jlimit (0, 3, juce::roundToInt (now[1])), mf = juce::jlimit (0, 5, juce::roundToInt (now[3]));
+    for (int c = 0; c < 2; ++c)
+    {
+        shelf (eqLo[c], false, loHz[lf], now[0], 0.95);                                   // (Q above 0.71: the small bump and dip of the hardware's low shelf)
+        bell (eqMid[c], midHz[mf], now[2], 0.8 + 0.04 * std::abs ((double) now[2]));      // broad, narrowing as it is pushed
+        shelf (eqHi[c], true, 12000.0, now[4], 0.55);                                     // a gentle 12 kHz shelf
+    }
 }

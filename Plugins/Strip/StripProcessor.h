@@ -115,6 +115,16 @@ private:
         }
         void reset() { z1 = z2 = zp = xp = 0; } };
     HPF3 preHP[2]; int preHpIdx = -1;
+    // the 1073's three-band EQ, after its gain and low cut: a low shelf (35/60/110/220 Hz) with the hardware's small
+    // overshoot, a broad mid bell (360 Hz - 7.2 kHz, narrowing as it is turned up) and a gentle 12 kHz shelf
+    struct Biquad { double b0=1,b1=0,b2=0,a1=0,a2=0, z1=0,z2=0;
+        float process (float x) { const double y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return (float) y; }
+        void reset() { z1 = z2 = 0; } };
+    Biquad eqLo[2], eqMid[2], eqHi[2];
+    float eqSet[5] { 99.0f, 99.0f, 99.0f, 99.0f, 99.0f };   // (the settings the coefficients were made for)
+    bool eqFlat = true;
+    std::atomic<float> *pEqLow = nullptr, *pEqLowF = nullptr, *pEqMid = nullptr, *pEqMidF = nullptr, *pEqHigh = nullptr;
+    void setEq (double rate);
     analog::OnePoleLP preIronLP[2], preTopLP[2];
     analog::OnePoleHP preDC[2];
     juce::SmoothedValue<float> sPreGain, sPreOn;
