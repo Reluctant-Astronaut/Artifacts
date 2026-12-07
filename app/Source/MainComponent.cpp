@@ -153,12 +153,7 @@ MainComponent::MainComponent()
     // ---------- measure page
     label (stepInfo, "", measurePage, true);
     stepInfo.setJustificationType (juce::Justification::topLeft);
-    stepInfo.setText ("Before you start:\n"
-                      "1. ECM8000 in an SSL 18 mic input, 48V ON for that input. Mic on a stand.\n"
-                      "2. Monitor controller at your usual mixing level - mark that position on the knob.\n"
-                      "3. Quiet room: no fans, washing machine or traffic if you can.\n"
-                      "4. Level check: play the test noise and set the SSL 18 input gain so the meter sits in the green zone.",
-                      juce::dontSendNotification);
+
     label (levelInfo, "", measurePage, true);
     for (auto* b : { &noiseLeftButton, &noiseRightButton, &stopNoiseButton, &measureButton, &redoButton, &prevButton, &nextButton })
         measurePage.addAndMakeVisible (*b);
@@ -331,6 +326,18 @@ void MainComponent::applyKindDefaults()
         g.edit.setText (*g.target > 0 ? juce::String (juce::roundToInt (*g.target * 100.0)) : juce::String(), juce::dontSendNotification);
     const auto date = juce::Time::getCurrentTime().formatted ("%Y-%m-%d");
     nameEdit.setText ((k == Kind::Studio ? "KRK V4 studio " : k == Kind::HiFi ? "Philips GL124 hi-fi " : "Speakers ") + date, juce::dontSendNotification);
+    stepInfo.setText (k == Kind::HiFi
+        ? "Before you start (Philips):\n"
+          "1. ECM8000 in an SSL 18 mic input, 48V ON. Mic on a stand.\n"
+          "2. Only the Philips may play: the outputs chosen on the Setup page must reach Headphones B (line mode) and nothing else.\n"
+          "    Mute the KRKs on the Monicon to be sure. Set the HP B knob and the amp volume to your normal listening level and mark both.\n"
+          "3. Level check: play the test noise and set the SSL 18 input gain so the meter sits in the green zone."
+        : "Before you start:\n"
+          "1. ECM8000 in an SSL 18 mic input, 48V ON for that input. Mic on a stand.\n"
+          "2. Monitor controller at your usual mixing level - mark that position on the knob. Philips silent.\n"
+          "3. Quiet room: no fans, washing machine or traffic if you can.\n"
+          "4. Level check: play the test noise and set the SSL 18 input gain so the meter sits in the green zone.",
+        juce::dontSendNotification);
     positions = positionsFor (k);
     results.assign (positions.size(), {});
     builtProfile.reset();
