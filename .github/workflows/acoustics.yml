@@ -1,0 +1,91 @@
+name: Build Acoustics
+
+# Lives only on the acoustics branch, so it never runs for the plug-in builds on main.
+on:
+  push:
+    branches: [acoustics]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to publish the release the Acoustics Button installs from
+
+jobs:
+  mac:
+    runs-on: macos-15-intel   # same runner as the Artifacts plug-ins; builds Apple Silicon + Intel in one go
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Core tests (simulated room - measure, correct, check it helps)
+        run: |
+          set -o pipefail
+          cmake -B build-tests -DOBP_BUILD_PLUGIN=OFF -DOBP_BUILD_APP=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-tests --config Release
+          ./build-tests/rc_tests 2>&1 | tee tests.log
+
+      - name: Configure (Apple Silicon and Intel in one binary)
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DOBP_BUILD_TESTS=OFF
+
+      - name: Build the plug-in (VST3 + AU) and Acoustics Measure
+        run: |
+          set -o pipefail
+          for t in RAAcoustics_VST3 RAAcoustics_AU RAAcousticsMeasure; do
+            cmake --build build --config Release --target $t -- -quiet 2>&1 | tee -a build.log
+          done
+
+      - name: Build the Hi-Fi sound device (BlackHole, renamed)
+        run: |
+          mkdir -p out/driver
+          bash tools/hifi-driver/build-driver.sh out/driver 2>&1 | tee -a build.log
+
+      - name: Sign (ad-hoc, so Apple Silicon Macs will load them) and package
+        run: |
+          set -e
+          mkdir -p out/plugin/vst3 out/plugin/au out/app
+          cp -R build/RAAcoustics_artefacts/Release/VST3/*.vst3 out/plugin/vst3/
+          cp -R build/RAAcoustics_artefacts/Release/AU/*.component out/plugin/au/
+          cp -R "build/RAAcousticsMeasure_artefacts/Release/Acoustics Measure.app" out/app/
+          for b in out/plugin/vst3/*.vst3 out/plugin/au/*.component "out/app/Acoustics Measure.app"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --deep --verbose "$b"
+          done
+          (cd out/plugin && ditto -c -k . ../Acoustics-Plugin.zip)
+          (cd out/app && ditto -c -k --keepParent "Acoustics Measure.app" ../Acoustics-Measure.zip)
+          (cd out/driver && ditto -c -k . ../Acoustics-HiFi-Device.zip)
+          printf 'commit %s\n%s\n' "$(git rev-parse --short HEAD)" "$(date -u '+%Y-%m-%d %H:%M UTC')" > out/build-info.txt
+
+      - name: Validate the VST3 with pluginval
+        continue-on-error: true
+        run: |
+          ok=0
+          for i in 1 2 3 4 5; do
+            curl -fsSL --retry 3 -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip && unzip -tq pv.zip >/dev/null 2>&1 && { ok=1; break; }
+            sleep 20
+          done
+          if [ $ok = 0 ]; then echo "::warning::pluginval could not be downloaded"; exit 0; fi
+          unzip -q pv.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate-in-process --skip-gui-tests out/plugin/vst3/*.vst3 2>&1 | tee pluginval.log
+
+      - name: Build the Acoustics Button (the red one-press installer)
+        run: |
+          ACOUSTICS_REPO="${{ github.repository }}" bash tools/AcousticsButton/build-app.sh out
+          (cd out && ditto -c -k --keepParent "Acoustics Button.app" Acoustics-Button.zip)
+
+      - name: Publish the build log (also when the build fails)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat tests.log build.log pluginval.log > all.log 2>/dev/null || echo "no log" > all.log
+          gh release delete acoustics-log --yes --cleanup-tag || true
+          gh release create acoustics-log --target "$GITHUB_SHA" --latest=false --prerelease \
+            --title "Acoustics - build log" --notes "Log of the latest Acoustics build ($(git rev-parse --short HEAD))." all.log
+
+      - name: Publish the latest build (what the Acoustics Button installs)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete acoustics-latest --yes --cleanup-tag || true
+          gh release create acoustics-latest --target "$GITHUB_SHA" --latest=false \
+            --title "Reluctant Astronaut Acoustics - latest build" \
+            --notes "Built from $(git rev-parse --short HEAD). Press the Acoustics Button to install it." \
+            out/Acoustics-Plugin.zip out/Acoustics-Measure.zip out/Acoustics-HiFi-Device.zip out/Acoustics-Button.zip out/build-info.txt

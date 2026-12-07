@@ -1,0 +1,732 @@
+#include "MainComponent.h"
+
+namespace ra {
+
+using namespace obp;
+
+// ======================================================================= defaults per kind
+std::vector<MicPosition> positionsFor (Kind k)
+{
+    const juce::String aim = " Mic horizontal, pointing forward at the screen, capsule at ear height.";
+    if (k == Kind::HiFi)
+        return {
+            { "1  Chair - head position", "Mic where your head is when you sit in the chair (between your ears)." + aim, 2.0 },
+            { "2  Chair - 25 cm left", "Move the mic 25 cm to the left of position 1." + aim, 1.0 },
+            { "3  Chair - 25 cm right", "25 cm to the right of position 1." + aim, 1.0 },
+            { "4  80 cm back", "80 cm straight back from position 1, same height." + aim, 1.0 },
+            { "5  80 cm back, 40 cm left", "80 cm back and 40 cm left of position 1." + aim, 1.0 },
+            { "6  80 cm back, 40 cm right", "80 cm back and 40 cm right of position 1." + aim, 1.0 },
+            { "7  160 cm back", "160 cm straight back from position 1." + aim, 1.0 },
+            { "8  160 cm back, 40 cm left", "160 cm back and 40 cm left." + aim, 1.0 },
+            { "9  160 cm back, 40 cm right", "160 cm back and 40 cm right." + aim, 1.0 },
+            { "10  250 cm back", "250 cm back - where you listen further back in the room." + aim, 1.0 },
+            { "11  250 cm back, 40 cm left", "250 cm back and 40 cm left." + aim, 1.0 },
+            { "12  250 cm back, 40 cm right", "250 cm back and 40 cm right." + aim, 1.0 },
+        };
+    return {
+        { "1  Listening position", "Mic exactly where the middle of your head is when you mix (between your ears)." + aim
+                                   + " This position counts double and sets the time and level alignment.", 2.0 },
+        { "2  15 cm left", "Move the mic 15 cm to the left of position 1." + aim, 1.0 },
+        { "3  15 cm right", "15 cm to the right of position 1." + aim, 1.0 },
+        { "4  15 cm forward", "15 cm towards the speakers from position 1." + aim, 1.0 },
+        { "5  15 cm back", "15 cm away from the speakers from position 1." + aim, 1.0 },
+        { "6  10 cm up", "10 cm above position 1." + aim, 1.0 },
+        { "7  10 cm down", "10 cm below position 1." + aim, 1.0 },
+        { "8  15 cm left, 15 cm back", "15 cm left and 15 cm back from position 1." + aim, 1.0 },
+        { "9  15 cm right, 15 cm back", "15 cm right and 15 cm back from position 1." + aim, 1.0 },
+    };
+}
+
+rc::RoomGeometry geometryFor (Kind k)
+{
+    if (k == Kind::HiFi)
+    {
+        auto r = rc::hifiGeometry();
+        r.speakerSpacingM = 0; r.speakerToFrontWallM = 0; r.speakerToSideWallM = 0; // not measured for the Philips
+        return r;
+    }
+    return {}; // studio KRK defaults (measured 2026-12-07)
+}
+
+// ======================================================================= construction
+MainComponent::MainComponent()
+{
+    juce::PropertiesFile::Options o;
+    o.applicationName = "Acoustics Measure"; o.filenameSuffix = ".settings";
+    o.folderName = "Reluctant Astronaut/Acoustics"; o.osxLibrarySubFolder = "Application Support";
+    props.setStorageParameters (o);
+    auto* settings = props.getUserSettings();
+
+    // ---------- audio device
+    std::unique_ptr<juce::XmlElement> saved (settings->getXmlValue ("audioDevice"));
+    juce::AudioDeviceManager::AudioDeviceSetup prefer;
+    deviceManager.initialise (8, 8, saved.get(), true);
+    if (! saved)
+    {
+        // First run: pick the SSL 18 if it is there.
+        if (auto* type = deviceManager.getCurrentDeviceTypeObject())
+        {
+            const auto in = findDevice (type, true, { "SSL" }), out = findDevice (type, false, { "SSL" });
+            if (in.isNotEmpty() && out.isNotEmpty())
+            {
+                auto s = deviceManager.getAudioDeviceSetup();
+                s.inputDeviceName = in; s.outputDeviceName = out; s.sampleRate = 48000;
+                deviceManager.setAudioDeviceSetup (s, true);
+            }
+        }
+    }
+    deviceManager.addChangeListener (this);
+    deviceManager.addAudioCallback (&audio);
+    deviceSelector = std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 1, 32, 2, 32, false, false, false, false);
+
+    // ---------- tabs
+    addAndMakeVisible (tabs);
+    tabs.setComponentID ("tabs");
+    tabs.setColour (juce::TabbedComponent::backgroundColourId, colours::background);
+    tabs.addTab ("1  Setup", colours::panel, &setupPage, false);
+    tabs.addTab ("2  Measure", colours::panel, &measurePage, false);
+    tabs.addTab ("3  Results", colours::panel, &resultsPage, false);
+    tabs.addTab ("Hi-Fi player", colours::panel, &hifiPage, false);
+
+    auto label = [] (juce::Label& l, const juce::String& t, juce::Component& p, bool bright = false)
+    {
+        l.setText (t, juce::dontSendNotification);
+        l.setColour (juce::Label::textColourId, bright ? colours::text : colours::dim);
+        p.addAndMakeVisible (l);
+    };
+
+    // ---------- setup page
+    setupPage.addAndMakeVisible (*deviceSelector);
+    label (kindL, "What are you measuring?", setupPage);
+    kindBox.addItemList ({ "Studio - KRK V4 (mixing position)", "Hi-Fi - Philips GL124 (listening area)", "Other speakers" }, 1);
+    kindBox.setSelectedItemIndex (settings->getIntValue ("kind", 0), juce::dontSendNotification);
+    kindBox.onChange = [this] { applyKindDefaults(); };
+    setupPage.addAndMakeVisible (kindBox);
+    label (nameL, "Profile name", setupPage);
+    setupPage.addAndMakeVisible (nameEdit);
+    label (outLL, "Left speaker output", setupPage);
+    label (outRL, "Right speaker output", setupPage);
+    label (micChL, "Mic input (48V on)", setupPage);
+    for (auto* b : { &outLeftBox, &outRightBox, &micChannelBox }) setupPage.addAndMakeVisible (*b);
+    micChannelBox.onChange = [this] { audio.setMeterChannel (micChannelBox.getSelectedItemIndex()); };
+    label (micL, "Microphone", setupPage);
+    micBox.addItem ("Behringer ECM8000 - no calibration file (flat)", 1);
+    micBox.addItem ("Calibration file loaded", 2);
+    micBox.setItemEnabled (2, false);
+    micBox.setSelectedId (1, juce::dontSendNotification);
+    micBox.onChange = [this] { if (micBox.getSelectedId() == 1) { micCal = {}; micName = "Behringer ECM8000 (no calibration file, treated as flat)"; } };
+    setupPage.addAndMakeVisible (micBox);
+    setupPage.addAndMakeVisible (loadCalButton);
+    loadCalButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Mic calibration file (REW / miniDSP .txt or .cal)", juce::File(), "*.txt;*.cal;*.frd");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (! f.existsAsFile()) return;
+            auto cal = parseMicCalibration (f.loadFileAsString());
+            if (cal.points.size() < 10) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Calibration", "Could not read that file."); return; }
+            micCal = cal; micName = "Behringer ECM8000 + " + f.getFileName();
+            micBox.changeItemText (2, "Calibration: " + f.getFileName());
+            micBox.setItemEnabled (2, true);
+            micBox.setSelectedId (2, juce::dontSendNotification);
+        });
+    };
+    label (geomTitle, "Placement (cm) - used for the bass predictions and placement checks", setupPage, true);
+    const char* geomNames[] = { "Tweeter spacing (centre to centre)", "Ear to tweeter", "Tweeter height", "Ear height",
+                                "Front of speaker to wall behind it", "Speaker to side wall/shelf", "Ears to wall behind you", "Room width at the speakers" };
+    double* geomTargets[] = { &geometry.speakerSpacingM, &geometry.listeningDistanceM, &geometry.tweeterHeightM, &geometry.earHeightM,
+                              &geometry.speakerToFrontWallM, &geometry.speakerToSideWallM, &geometry.earToBackWallM, &geometry.widthM };
+    for (size_t i = 0; i < geom.size(); ++i)
+    {
+        label (geom[i].label, geomNames[i], setupPage);
+        geom[i].target = geomTargets[i];
+        geom[i].edit.setInputRestrictions (6, "0123456789.");
+        geom[i].edit.onTextChange = [this] { readGeometry(); updateAdvice(); };
+        setupPage.addAndMakeVisible (geom[i].edit);
+    }
+    adviceBox.setJustificationType (juce::Justification::topLeft);
+    adviceBox.setColour (juce::Label::textColourId, colours::text);
+    adviceBox.setColour (juce::Label::backgroundColourId, colours::panel);
+    setupPage.addAndMakeVisible (adviceBox);
+
+    // ---------- measure page
+    label (stepInfo, "", measurePage, true);
+    stepInfo.setJustificationType (juce::Justification::topLeft);
+    stepInfo.setText ("Before you start:\n"
+                      "1. ECM8000 in an SSL 18 mic input, 48V ON for that input. Mic on a stand.\n"
+                      "2. Monitor controller at your usual mixing level - mark that position on the knob.\n"
+                      "3. Quiet room: no fans, washing machine or traffic if you can.\n"
+                      "4. Level check: play the test noise and set the SSL 18 input gain so the meter sits in the green zone.",
+                      juce::dontSendNotification);
+    label (levelInfo, "", measurePage, true);
+    for (auto* b : { &noiseLeftButton, &noiseRightButton, &stopNoiseButton, &measureButton, &redoButton, &prevButton, &nextButton })
+        measurePage.addAndMakeVisible (*b);
+    noiseLeftButton.onClick = [this] { if (! busy) audio.startNoise (outLeftBox.getSelectedItemIndex(), micChannelBox.getSelectedItemIndex()); };
+    noiseRightButton.onClick = [this] { if (! busy) audio.startNoise (outRightBox.getSelectedItemIndex(), micChannelBox.getSelectedItemIndex()); };
+    stopNoiseButton.onClick = [this] { if (! busy) audio.stop(); };
+    measureButton.setColour (juce::TextButton::buttonColourId, colours::corr.darker (0.5f));
+    measureButton.onClick = [this] { startPositionMeasurement(); };
+    redoButton.onClick = [this] { if (! busy && currentPos > 0) { selectPosition (currentPos - 1); startPositionMeasurement(); } };
+    prevButton.onClick = [this] { if (! busy) selectPosition (currentPos - 1); };
+    nextButton.onClick = [this] { if (! busy) selectPosition (currentPos + 1); };
+    positionTitle.setFont (juce::Font (juce::FontOptions (20.0f, juce::Font::bold)));
+    label (positionTitle, "", measurePage, true);
+    label (positionHowTo, "", measurePage, true);
+    positionHowTo.setJustificationType (juce::Justification::topLeft);
+    label (takeInfo, "", measurePage);
+    takeInfo.setJustificationType (juce::Justification::topLeft);
+    micMeter.getDb = [this] { return audio.getMode() == AudioEngine::Mode::HiFi ? -120.0f : audio.getMicPeakDb(); };
+    measurePage.addAndMakeVisible (micMeter);
+    hifiMeter.getDb = [this] { return isHiFiRunning() ? audio.getOutPeakDb() : -120.0f; };
+    hifiMeter.greenLo = -40; hifiMeter.greenHi = -3;
+    hifiPage.addAndMakeVisible (hifiMeter);
+    listModel.owner = this;
+    positionList.setModel (&listModel);
+    positionList.setRowHeight (24);
+    positionList.setColour (juce::ListBox::backgroundColourId, colours::panel);
+    measurePage.addAndMakeVisible (positionList);
+
+    // ---------- results page
+    resultsPage.addAndMakeVisible (resultPlot);
+    resultPlot.setRange (-24, 18);
+    label (resultInfo, "Measure all positions first.", resultsPage, true);
+    resultInfo.setJustificationType (juce::Justification::topLeft);
+    resultsPage.addAndMakeVisible (saveButton);
+    saveButton.setColour (juce::TextButton::buttonColourId, colours::corr.darker (0.5f));
+    saveButton.onClick = [this] { saveProfile(); };
+
+    // ---------- Hi-Fi page
+    label (hifiInfo, "", hifiPage, true);
+    hifiInfo.setJustificationType (juce::Justification::topLeft);
+    hifiInfo.setText ("Plays your Mac's sound (Tidal, Spotify, YouTube...) through a room profile, outside Cubase.\n"
+                      "In Tidal choose the output 'RA Acoustics Hi-Fi' (or set it as the Mac's sound output). This app picks it up,\n"
+                      "corrects it and sends it to the speaker outputs below. The menu-bar icon switches Hi-Fi / Studio / Headphones / Bypass.",
+                      juce::dontSendNotification);
+    label (hifiOutL, "Speaker outputs (L / R)", hifiPage);
+    label (hifiProfileL, "Room profile", hifiPage);
+    label (hifiTargetL, "Target", hifiPage);
+    label (hifiBassL, "Bass", hifiPage);
+    label (hifiTiltL, "Tilt", hifiPage);
+    label (hifiStatus, "", hifiPage, true);
+    for (auto* b : { &hifiOutLeft, &hifiOutRight, &hifiProfileBox, &hifiTargetBox, &hifiModeBox }) hifiPage.addAndMakeVisible (*b);
+    hifiModeBox.addItemList ({ "Hi-Fi - Philips profile", "Studio - KRK profile", "Headphones - NDH 30", "Bypass (no correction)" }, 1);
+    hifiModeBox.setSelectedItemIndex (0, juce::dontSendNotification);
+    hifiModeBox.onChange = [this] { setListenMode ((ListenMode) (hifiModeBox.getSelectedItemIndex() + 1)); };
+    hifiTargetBox.addItemList ({ "Flat", "House", "Harman (in-room)", "Translation", "Hi-Fi Warm" }, 1);
+    hifiTargetBox.setSelectedItemIndex (settings->getIntValue ("hifiTarget", 4), juce::dontSendNotification);
+    for (auto* b : { &hifiTargetBox, &hifiProfileBox }) b->onChange = [this] { pushHiFiSettings(); };
+    for (auto* s : { &hifiBass, &hifiTilt })
+    {
+        s->setSliderStyle (juce::Slider::LinearHorizontal);
+        s->setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+        s->onValueChange = [this] { pushHiFiSettings(); };
+        hifiPage.addAndMakeVisible (*s);
+    }
+    hifiBass.setRange (-6, 6, 0.1); hifiBass.setTextValueSuffix (" dB"); hifiBass.setValue (settings->getDoubleValue ("hifiBass", 0), juce::dontSendNotification);
+    hifiTilt.setRange (-1.5, 1.5, 0.05); hifiTilt.setTextValueSuffix (" dB/oct"); hifiTilt.setValue (settings->getDoubleValue ("hifiTilt", 0), juce::dontSendNotification);
+    for (auto* b : { &hifiStart, &hifiCorrection }) hifiPage.addAndMakeVisible (*b);
+    hifiStart.onClick = [this] { isHiFiRunning() ? stopHiFi() : startHiFi(); };
+    hifiCorrection.setClickingTogglesState (true);
+    hifiCorrection.setToggleState (true, juce::dontSendNotification);
+    hifiCorrection.setColour (juce::TextButton::buttonOnColourId, colours::corr.darker (0.4f));
+    hifiCorrection.onClick = [this]
+    {
+        hifiCorrection.setButtonText (hifiCorrection.getToggleState() ? "Correction ON" : "Bypassed");
+        audio.hifi.setEnabled (hifiCorrection.getToggleState());
+    };
+
+    applyKindDefaults();
+    refreshChannelBoxes();
+    enableAllChannels();
+    refreshHiFiProfiles();
+    setSize (1100, 760);
+    startTimerHz (20);
+}
+
+MainComponent::~MainComponent()
+{
+    stopTimer();
+    audio.stop();
+    if (auto* s = props.getUserSettings())
+    {
+        if (! isHiFiRunning()) if (auto xml = deviceManager.createStateXml()) s->setValue ("audioDevice", xml.get());
+        s->setValue ("kind", kindBox.getSelectedItemIndex());
+        s->setValue ("outLeft", outLeftBox.getSelectedItemIndex());
+        s->setValue ("outRight", outRightBox.getSelectedItemIndex());
+        s->setValue ("micChannel", micChannelBox.getSelectedItemIndex());
+        s->setValue ("hifiTarget", hifiTargetBox.getSelectedItemIndex());
+        s->setValue ("hifiBass", hifiBass.getValue());
+        s->setValue ("hifiTilt", hifiTilt.getValue());
+        s->setValue ("hifiOutLeft", hifiOutLeft.getSelectedItemIndex());
+        s->setValue ("hifiOutRight", hifiOutRight.getSelectedItemIndex());
+        props.saveIfNeeded();
+    }
+    deviceManager.removeAudioCallback (&audio);
+    deviceManager.removeChangeListener (this);
+    deviceManager.closeAudioDevice();
+}
+
+// ======================================================================= device handling
+juce::String MainComponent::findDevice (juce::AudioIODeviceType* type, bool input, const juce::StringArray& keywords)
+{
+    type->scanForDevices();
+    for (auto& n : type->getDeviceNames (input))
+        for (auto& k : keywords) if (n.containsIgnoreCase (k)) return n;
+    return {};
+}
+
+void MainComponent::enableAllChannels()
+{
+    // All channels on, so a channel number in the menus is the same as its index in the callback.
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    if (dev == nullptr) return;
+    auto s = deviceManager.getAudioDeviceSetup();
+    const int ni = dev->getInputChannelNames().size(), no = dev->getOutputChannelNames().size();
+    juce::BigInteger in, out; in.setRange (0, ni, true); out.setRange (0, no, true);
+    if (s.inputChannels == in && s.outputChannels == out && ! s.useDefaultInputChannels && ! s.useDefaultOutputChannels) return;
+    s.inputChannels = in; s.outputChannels = out; s.useDefaultInputChannels = s.useDefaultOutputChannels = false;
+    forcingChannels = true;
+    deviceManager.setAudioDeviceSetup (s, true);
+    forcingChannels = false;
+}
+
+void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    if (forcingChannels) return;
+    enableAllChannels();
+    refreshChannelBoxes();
+}
+
+void MainComponent::refreshChannelBoxes()
+{
+    auto* dev = deviceManager.getCurrentAudioDevice();
+    auto* s = props.getUserSettings();
+    auto fill = [] (juce::ComboBox& b, const juce::StringArray& names, int wanted)
+    {
+        const int keep = b.getNumItems() > 0 ? b.getSelectedItemIndex() : wanted;
+        b.clear (juce::dontSendNotification);
+        for (int i = 0; i < names.size(); ++i) b.addItem (juce::String (i + 1) + ": " + names[i], i + 1);
+        if (names.size() > 0) b.setSelectedItemIndex (juce::jlimit (0, names.size() - 1, keep), juce::dontSendNotification);
+    };
+    const auto outs = dev ? dev->getOutputChannelNames() : juce::StringArray();
+    const auto ins = dev ? dev->getInputChannelNames() : juce::StringArray();
+    if (! isHiFiRunning())
+    {
+        fill (outLeftBox, outs, s->getIntValue ("outLeft", 0));
+        fill (outRightBox, outs, s->getIntValue ("outRight", 1));
+        fill (micChannelBox, ins, s->getIntValue ("micChannel", 0));
+        audio.setMeterChannel (micChannelBox.getSelectedItemIndex());
+    }
+    fill (hifiOutLeft, outs, s->getIntValue ("hifiOutLeft", 0));
+    fill (hifiOutRight, outs, s->getIntValue ("hifiOutRight", 1));
+}
+
+// ======================================================================= setup page
+void MainComponent::applyKindDefaults()
+{
+    const auto k = kind();
+    geometry = geometryFor (k);
+    for (auto& g : geom)
+        g.edit.setText (*g.target > 0 ? juce::String (juce::roundToInt (*g.target * 100.0)) : juce::String(), juce::dontSendNotification);
+    const auto date = juce::Time::getCurrentTime().formatted ("%Y-%m-%d");
+    nameEdit.setText ((k == Kind::Studio ? "KRK V4 studio " : k == Kind::HiFi ? "Philips GL124 hi-fi " : "Speakers ") + date, juce::dontSendNotification);
+    positions = positionsFor (k);
+    results.assign (positions.size(), {});
+    builtProfile.reset();
+    positionList.updateContent();
+    selectPosition (0);
+    updateAdvice();
+    if (k == Kind::HiFi) hifiOutLeft.setTooltip ("Which SSL 18 outputs feed the Akai receiver");
+}
+
+void MainComponent::readGeometry()
+{
+    for (auto& g : geom) *g.target = g.edit.getText().getDoubleValue() / 100.0;
+}
+
+void MainComponent::updateAdvice()
+{
+    juce::String t;
+    for (auto& a : rc::placementAdvice (geometry)) t << "- " << a << "\n";
+    if (geometry.speakerSpacingM > 0 && geometry.listeningDistanceM > geometry.speakerSpacingM * 0.5)
+    {
+        const double half = geometry.speakerSpacingM * 0.5;
+        const double ang = 2.0 * std::asin (half / geometry.listeningDistanceM) * 180.0 / rc::kPi;
+        t << "- Angle between the speakers seen from your head: " << juce::String (juce::roundToInt (ang)) << " degrees (ideal about 60).\n";
+    }
+    t << "\nExpected bass features (the measurement should show these; most cancellation dips cannot be EQ'd away):\n";
+    for (auto& p : rc::predictRoom (geometry))
+        if (p.hz >= 30 && p.hz <= 300) t << "   " << juce::String (juce::roundToInt (p.hz)).paddedLeft (' ', 4) << " Hz   " << p.what << "\n";
+    adviceBox.setText (t, juce::dontSendNotification);
+}
+
+// ======================================================================= measure page
+int MainComponent::PositionListModel::getNumRows() { return (int) owner->positions.size(); }
+
+void MainComponent::PositionListModel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
+{
+    if (row < 0 || row >= (int) owner->positions.size()) return;
+    if (selected) g.fillAll (colours::grid);
+    const auto& r = owner->results[(size_t) row];
+    g.setColour (! r.measured ? colours::dim : r.good ? colours::good : colours::warn);
+    g.fillEllipse (8.0f, h * 0.5f - 5.0f, 10.0f, 10.0f);
+    g.setColour (colours::text);
+    g.drawText (owner->positions[(size_t) row].title, 26, 0, w - 30, h, juce::Justification::centredLeft);
+}
+
+void MainComponent::PositionListModel::selectedRowsChanged (int row)
+{
+    if (row >= 0 && ! owner->busy && row != owner->currentPos) owner->selectPosition (row);
+}
+
+void MainComponent::selectPosition (int i)
+{
+    if (positions.empty()) return;
+    currentPos = juce::jlimit (0, (int) positions.size() - 1, i);
+    positionList.selectRow (currentPos, true, true);
+    positionTitle.setText ("Position " + positions[(size_t) currentPos].title, juce::dontSendNotification);
+    positionHowTo.setText (positions[(size_t) currentPos].howTo + "\nThen sit still and quiet (or step out of the way) - each position plays a sweep from the left, then the right speaker.",
+                           juce::dontSendNotification);
+    takeInfo.setText (results[(size_t) currentPos].summary, juce::dontSendNotification);
+}
+
+void MainComponent::startPositionMeasurement()
+{
+    if (busy || isHiFiRunning()) return;
+    if (deviceManager.getCurrentAudioDevice() == nullptr)
+    { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No audio device", "Choose the SSL 18 on the Setup page."); return; }
+    audio.stop();
+    sweep = rc::makeSweep (audio.getSampleRate(), 6.0, -12.0);
+    busy = true;
+    pendingLeftRecording.clear();
+    startSweepFor (0);
+}
+
+void MainComponent::startSweepFor (int channel)
+{
+    sweepChannel = channel;
+    audio.startSweep (sweep, channel == 0 ? outLeftBox.getSelectedItemIndex() : outRightBox.getSelectedItemIndex(),
+                      micChannelBox.getSelectedItemIndex());
+    takeInfo.setText (channel == 0 ? "Measuring LEFT speaker..." : "Measuring RIGHT speaker...", juce::dontSendNotification);
+}
+
+void MainComponent::sweepFinished (std::vector<float> rec)
+{
+    if (sweepChannel == 0)
+    {
+        pendingLeftRecording = std::move (rec);
+        juce::Timer::callAfterDelay (400, [this] { startSweepFor (1); });
+        return;
+    }
+    sweepChannel = -1;
+    takeInfo.setText ("Analysing...", juce::dontSendNotification);
+    const int pos = currentPos;
+    const double fs = audio.getSampleRate();
+    auto left = std::move (pendingLeftRecording);
+    juce::Thread::launch ([this, pos, fs, left = std::move (left), right = std::move (rec), safe = juce::Component::SafePointer<MainComponent> (this)]() mutable
+    {
+        if (safe == nullptr) return;
+        analyseTakes (pos, std::move (left), std::move (right), fs);
+    });
+}
+
+void MainComponent::analyseTakes (int position, std::vector<float> left, std::vector<float> right, double fs)
+{
+    PositionResult r; r.measured = true; r.good = true;
+    juce::String summary;
+    const auto g = rc::makeGrid();
+    const char* names[] = { "Left", "Right" };
+    std::vector<float>* recs[] = { &left, &right };
+    for (int c = 0; c < 2; ++c)
+    {
+        rc::Take t;
+        t.ir = rc::deconvolve (*recs[c], sweep);
+        t.info = rc::analyseImpulse (t.ir, *recs[c], fs);
+        t.weight = positions[(size_t) position].weight;
+        r.caps[(size_t) c] = rc::captureFromTake (t, fs, g);
+        r.excessPhase[(size_t) c] = rc::lowFrequencyExcessPhase (t.ir, t.info.peakIndex, fs, g);
+        r.arrivalMs[(size_t) c] = t.info.arrivalSamples / fs * 1000.0;
+        float peak = 0; for (auto v : *recs[c]) peak = std::max (peak, std::abs (v));
+        const double peakDb = juce::Decibels::gainToDecibels (peak, -120.0f);
+        summary << names[c] << ": signal-to-noise " << juce::String (juce::roundToInt (t.info.peakToNoiseDb)) << " dB, mic peak "
+                << juce::String (peakDb, 1) << " dBFS, arrival " << juce::String (r.arrivalMs[(size_t) c], 2) << " ms";
+        if (t.info.clipped) { r.good = false; summary << "  - CLIPPED: lower the SSL input gain and redo"; }
+        else if (peakDb < -45) { r.good = false; summary << "  - very quiet: raise the input gain (48V on?) and redo"; }
+        else if (t.info.peakToNoiseDb < 40) { r.good = false; summary << "  - noisy: something loud in the room? Redo"; }
+        summary << "\n";
+    }
+    if (std::abs (r.arrivalMs[0] - r.arrivalMs[1]) > 2.0 && position == 0)
+        summary << "Left and right arrive " << juce::String (std::abs (r.arrivalMs[0] - r.arrivalMs[1]), 2)
+                << " ms apart - check the mic is centred between the speakers.\n";
+    r.summary = summary;
+    juce::MessageManager::callAsync ([this, position, r = std::move (r), safe = juce::Component::SafePointer<MainComponent> (this)]() mutable
+    {
+        if (safe == nullptr) return;
+        results[(size_t) position] = std::move (r);
+        busy = false;
+        positionList.repaint();
+        takeInfo.setText (results[(size_t) position].summary, juce::dontSendNotification);
+        const bool good = results[(size_t) position].good;
+        const bool all = std::all_of (results.begin(), results.end(), [] (auto& x) { return x.measured; });
+        if (all) { buildResults(); if (good) tabs.setCurrentTabIndex (2); }
+        else if (good) selectPosition (position + 1);
+    });
+}
+
+// ======================================================================= results
+void MainComponent::buildResults()
+{
+    std::vector<rc::ChannelTakes> chans (2);
+    for (size_t p = 0; p < results.size(); ++p)
+        for (size_t c = 0; c < 2; ++c)
+        {
+            if (! results[p].measured) return;
+            chans[c].captures.push_back (results[p].caps[c]);
+            if (p == 0) { chans[c].mainExcessPhase = results[p].excessPhase[c]; chans[c].mainArrivalMs = results[p].arrivalMs[c]; }
+        }
+    auto prof = rc::buildProfile (nameEdit.getText().toStdString(), chans, audio.getSampleRate(), micCal);
+    prof.kind = kind() == Kind::HiFi ? "hifi" : "speakers";
+    prof.created = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M").toStdString();
+    prof.mic = micName.toStdString();
+    builtProfile = prof;
+
+    const auto& g = prof.grid;
+    std::vector<ResponsePlot::Curve> curves;
+    const double off = rc::bandMean (prof.channels[0].fineDb, g, 300, 3000);
+    curves.push_back (ResponsePlot::fromGrid ("Left", colours::left, g, prof.channels[0].fineDb, -off));
+    curves.push_back (ResponsePlot::fromGrid ("Right", colours::right, g, prof.channels[1].fineDb, -off));
+    std::vector<ResponsePlot::Marker> marks;
+    for (auto& p : rc::predictRoom (geometry)) if (p.hz >= 30 && p.hz <= 300) marks.push_back ({ p.hz, p.what });
+    resultPlot.setCurves (curves);
+    resultPlot.setMarkers (marks);
+    resultPlot.setTitle ("Measured in-room response (yellow lines = predicted bass features)");
+
+    juce::String t;
+    t << "Alignment: left " << juce::String (prof.channels[0].delayMs, 2) << " ms / " << juce::String (prof.channels[0].levelDb, 1) << " dB,  right "
+      << juce::String (prof.channels[1].delayMs, 2) << " ms / " << juce::String (prof.channels[1].levelDb, 1) << " dB\n";
+    t << "Speakers reach down to about " << juce::String (juce::roundToInt (std::min (prof.channels[0].fLow, prof.channels[1].fLow))) << " Hz in this room; the correction stops there.\n";
+    if (std::abs (prof.channels[0].levelDb - prof.channels[1].levelDb) > 3) t << "Left and right differ by more than 3 dB - check the speakers' own volume/trim settings.\n";
+    const bool allGood = std::all_of (results.begin(), results.end(), [] (auto& x) { return x.good; });
+    if (! allGood) t << "Some positions had warnings (yellow on the Measure page). Consider redoing them before saving.\n";
+    t << "Save the profile, then choose it in Reluctant Astronaut Acoustics in Cubase (Control Room insert) or on the Hi-Fi page.";
+    resultInfo.setText (t, juce::dontSendNotification);
+}
+
+void MainComponent::saveProfile()
+{
+    if (! builtProfile) { buildResults(); if (! builtProfile) return; }
+    builtProfile->name = nameEdit.getText().toStdString();
+    auto* setup = new juce::DynamicObject();
+    for (auto& g : geom) setup->setProperty (g.label.getText().removeCharacters (" ()/'"), g.edit.getText().getDoubleValue());
+    setup->setProperty ("positions", (int) positions.size());
+    auto f = fileForNewProfile (nameEdit.getText());
+    if (f.replaceWithText (profileToJson (*builtProfile, juce::var (setup))))
+    {
+        refreshHiFiProfiles();
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Saved",
+            "Profile saved as \"" + f.getFileNameWithoutExtension() + "\".\nIn the plugin, press Refresh and choose it.");
+    }
+    else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not saved", "Could not write " + f.getFullPathName());
+}
+
+// ======================================================================= Hi-Fi player
+void MainComponent::refreshHiFiProfiles()
+{
+    const auto keep = hifiProfileBox.getText();
+    hifiProfileBox.clear (juce::dontSendNotification);
+    int i = 1;
+    for (auto& f : listProfiles()) hifiProfileBox.addItem (f.getFileNameWithoutExtension(), i++);
+    if (keep.isNotEmpty()) for (int k = 0; k < hifiProfileBox.getNumItems(); ++k) if (hifiProfileBox.getItemText (k) == keep) hifiProfileBox.setSelectedItemIndex (k, juce::dontSendNotification);
+    hifiProfileBox.setTextWhenNothingSelected (hifiProfileBox.getNumItems() ? "Choose a profile" : "No profiles yet - measure first");
+}
+
+void MainComponent::pushHiFiSettings()
+{
+    EngineSettings s;
+    s.headphones = listenMode == ListenMode::Headphones;
+    s.speakerTarget = (rc::Target) juce::jmax (0, hifiTargetBox.getSelectedItemIndex());
+    s.bassDb = hifiBass.getValue(); s.tiltDbPerOct = hifiTilt.getValue();
+    s.phaseMode = rc::PhaseMode::Linear;
+    audio.hifi.setSettings (s);
+    audio.hifi.setEnabled (listenMode != ListenMode::Bypass && hifiCorrection.getToggleState());
+    audio.hifi.setProfile (loadProfile (profilesDirectory().getChildFile (hifiProfileBox.getText() + ".json")));
+}
+
+void MainComponent::setListenMode (ListenMode m)
+{
+    listenMode = m;
+    if (m == ListenMode::Off) { stopHiFi(); return; }
+    hifiModeBox.setSelectedItemIndex ((int) m - 1, juce::dontSendNotification);
+    // Pick the newest profile of the matching kind.
+    if (m == ListenMode::HiFiPhilips || m == ListenMode::StudioKrk)
+    {
+        juce::File best;
+        for (auto& f : listProfiles())
+        {
+            auto p = loadProfile (f);
+            if (! p) continue;
+            const bool isHiFi = p->kind == "hifi";
+            if (isHiFi != (m == ListenMode::HiFiPhilips)) continue;
+            if (best == juce::File() || f.getLastModificationTime() > best.getLastModificationTime()) best = f;
+        }
+        for (int k = 0; k < hifiProfileBox.getNumItems(); ++k)
+            if (hifiProfileBox.getItemText (k) == best.getFileNameWithoutExtension()) hifiProfileBox.setSelectedItemIndex (k, juce::dontSendNotification);
+        if (m == ListenMode::StudioKrk && hifiTargetBox.getSelectedItemIndex() == 4) hifiTargetBox.setSelectedItemIndex (2, juce::dontSendNotification);
+        if (m == ListenMode::HiFiPhilips) hifiTargetBox.setSelectedItemIndex (props.getUserSettings()->getIntValue ("hifiTarget", 4), juce::dontSendNotification);
+    }
+    if (! isHiFiRunning()) startHiFi();
+    pushHiFiSettings();
+    if (onListenModeChanged) onListenModeChanged();
+}
+
+void MainComponent::startHiFi()
+{
+    if (isHiFiRunning()) return;
+    audio.stop();
+    auto* type = deviceManager.getCurrentDeviceTypeObject();
+    if (type == nullptr) return;
+    const auto in = findDevice (type, true, { "RA Acoustics Hi-Fi", "BlackHole" });
+    if (in.isEmpty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Hi-Fi input missing",
+            "The 'RA Acoustics Hi-Fi' sound device was not found. Run the installer again (it installs it).");
+        listenMode = ListenMode::Off;
+        return;
+    }
+    if (auto xml = deviceManager.createStateXml()) props.getUserSettings()->setValue ("audioDevice", xml.get());
+    auto s = deviceManager.getAudioDeviceSetup();
+    measurementOutputDevice = s.outputDeviceName;
+    s.inputDeviceName = in;   // output stays on the SSL 18
+    forcingChannels = true;
+    const auto err = deviceManager.setAudioDeviceSetup (s, true);
+    forcingChannels = false;
+    enableAllChannels();
+    if (err.isNotEmpty()) { juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Hi-Fi", err); return; }
+    if (listenMode == ListenMode::Off) listenMode = (ListenMode) (hifiModeBox.getSelectedItemIndex() + 1);
+    pushHiFiSettings();
+    audio.startHiFi (hifiOutLeft.getSelectedItemIndex(), hifiOutRight.getSelectedItemIndex());
+    hifiStart.setButtonText ("Stop Hi-Fi");
+    if (onListenModeChanged) onListenModeChanged();
+}
+
+void MainComponent::stopHiFi()
+{
+    if (! isHiFiRunning()) { listenMode = ListenMode::Off; return; }
+    audio.stop();
+    listenMode = ListenMode::Off;
+    std::unique_ptr<juce::XmlElement> saved (props.getUserSettings()->getXmlValue ("audioDevice"));
+    forcingChannels = true;
+    deviceManager.initialise (8, 8, saved.get(), true);
+    forcingChannels = false;
+    enableAllChannels();
+    refreshChannelBoxes();
+    hifiStart.setButtonText ("Start Hi-Fi");
+    if (onListenModeChanged) onListenModeChanged();
+}
+
+// ======================================================================= timer / painting
+void MainComponent::timerCallback()
+{
+    if (audio.isSweepDone()) sweepFinished (audio.takeRecording());
+    const auto mode = audio.getMode();
+    meterDb = mode == AudioEngine::Mode::HiFi ? audio.getOutPeakDb() : audio.getMicPeakDb();
+    if (mode == AudioEngine::Mode::Noise)
+    {
+        const float rms = audio.getMicRmsDb();
+        juce::String t = "Mic level " + juce::String (rms, 1) + " dBFS RMS - ";
+        t << (rms < -45 ? "too low: raise the SSL input gain (is 48V on?)" : rms < -35 ? "a little low: raise the gain"
+              : rms > -15 ? "too hot: lower the input gain" : "good");
+        levelInfo.setText (t, juce::dontSendNotification);
+    }
+    else if (mode == AudioEngine::Mode::Sweep) levelInfo.setText ("Sweep " + juce::String ((int) (audio.getProgress() * 100)) + "%", juce::dontSendNotification);
+    else if (! busy) levelInfo.setText ("", juce::dontSendNotification);
+    if (isHiFiRunning())
+        hifiStatus.setText ("Playing: " + hifiModeBox.getText() + "   |   latency " + juce::String (juce::roundToInt (audio.hifi.getLatencySamples() / juce::jmax (1.0, audio.getSampleRate()) * 1000.0)) + " ms",
+                            juce::dontSendNotification);
+    else hifiStatus.setText ("Stopped", juce::dontSendNotification);
+    measureButton.setEnabled (! busy && ! isHiFiRunning());
+    redoButton.setEnabled (! busy && currentPos > 0);
+    micMeter.repaint(); hifiMeter.repaint();
+}
+
+void MainComponent::paint (juce::Graphics& g)
+{
+    g.fillAll (colours::background);
+}
+
+void MainComponent::resized()
+{
+    tabs.setBounds (getLocalBounds());
+    auto page = tabs.getLocalBounds().withTrimmedTop (tabs.getTabBarDepth()).reduced (14);
+
+    // setup
+    {
+        auto r = page;
+        auto leftCol = r.removeFromLeft (440);
+        deviceSelector->setBounds (leftCol.removeFromTop (300));
+        leftCol.removeFromTop (8);
+        auto row = [&] (juce::Label& l, juce::Component& c) { auto a = leftCol.removeFromTop (30); l.setBounds (a.removeFromLeft (150)); c.setBounds (a.reduced (2, 3)); };
+        row (kindL, kindBox); row (nameL, nameEdit); row (outLL, outLeftBox); row (outRL, outRightBox); row (micChL, micChannelBox); row (micL, micBox);
+        loadCalButton.setBounds (leftCol.removeFromTop (30).withTrimmedLeft (150).reduced (2, 3));
+        r.removeFromLeft (16);
+        geomTitle.setBounds (r.removeFromTop (24));
+        for (auto& gf : geom) { auto a = r.removeFromTop (28); gf.label.setBounds (a.removeFromLeft (260)); gf.edit.setBounds (a.removeFromLeft (80).reduced (2, 2)); }
+        r.removeFromTop (10);
+        adviceBox.setBounds (r);
+    }
+    // measure
+    {
+        auto r = page;
+        stepInfo.setBounds (r.removeFromTop (78));
+        auto lv = r.removeFromTop (32);
+        for (auto* b : { &noiseLeftButton, &noiseRightButton, &stopNoiseButton }) b->setBounds (lv.removeFromLeft (140).reduced (2));
+        lv.removeFromLeft (10);
+        micMeter.setBounds (lv.removeFromLeft (260).reduced (2, 6));
+        levelInfo.setBounds (lv.withTrimmedLeft (8));
+        r.removeFromTop (10);
+        positionList.setBounds (r.removeFromLeft (260));
+        r.removeFromLeft (16);
+        positionTitle.setBounds (r.removeFromTop (32));
+        positionHowTo.setBounds (r.removeFromTop (80));
+        auto b = r.removeFromTop (40);
+        prevButton.setBounds (b.removeFromLeft (40).reduced (2));
+        measureButton.setBounds (b.removeFromLeft (240).reduced (2));
+        nextButton.setBounds (b.removeFromLeft (40).reduced (2));
+        b.removeFromLeft (10);
+        redoButton.setBounds (b.removeFromLeft (140).reduced (2));
+        r.removeFromTop (10);
+        takeInfo.setBounds (r.removeFromTop (120));
+    }
+    // results
+    {
+        auto r = page;
+        auto bottom = r.removeFromBottom (110);
+        saveButton.setBounds (bottom.removeFromRight (160).removeFromBottom (40));
+        resultInfo.setBounds (bottom);
+        resultPlot.setBounds (r.withTrimmedBottom (8));
+    }
+    // hi-fi
+    {
+        auto r = page;
+        hifiInfo.setBounds (r.removeFromTop (70));
+        auto row = [&] (juce::Label* l, std::initializer_list<juce::Component*> cs)
+        {
+            auto a = r.removeFromTop (34);
+            if (l) l->setBounds (a.removeFromLeft (180));
+            for (auto* c : cs) c->setBounds (a.removeFromLeft (260).reduced (2, 4));
+        };
+        row (nullptr, { &hifiStart, &hifiCorrection });
+        hifiModeBox.setBounds (r.removeFromTop (34).removeFromLeft (440).withTrimmedLeft (180).reduced (2, 4));
+        row (&hifiOutL, { &hifiOutLeft, &hifiOutRight });
+        row (&hifiProfileL, { &hifiProfileBox });
+        row (&hifiTargetL, { &hifiTargetBox });
+        row (&hifiBassL, { &hifiBass });
+        row (&hifiTiltL, { &hifiTilt });
+        r.removeFromTop (10);
+        hifiStatus.setBounds (r.removeFromTop (30));
+        hifiMeter.setBounds (r.removeFromTop (24).removeFromLeft (440).withTrimmedLeft (180).reduced (2, 2));
+    }
+}
+
+} // namespace ra
