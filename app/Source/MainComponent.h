@@ -147,7 +147,8 @@ private:
     juce::Label hifiInfo, hifiOutL, hifiProfileL, hifiTargetL, hifiStatus, hifiBassL, hifiTiltL;
     juce::ComboBox hifiOutLeft, hifiOutRight, hifiProfileBox, hifiTargetBox, hifiModeBox;
     juce::Slider hifiBass, hifiTilt, hifiAmount;
-    juce::Label hifiAmountL, hifiTweakL;
+    juce::Label hifiAmountL, hifiTweakL, hifiLowL;
+    juce::ComboBox hifiLowBox;
     juce::TextButton hifiResetTweaks { "Reset tweaks" };
     obp::ResponsePlot hifiPlot;
     std::array<rc::TrimBand, 5> hifiTrim;

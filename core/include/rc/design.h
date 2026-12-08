@@ -121,6 +121,7 @@ struct DesignParams
     double maxGroupDelayMs = 30;
     std::vector<TrimBand> trim; // user tweaks, added after the automatic correction
     double amount = 1.0;        // 0..1: how much of the automatic correction is applied (tweaks always apply)
+    double lowLimitHz = 0;      // "correct down to": 0 = automatic (the low limit found in the measurement)
 };
 
 struct ChannelCorrection
@@ -178,6 +179,7 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
 
     for (auto& ch : prof.channels)
     {
+        const double fLow = p.lowLimitHz > 0 ? p.lowLimitHz : ch.fLow;
         std::vector<double> cf (g.size()), cc (g.size());
         for (size_t i = 0; i < g.size(); ++i) { cf[i] = T[i] - ch.fineDb[i]; cc[i] = T[i] - ch.coarseDb[i]; }
         const double off = bandMean (cc, g, 300, 3000);
@@ -199,7 +201,7 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
             C[i] = w * C[i] + (1 - w) * hi;
             C[i] = std::clamp (C[i], -p.maxCutDb, p.maxBoostDb);
             // Do not try to extend the speaker below what it can play in this room.
-            C[i] *= 1.0 - logFade (f, ch.fLow * 0.6, ch.fLow);
+            C[i] *= 1.0 - logFade (f, fLow * 0.6, fLow);
         }
         C = smoothValues (C, g, [] (double) { return 24.0; });
         for (size_t i = 0; i < g.size(); ++i) C[i] = C[i] * p.amount + trimDb (p.trim, g.f[i]);
@@ -212,7 +214,7 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
             for (size_t i = 0; i < g.size(); ++i)
             {
                 const double f = g.f[i];
-                const double w = logFade (f, 250, 500) * (1.0 - logFade (f, ch.fLow * 0.6, ch.fLow));
+                const double w = logFade (f, 250, 500) * (1.0 - logFade (f, fLow * 0.6, fLow));
                 cc2.phaseWeight[i] = w * p.phaseAmount * p.amount;
                 if (! ch.excessPhase.empty()) cc2.phase[i] = -ch.excessPhase[i] * w * p.phaseAmount * p.amount;
             }

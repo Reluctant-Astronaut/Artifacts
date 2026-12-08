@@ -41,6 +41,11 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     spkAtt = std::make_unique<CA> (s, "speakerTarget", speakerTargetBox);
     hpAtt = std::make_unique<CA> (s, "headphoneTarget", headphoneTargetBox);
     phaseModeAtt = std::make_unique<CA> (s, "phaseMode", phaseModeBox);
+    lowLimitBox.addItemList (obp::lowLimitNames(), 1);
+    addAndMakeVisible (lowLimitBox);
+    lowLimitAtt = std::make_unique<CA> (s, "lowLimit", lowLimitBox);
+    lowLimitBox.setTooltip ("How low the room correction works. Auto stops where the measurement shows the speakers fall away. "
+                            "Lower settings let the correction lift the deep bass, limited by Max boost.");
 
     addAndMakeVisible (profileBox);
     profileBox.onChange = [this] { if (profileBox.getSelectedId() > 0) proc.selectProfile (profileBox.getText()); };
@@ -60,6 +65,7 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     styleLabel (profileL, "Room profile", *this);
     styleLabel (targetL, "Target", *this);
     styleLabel (filterL, "Filter", *this);
+    styleLabel (lowLimitL, "Down to", *this);
     styleLabel (latencyL, "", *this);
     info.setColour (juce::Label::textColourId, colours::dim);
     info.setJustificationType (juce::Justification::topLeft);
@@ -104,7 +110,7 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     refreshPlot();
     setResizable (true, true);
     setResizeLimits (820, 520, 1600, 1000);
-    setSize (940, 650);
+    setSize (940, 680);
     startTimerHz (15);
 }
 
@@ -126,6 +132,7 @@ void RoomCorrectionEditor::updateVisibility()
     speakerTargetBox.setVisible (! hp); headphoneTargetBox.setVisible (hp);
     profileBox.setEnabled (! hp); refreshButton.setEnabled (! hp);
     phaseAmount.setEnabled (! hp);
+    lowLimitBox.setEnabled (! hp);
     syncNodes();
 }
 
@@ -227,7 +234,8 @@ void RoomCorrectionEditor::refreshPlot()
         text << juce::String (prof->name) << "  |  " << prof->positions << " positions, " << juce::String (prof->created)
              << "\nL: " << juce::String (prof->channels[0].delayMs, 2) << " ms, " << juce::String (prof->channels[0].levelDb, 1) << " dB   "
              << "R: " << juce::String (prof->channels[1].delayMs, 2) << " ms, " << juce::String (prof->channels[1].levelDb, 1) << " dB   "
-             << "Correction stops below " << juce::String (juce::roundToInt (prof->channels[0].fLow)) << " Hz (the speakers' low limit in the room)";
+             << "Correction works down to " << (s.lowLimitHz > 0 ? juce::String (juce::roundToInt (s.lowLimitHz)) + " Hz (your setting)"
+                                                                    : juce::String (juce::roundToInt (prof->channels[0].fLow)) + " Hz (auto, from the measurement)");
         plot.setMarkers ({});
     }
     else
@@ -281,12 +289,13 @@ void RoomCorrectionEditor::resized()
 
     info.setBounds (r.removeFromBottom (54));
     r.removeFromBottom (6);
-    auto bottom = r.removeFromBottom (118);
+    auto bottom = r.removeFromBottom (148);
     auto left = bottom.removeFromLeft (300);
     auto row = [&] (juce::Label& l, juce::Component& c) { auto a = left.removeFromTop (30); l.setBounds (a.removeFromLeft (60)); c.setBounds (a.reduced (2, 3)); };
     left.removeFromTop (4);
     row (targetL, speakerTargetBox); headphoneTargetBox.setBounds (speakerTargetBox.getBounds());
     row (filterL, phaseModeBox);
+    row (lowLimitL, lowLimitBox);
     levelMatchButton.setBounds (left.removeFromTop (26).withTrimmedLeft (60));
     latencyL.setBounds (left.removeFromTop (20).withTrimmedLeft (60));
     const int w = bottom.getWidth() / 5;

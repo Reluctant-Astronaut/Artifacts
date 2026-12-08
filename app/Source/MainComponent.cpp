@@ -241,6 +241,11 @@ MainComponent::MainComponent()
     hifiAmount.setValue (settings->getDoubleValue ("hifiAmount", 100), juce::dontSendNotification);
     hifiAmount.onValueChange = [this] { pushHiFiSettings(); };
     hifiPage.addAndMakeVisible (hifiAmount);
+    label (hifiLowL, "Correct down to", hifiPage);
+    hifiLowBox.addItemList (lowLimitNames(), 1);
+    hifiLowBox.setSelectedItemIndex (settings->getIntValue ("hifiLowLimit", 0), juce::dontSendNotification);
+    hifiLowBox.onChange = [this] { pushHiFiSettings(); };
+    hifiPage.addAndMakeVisible (hifiLowBox);
     hifiPage.addAndMakeVisible (hifiPlot);
     hifiPlot.setRange (-18, 18);
     hifiPlot.setNodeLimits (6.0);
@@ -291,6 +296,7 @@ MainComponent::~MainComponent()
         s->setValue ("hifiBass", hifiBass.getValue());
         s->setValue ("hifiTilt", hifiTilt.getValue());
         s->setValue ("hifiAmount", hifiAmount.getValue());
+        s->setValue ("hifiLowLimit", hifiLowBox.getSelectedItemIndex());
         saveHiFiTweaks();
         s->setValue ("hifiOutLeft", hifiOutLeft.getSelectedItemIndex());
         s->setValue ("hifiOutRight", hifiOutRight.getSelectedItemIndex());
@@ -673,6 +679,7 @@ void MainComponent::pushHiFiSettings()
     s.phaseMode = rc::PhaseMode::Linear;
     s.trim = hifiTrim;
     s.amount = hifiAmount.getValue() / 100.0;
+    s.lowLimitHz = lowLimitHzFor (hifiLowBox.getSelectedItemIndex());
     audio.hifi.setSettings (s);
     refreshHiFiPlot();
     audio.hifi.setEnabled (listenMode != ListenMode::Bypass && hifiCorrection.getToggleState());
@@ -933,6 +940,7 @@ void MainComponent::resized()
         row (&hifiBassL, { &hifiBass });
         row (&hifiTiltL, { &hifiTilt });
         row (&hifiAmountL, { &hifiAmount });
+        row (&hifiLowL, { &hifiLowBox });
         auto st = r.removeFromTop (28);
         hifiStatus.setBounds (st.removeFromLeft (560));
         hifiMeter.setBounds (st.removeFromLeft (300).reduced (2, 4));

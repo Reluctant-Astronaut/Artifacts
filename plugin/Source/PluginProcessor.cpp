@@ -9,7 +9,7 @@ namespace ids
 {
     constexpr auto enabled = "enabled", mode = "mode", spkTarget = "speakerTarget", hpTarget = "headphoneTarget",
                    bass = "bass", tilt = "tilt", phaseMode = "phaseMode", phaseAmount = "phaseAmount",
-                   maxBoost = "maxBoost", levelMatch = "levelMatch", output = "output";
+                   maxBoost = "maxBoost", levelMatch = "levelMatch", output = "output", lowLimit = "lowLimit";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout RoomCorrectionProcessor::createLayout()
@@ -29,6 +29,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RoomCorrectionProcessor::cre
                                                         AudioParameterFloatAttributes().withLabel ("%")));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::maxBoost, 1 }, "Max boost", NormalisableRange<float> (0.f, 10.f, 0.5f), 6.f,
                                                         AudioParameterFloatAttributes().withLabel ("dB")));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::lowLimit, 1 }, "Correct down to", obp::lowLimitNames(), 0));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ids::levelMatch, 1 }, "Level-matched bypass", true));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::output, 1 }, "Output", NormalisableRange<float> (-12.f, 6.f, 0.1f), 0.f,
                                                         AudioParameterFloatAttributes().withLabel ("dB")));
@@ -59,7 +60,7 @@ RoomCorrectionProcessor::RoomCorrectionProcessor()
       apvts (*this, nullptr, "OBPRoom", createLayout())
 {
     for (auto* id : { ids::enabled, ids::mode, ids::spkTarget, ids::hpTarget, ids::bass, ids::tilt, ids::phaseMode,
-                      ids::phaseAmount, ids::maxBoost, ids::levelMatch, ids::output })
+                      ids::phaseAmount, ids::maxBoost, ids::levelMatch, ids::output, ids::lowLimit })
         apvts.addParameterListener (id, this);
     for (bool hp : { false, true })
         for (int b = 0; b < numTrimBands; ++b)
@@ -121,6 +122,7 @@ void RoomCorrectionProcessor::pushSettings()
     s.phaseMode = (rc::PhaseMode) (int) v (ids::phaseMode);
     s.phaseAmount = v (ids::phaseAmount) / 100.0;
     s.maxBoostDb = v (ids::maxBoost);
+    s.lowLimitHz = obp::lowLimitHzFor ((int) v (ids::lowLimit));
     for (int b = 0; b < numTrimBands; ++b)
         s.trim[(size_t) b] = { (double) *apvts.getRawParameterValue (trimId (s.headphones, b, "Freq")),
                                (double) *apvts.getRawParameterValue (trimId (s.headphones, b, "Gain")),

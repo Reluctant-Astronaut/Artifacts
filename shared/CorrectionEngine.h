@@ -9,6 +9,10 @@
 
 namespace obp {
 
+// Choices for "Correct down to" (index 0 = automatic).
+inline const juce::StringArray& lowLimitNames() { static const juce::StringArray n { "Auto (from measurement)", "80 Hz", "70 Hz", "60 Hz", "50 Hz", "40 Hz" }; return n; }
+inline double lowLimitHzFor (int index) { const double hz[] = { 0, 80, 70, 60, 50, 40 }; return hz[juce::jlimit (0, 5, index)]; }
+
 struct EngineSettings
 {
     bool headphones = false;
@@ -18,12 +22,13 @@ struct EngineSettings
     rc::PhaseMode phaseMode = rc::PhaseMode::Linear;
     std::array<rc::TrimBand, 5> trim {}; // the user's tweaks for the current listening mode
     double amount = 1.0;                 // share of the automatic correction (0..1)
+    double lowLimitHz = 0;               // correct down to (0 = automatic)
 
     bool operator== (const EngineSettings& o) const
     {
         return headphones == o.headphones && speakerTarget == o.speakerTarget && headphoneTarget == o.headphoneTarget
             && bassDb == o.bassDb && tiltDbPerOct == o.tiltDbPerOct && phaseAmount == o.phaseAmount
-            && maxBoostDb == o.maxBoostDb && phaseMode == o.phaseMode && trim == o.trim && amount == o.amount;
+            && maxBoostDb == o.maxBoostDb && phaseMode == o.phaseMode && trim == o.trim && amount == o.amount && lowLimitHz == o.lowLimitHz;
     }
     bool operator!= (const EngineSettings& o) const { return ! (*this == o); }
 };
@@ -127,6 +132,7 @@ private:
         dp.bassDb = s.bassDb; dp.tiltDbPerOct = s.tiltDbPerOct; dp.phaseAmount = s.phaseAmount; dp.maxBoostDb = s.maxBoostDb;
         dp.trim.assign (s.trim.begin(), s.trim.end());
         dp.amount = s.amount;
+        dp.lowLimitHz = s.lowLimitHz;
         std::optional<rc::Correction> corr;
         if (s.headphones) { dp.target = s.headphoneTarget; corr = rc::designHeadphones (dp); }
         else if (prof) { dp.target = s.speakerTarget; corr = rc::designSpeakers (*prof, dp); }

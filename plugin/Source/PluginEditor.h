@@ -26,15 +26,15 @@ private:
     using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
 
     juce::TextButton enabledButton { "CORRECTION ON" };
-    juce::ComboBox modeBox, profileBox, speakerTargetBox, headphoneTargetBox, phaseModeBox;
+    juce::ComboBox modeBox, profileBox, speakerTargetBox, headphoneTargetBox, phaseModeBox, lowLimitBox;
     juce::TextButton refreshButton { "Refresh" }, resetTweaksButton { "Reset tweaks" };
     juce::ToggleButton levelMatchButton { "Level-matched A/B" };
     juce::Slider bass, tilt, phaseAmount, maxBoost, output;
-    juce::Label bassL, tiltL, phaseL, boostL, outL, targetL, filterL, profileL, modeL, info, latencyL, tweakL;
+    juce::Label bassL, tiltL, phaseL, boostL, outL, targetL, filterL, profileL, modeL, info, latencyL, tweakL, lowLimitL;
     obp::ResponsePlot plot;
 
     std::unique_ptr<BA> enabledAtt, levelAtt;
-    std::unique_ptr<CA> modeAtt, spkAtt, hpAtt, phaseModeAtt;
+    std::unique_ptr<CA> modeAtt, spkAtt, hpAtt, phaseModeAtt, lowLimitAtt;
     std::unique_ptr<SA> bassAtt, tiltAtt, phaseAtt, boostAtt, outAtt;
     int lastLatency = -1;
     juce::String lastNodeState;

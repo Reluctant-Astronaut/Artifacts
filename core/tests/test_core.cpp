@@ -241,6 +241,15 @@ int main()
         CHECK (worst < 1e-9, "correction amount 50%% halves the correction (max error %.2g dB)", worst);
     }
 
+    // --- 4d. "Correct down to" extends the correction below the detected low limit.
+    {
+        DesignParams autoP, down; down.lowLimitHz = prof.channels[0].fLow * 0.5;
+        auto a = designSpeakers (prof, autoP), b = designSpeakers (prof, down);
+        const double f = prof.channels[0].fLow * 0.58;
+        CHECK (std::abs (g.interp (a.channels[0].magDb, f)) < 0.05 && std::abs (g.interp (b.channels[0].magDb, f)) > 0.3,
+               "correct down to %.0f Hz: at %.0f Hz %.2f dB (auto) -> %.2f dB", down.lowLimitHz, f, g.interp (a.channels[0].magDb, f), g.interp (b.channels[0].magDb, f));
+    }
+
     // --- 5. Room predictions for the studio.
     {
         RoomGeometry r; r.speakerToFrontWallM = 0.8;
