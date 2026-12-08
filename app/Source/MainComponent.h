@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "AudioEngine.h"
+#include <rc/verify.h>
 #include "../../shared/ProfileIO.h"
 #include "../../shared/ResponsePlot.h"
 
@@ -55,7 +56,7 @@ public:
 private:
     // ---- pages
     struct Page : juce::Component { void paint (juce::Graphics& g) override { g.fillAll (obp::colours::background); } };
-    Page setupPage, measurePage, resultsPage, hifiPage;
+    Page setupPage, measurePage, resultsPage, checkPage, hifiPage;
     juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
 
     // ---- audio
@@ -142,6 +143,23 @@ private:
     juce::var setupVar();
     void buildResults();
     void saveProfile();
+
+    // ---- Check page: sweeps without and with the correction, at the listening position
+    juce::Label checkInfo, checkProfileL, checkTargetL, checkFilterL, checkLowL, checkPhaseL, checkStatus, checkSummary;
+    juce::ComboBox checkProfileBox, checkTargetBox, checkFilterBox, checkLowBox, checkPhaseBox;
+    juce::TextButton checkRunButton { "Run check (4 sweeps)" };
+    obp::ResponsePlot checkResponsePlot, checkTimingPlot;
+    int checkStep = -1;                       // -1 idle, 0..3 = before L, before R, after L, after R
+    std::array<std::vector<float>, 4> checkRecs;
+    std::optional<rc::Profile> checkProfile;
+    rc::DesignParams checkParams;
+    rc::FilterSet checkFilters;
+    rc::Sweep checkSweep;
+    void refreshCheckProfiles();
+    void startCheck();
+    void startCheckSweep();
+    void checkSweepFinished (std::vector<float> rec);
+    void analyseCheck (std::array<std::vector<float>, 4> recs, double fs);
 
     // ---- Hi-Fi page
     juce::Label hifiInfo, hifiOutL, hifiProfileL, hifiTargetL, hifiStatus, hifiBassL, hifiTiltL;

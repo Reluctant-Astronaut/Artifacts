@@ -2,8 +2,10 @@
 // run the full measure -> profile -> design -> FIR chain and check that it actually helps.
 #include "rc/analysis.h"
 #include "rc/fir.h"
+#include "rc/verify.h"
 #include <cstdio>
 #include <random>
+#include <array>
 #include <cstdlib>
 
 using namespace rc;
@@ -193,6 +195,38 @@ int main()
         std::vector<double> ha (a.taps[0].begin(), a.taps[0].end()), hb (b.taps[0].begin(), b.taps[0].end());
         const double s0 = gdSpread (mainIr[0]), s1 = gdSpread (convolve (mainIr[0], ha)), s2 = gdSpread (convolve (mainIr[0], hb));
         CHECK (s2 < s1 * 0.8, "bass group-delay spread 40-250 Hz: room %.2f ms, magnitude-only %.2f ms, with phase correction %.2f ms", s0, s1, s2);
+    }
+
+    // --- 2c. The Check measurement: sweeps through the correction, analysed like the app does.
+    {
+        auto corr = designSpeakers (prof, {});
+        auto fset = synthesise (corr, fs, PhaseMode::Linear);
+        std::array<std::vector<double>, 2> irB, irA; std::array<size_t, 2> pB {}, pA {};
+        for (int c = 0; c < 2; ++c)
+        {
+            auto recB = playThroughRoom (sweep, mainIr[(size_t) c], rng);
+            rc::Sweep filtered = sweep; filtered.signal = filterSweep (sweep, fset.taps[(size_t) c]);
+            auto recA = playThroughRoom (filtered, mainIr[(size_t) c], rng);
+            irB[(size_t) c] = deconvolve (recB, sweep); pB[(size_t) c] = analyseImpulse (irB[(size_t) c], recB, fs).peakIndex;
+            irA[(size_t) c] = deconvolve (recA, sweep); pA[(size_t) c] = analyseImpulse (irA[(size_t) c], recA, fs).peakIndex;
+        }
+        std::vector<double> T (g.size(), 0.0);
+        double devB = 0, devA = 0;
+        for (int c = 0; c < 2; ++c)
+        {
+            auto b = smoothPowerToDb (fdwResponsePower (irB[(size_t) c], pB[(size_t) c], fs, g, 15.0, true), g, fineFraction);
+            auto a = smoothPowerToDb (fdwResponsePower (irA[(size_t) c], pA[(size_t) c], fs, g, 15.0, true), g, fineFraction);
+            devB += deviationFromTarget (b, T, g, prof.channels[(size_t) c].fLow, 400) / 2;
+            devA += deviationFromTarget (a, T, g, prof.channels[(size_t) c].fLow, 400) / 2;
+        }
+        CHECK (devA < devB * 0.7, "check: bass deviation measured through the correction %.2f -> %.2f dB", devB, devA);
+        const double pr = std::max (preRingingDb (irA[0], pA[0], fs), preRingingDb (irA[1], pA[1], fs));
+        CHECK (pr < -35, "check: pre-ringing measured through the correction %.0f dB", pr);
+        const double phB = medianAbs (lrPhaseDifferenceDeg (irB[0], pB[0], irB[1], pB[1], fs, g), g, 40, 300);
+        const double phA = medianAbs (lrPhaseDifferenceDeg (irA[0], pA[0], irA[1], pA[1], fs, g), g, 40, 300);
+        CHECK (phA < phB, "check: L-R phase difference 40-300 Hz %.0f -> %.0f degrees", phB, phA);
+        const double sB = spreadMs (groupDelayMs (irB[0], pB[0], fs, g), g, 40, 300), sA = spreadMs (groupDelayMs (irA[0], pA[0], fs, g), g, 40, 300);
+        CHECK (sA < sB, "check: bass timing spread 40-300 Hz %.2f -> %.2f ms", sB, sA);
     }
 
     // --- 3. Every target designs without blowing up, and 96 kHz works.

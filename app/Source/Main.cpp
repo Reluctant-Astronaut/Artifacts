@@ -96,7 +96,7 @@ public:
             std::unique_ptr<ra::MainComponent> owner (content);
             content->setSize (1100, 760);
             auto& tabs = *content->findChildWithID ("tabs");
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < dynamic_cast<juce::TabbedComponent&> (tabs).getNumTabs(); ++i)
             {
                 dynamic_cast<juce::TabbedComponent&> (tabs).setCurrentTabIndex (i);
                 juce::MessageManager::getInstance()->runDispatchLoopUntil (300);

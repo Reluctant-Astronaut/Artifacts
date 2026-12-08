@@ -87,6 +87,7 @@ MainComponent::MainComponent()
     tabs.addTab ("1  Setup", colours::panel, &setupPage, false);
     tabs.addTab ("2  Measure", colours::panel, &measurePage, false);
     tabs.addTab ("3  Results", colours::panel, &resultsPage, false);
+    tabs.addTab ("4  Check", colours::panel, &checkPage, false);
     tabs.addTab ("Hi-Fi player", colours::panel, &hifiPage, false);
 
     auto label = [] (juce::Label& l, const juce::String& t, juce::Component& p, bool bright = false)
@@ -202,6 +203,39 @@ MainComponent::MainComponent()
     historyList.setColour (juce::ListBox::backgroundColourId, colours::panel);
     resultsPage.addAndMakeVisible (historyList);
 
+    // ---------- Check page
+    label (checkInfo, "", checkPage, true);
+    checkInfo.setJustificationType (juce::Justification::topLeft);
+    checkInfo.setText ("Checks the correction in your real room: mic at position 1 (as on the Measure page), same outputs and level.\n"
+                       "Plays 4 sweeps: left and right without correction, then left and right through the correction - with the settings below,\n"
+                       "which should match the plugin. (Your tweak points in Cubase are not included.)", juce::dontSendNotification);
+    label (checkProfileL, "Profile", checkPage);
+    label (checkTargetL, "Target", checkPage);
+    label (checkFilterL, "Filter", checkPage);
+    label (checkLowL, "Down to", checkPage);
+    label (checkPhaseL, "Bass phase", checkPage);
+    label (checkStatus, "", checkPage, true);
+    label (checkSummary, "", checkPage, true);
+    checkSummary.setJustificationType (juce::Justification::topLeft);
+    checkTargetBox.addItemList ({ "Flat", "House", "Harman (in-room)", "Translation", "Hi-Fi Warm" }, 1);
+    checkTargetBox.setSelectedItemIndex (settings->getIntValue ("checkTarget", 2), juce::dontSendNotification);
+    checkFilterBox.addItemList ({ "Linear phase (mixing)", "Low latency (tracking)" }, 1);
+    checkFilterBox.setSelectedItemIndex (settings->getIntValue ("checkFilter", 0), juce::dontSendNotification);
+    checkLowBox.addItemList (lowLimitNames(), 1);
+    checkLowBox.setSelectedItemIndex (settings->getIntValue ("checkLow", 0), juce::dontSendNotification);
+    checkPhaseBox.addItemList ({ "100 %", "50 %", "0 %" }, 1);
+    checkPhaseBox.setSelectedItemIndex (settings->getIntValue ("checkPhase", 0), juce::dontSendNotification);
+    for (auto* b : { &checkProfileBox, &checkTargetBox, &checkFilterBox, &checkLowBox, &checkPhaseBox }) checkPage.addAndMakeVisible (*b);
+    checkPage.addAndMakeVisible (checkRunButton);
+    checkRunButton.setColour (juce::TextButton::buttonColourId, colours::corr.darker (0.5f));
+    checkRunButton.onClick = [this] { startCheck(); };
+    checkPage.addAndMakeVisible (checkResponsePlot);
+    checkPage.addAndMakeVisible (checkTimingPlot);
+    checkResponsePlot.setRange (-18, 12);
+    checkResponsePlot.setTitle ("Measured at position 1");
+    checkTimingPlot.setRange (-10, 40);
+    checkTimingPlot.setTitle ("Bass timing: delay vs the mids (ms)");
+
     // ---------- Hi-Fi page
     label (hifiInfo, "", hifiPage, true);
     hifiInfo.setJustificationType (juce::Justification::topLeft);
@@ -277,6 +311,7 @@ MainComponent::MainComponent()
     refreshHiFiProfiles();
     refreshHistory();
     if (! history.empty()) historyList.selectRow (0);
+    refreshCheckProfiles();
     setSize (1100, 760);
     startTimerHz (20);
 }
@@ -296,6 +331,10 @@ MainComponent::~MainComponent()
         s->setValue ("hifiBass", hifiBass.getValue());
         s->setValue ("hifiTilt", hifiTilt.getValue());
         s->setValue ("hifiAmount", hifiAmount.getValue());
+        s->setValue ("checkTarget", checkTargetBox.getSelectedItemIndex());
+        s->setValue ("checkFilter", checkFilterBox.getSelectedItemIndex());
+        s->setValue ("checkLow", checkLowBox.getSelectedItemIndex());
+        s->setValue ("checkPhase", checkPhaseBox.getSelectedItemIndex());
         s->setValue ("hifiLowLimit", hifiLowBox.getSelectedItemIndex());
         saveHiFiTweaks();
         s->setValue ("hifiOutLeft", hifiOutLeft.getSelectedItemIndex());
@@ -652,11 +691,142 @@ void MainComponent::saveProfile()
     if (f.replaceWithText (profileToJson (*builtProfile, setupVar())))
     {
         refreshHiFiProfiles();
+        refreshCheckProfiles();
         refreshHistory (f);
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Saved",
             "Profile saved as \"" + f.getFileNameWithoutExtension() + "\".\nIn the plugin, press Refresh and choose it.");
     }
     else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Not saved", "Could not write " + f.getFullPathName());
+}
+
+// ======================================================================= Check
+void MainComponent::refreshCheckProfiles()
+{
+    const auto keep = checkProfileBox.getText();
+    checkProfileBox.clear (juce::dontSendNotification);
+    juce::File newest; int newestIdx = -1, i = 0;
+    for (auto& f : listProfiles())
+    {
+        checkProfileBox.addItem (f.getFileNameWithoutExtension(), ++i);
+        if (newest == juce::File() || f.getLastModificationTime() > newest.getLastModificationTime()) { newest = f; newestIdx = i - 1; }
+    }
+    int sel = newestIdx;
+    for (int k = 0; k < checkProfileBox.getNumItems(); ++k) if (checkProfileBox.getItemText (k) == keep) sel = k;
+    if (sel >= 0) checkProfileBox.setSelectedItemIndex (sel, juce::dontSendNotification);
+    checkProfileBox.setTextWhenNothingSelected ("No saved profiles yet");
+}
+
+void MainComponent::startCheck()
+{
+    if (busy || isHiFiRunning()) return;
+    checkProfile = loadProfile (profilesDirectory().getChildFile (checkProfileBox.getText() + ".json"));
+    if (! checkProfile) { checkStatus.setText ("Choose a saved profile first.", juce::dontSendNotification); return; }
+    if (deviceManager.getCurrentAudioDevice() == nullptr) { checkStatus.setText ("Choose the SSL 18 on the Setup page.", juce::dontSendNotification); return; }
+    audio.stop();
+    const double fs = audio.getSampleRate();
+    checkParams = {};
+    checkParams.target = (rc::Target) juce::jmax (0, checkTargetBox.getSelectedItemIndex());
+    checkParams.lowLimitHz = lowLimitHzFor (checkLowBox.getSelectedItemIndex());
+    checkParams.phaseAmount = checkPhaseBox.getSelectedItemIndex() == 0 ? 1.0 : checkPhaseBox.getSelectedItemIndex() == 1 ? 0.5 : 0.0;
+    checkFilters = rc::synthesise (rc::designSpeakers (*checkProfile, checkParams), fs,
+                                   checkFilterBox.getSelectedItemIndex() == 1 ? rc::PhaseMode::LowLatency : rc::PhaseMode::Linear);
+    checkSweep = rc::makeSweep (fs, 6.0, -12.0);
+    busy = true;
+    checkStep = 0;
+    startCheckSweep();
+}
+
+void MainComponent::startCheckSweep()
+{
+    const int c = checkStep % 2;
+    rc::Sweep s = checkSweep;
+    if (checkStep >= 2) s.signal = rc::filterSweep (checkSweep, checkFilters.taps[(size_t) c]);
+    audio.startSweep (s, c == 0 ? outLeftBox.getSelectedItemIndex() : outRightBox.getSelectedItemIndex(), micChannelBox.getSelectedItemIndex());
+    const char* what[] = { "Sweep 1 of 4: left, without correction", "Sweep 2 of 4: right, without correction",
+                           "Sweep 3 of 4: left, through the correction", "Sweep 4 of 4: right, through the correction" };
+    checkStatus.setText (what[checkStep], juce::dontSendNotification);
+}
+
+void MainComponent::checkSweepFinished (std::vector<float> rec)
+{
+    checkRecs[(size_t) checkStep] = std::move (rec);
+    if (++checkStep < 4) { juce::Timer::callAfterDelay (400, [this] { startCheckSweep(); }); return; }
+    checkStep = -1;
+    checkStatus.setText ("Analysing...", juce::dontSendNotification);
+    const double fs = audio.getSampleRate();
+    juce::Thread::launch ([this, recs = checkRecs, fs, safe = juce::Component::SafePointer<MainComponent> (this)]() mutable
+    {
+        if (safe != nullptr) analyseCheck (std::move (recs), fs);
+    });
+}
+
+void MainComponent::analyseCheck (std::array<std::vector<float>, 4> recs, double fs)
+{
+    const auto g = rc::makeGrid();
+    std::array<std::vector<double>, 4> ir, resp, gd;
+    std::array<size_t, 4> pk {};
+    std::array<double, 4> snr {};
+    bool clipped = false;
+    for (size_t i = 0; i < 4; ++i)
+    {
+        ir[i] = rc::deconvolve (recs[i], checkSweep);
+        auto info = rc::analyseImpulse (ir[i], recs[i], fs);
+        pk[i] = info.peakIndex; snr[i] = info.peakToNoiseDb; clipped = clipped || info.clipped;
+        resp[i] = rc::smoothPowerToDb (rc::fdwResponsePower (ir[i], pk[i], fs, g, 15.0, true), g, rc::fineFraction);
+        gd[i] = rc::groupDelayMs (ir[i], pk[i], fs, g);
+    }
+    std::vector<double> T (g.size());
+    for (size_t i = 0; i < g.size(); ++i) T[i] = rc::targetDb (checkParams.target, g.f[i]) + rc::userCurveDb (checkParams, g.f[i]);
+    const double fLow = checkParams.lowLimitHz > 0 ? checkParams.lowLimitHz
+                                                   : std::min (checkProfile->channels[0].fLow, checkProfile->channels[1].fLow);
+    auto dev = [&] (size_t i, double lo, double hi) { return rc::deviationFromTarget (resp[i], T, g, lo, hi); };
+    const double bassB = 0.5 * (dev (0, fLow, 400) + dev (1, fLow, 400)), bassA = 0.5 * (dev (2, fLow, 400) + dev (3, fLow, 400));
+    const double midB = 0.5 * (dev (0, 400, 10000) + dev (1, 400, 10000)), midA = 0.5 * (dev (2, 400, 10000) + dev (3, 400, 10000));
+    const double phB = rc::medianAbs (rc::lrPhaseDifferenceDeg (ir[0], pk[0], ir[1], pk[1], fs, g), g, 40, 300);
+    const double phA = rc::medianAbs (rc::lrPhaseDifferenceDeg (ir[2], pk[2], ir[3], pk[3], fs, g), g, 40, 300);
+    std::vector<double> gdB (g.size()), gdA (g.size());
+    for (size_t i = 0; i < g.size(); ++i) { gdB[i] = 0.5 * (gd[0][i] + gd[1][i]); gdA[i] = 0.5 * (gd[2][i] + gd[3][i]); }
+    const double lo = std::max (40.0, fLow);
+    const double spB = rc::spreadMs (gdB, g, lo, 300), spA = rc::spreadMs (gdA, g, lo, 300);
+    const double prL = rc::preRingingDb (ir[2], pk[2], fs), prR = rc::preRingingDb (ir[3], pk[3], fs);
+
+    juce::MessageManager::callAsync ([=, safe = juce::Component::SafePointer<MainComponent> (this)]
+    {
+        if (safe == nullptr) return;
+        busy = false;
+        std::vector<ResponsePlot::Curve> curves;
+        const double toff = rc::bandMean (T, g, 300, 3000);
+        const char* names[] = { "Before L", "Before R", "After L", "After R" };
+        for (size_t i = 0; i < 4; ++i)
+        {
+            const double off = rc::bandMean (resp[i], g, 300, 3000);
+            auto c = ResponsePlot::fromGrid (names[i], (i % 2 == 0 ? colours::left : colours::right).withAlpha (i < 2 ? 0.45f : 1.0f), g, resp[i], -off);
+            c.thickness = i < 2 ? 1.1f : 2.2f;
+            curves.push_back (c);
+        }
+        auto t = ResponsePlot::fromGrid ("Target", colours::target, g, T, -toff); t.dashed = true; curves.push_back (t);
+        checkResponsePlot.setCurves (curves);
+        auto timing = [&] (const juce::String& n, juce::Colour col, const std::vector<double>& v, float th)
+        {
+            ResponsePlot::Curve c; c.name = n; c.colour = col; c.thickness = th;
+            for (size_t i = 0; i < g.size(); ++i) if (g.f[i] >= 20 && g.f[i] <= 1000) { c.freqs.push_back (g.f[i]); c.db.push_back (v[i]); }
+            return c;
+        };
+        checkTimingPlot.setCurves ({ timing ("Before", colours::dim, gdB, 1.4f), timing ("After", colours::result, gdA, 2.2f) });
+
+        auto verdict = [] (double b, double a) { return a < b * 0.9 ? "better" : a > b * 1.1 ? "WORSE" : "about the same"; };
+        juce::String sTxt;
+        sTxt << "Bass (" << juce::roundToInt (fLow) << "-400 Hz) deviation from target: " << juce::String (bassB, 1) << " -> " << juce::String (bassA, 1) << " dB  (" << verdict (bassB, bassA) << ")\n"
+             << "Mids and treble (400 Hz-10 kHz): " << juce::String (midB, 1) << " -> " << juce::String (midA, 1) << " dB  (" << verdict (midB, midA) << ")\n"
+             << "Left/right phase match 40-300 Hz (median difference): " << juce::roundToInt (phB) << " -> " << juce::roundToInt (phA) << " degrees  (" << verdict (phB, phA) << ")\n"
+             << "Bass timing spread " << juce::roundToInt (lo) << "-300 Hz: " << juce::String (spB, 1) << " -> " << juce::String (spA, 1) << " ms  (" << verdict (spB, spA) << ")\n"
+             << "Pre-ringing (echo before the sound): left " << juce::roundToInt (prL) << " dB, right " << juce::roundToInt (prR) << " dB  ("
+             << (std::max (prL, prR) < -40 ? "inaudible" : std::max (prL, prR) < -30 ? "low - compare with Low latency by ear" : "HIGH - try Low latency or less bass phase") << ")";
+        if (clipped) sTxt << "\nWARNING: the mic clipped - lower the SSL input gain and run the check again.";
+        else if (std::min ({ snr[0], snr[1], snr[2], snr[3] }) < 40) sTxt << "\nNote: noisy measurement (signal-to-noise below 40 dB) - the numbers are less reliable.";
+        checkSummary.setText (sTxt, juce::dontSendNotification);
+        checkStatus.setText ("Done - " + juce::Time::getCurrentTime().formatted ("%H:%M") + ", profile " + checkProfileBox.getText(), juce::dontSendNotification);
+    });
 }
 
 // ======================================================================= Hi-Fi player
@@ -831,7 +1001,11 @@ void MainComponent::refreshHiFiPlot()
 // ======================================================================= timer / painting
 void MainComponent::timerCallback()
 {
-    if (audio.isSweepDone()) sweepFinished (audio.takeRecording());
+    if (audio.isSweepDone())
+    {
+        if (checkStep >= 0) checkSweepFinished (audio.takeRecording());
+        else sweepFinished (audio.takeRecording());
+    }
     const auto mode = audio.getMode();
     meterDb = mode == AudioEngine::Mode::HiFi ? audio.getOutPeakDb() : audio.getMicPeakDb();
     if (mode == AudioEngine::Mode::Noise)
@@ -849,6 +1023,7 @@ void MainComponent::timerCallback()
                             juce::dontSendNotification);
     else hifiStatus.setText ("Stopped", juce::dontSendNotification);
     measureButton.setEnabled (! busy && ! isHiFiRunning());
+    checkRunButton.setEnabled (! busy && ! isHiFiRunning());
     redoButton.setEnabled (! busy && currentPos > 0);
     micMeter.repaint(); hifiMeter.repaint();
 }
@@ -921,6 +1096,26 @@ void MainComponent::resized()
         r.removeFromTop (6);
         resultInfo.setBounds (r.removeFromBottom (64));
         resultPlot.setBounds (r.withTrimmedBottom (6));
+    }
+    // check
+    {
+        auto r = page;
+        checkInfo.setBounds (r.removeFromTop (56));
+        auto row = r.removeFromTop (32);
+        auto put = [&] (juce::Label& l, juce::Component& c, int lw, int cw) { l.setBounds (row.removeFromLeft (lw)); c.setBounds (row.removeFromLeft (cw).reduced (2, 3)); row.removeFromLeft (8); };
+        put (checkProfileL, checkProfileBox, 52, 200);
+        put (checkTargetL, checkTargetBox, 48, 150);
+        put (checkFilterL, checkFilterBox, 40, 170);
+        put (checkLowL, checkLowBox, 56, 120);
+        put (checkPhaseL, checkPhaseBox, 76, 80);
+        auto row2 = r.removeFromTop (34);
+        checkRunButton.setBounds (row2.removeFromLeft (220).reduced (2));
+        checkStatus.setBounds (row2.withTrimmedLeft (10));
+        checkSummary.setBounds (r.removeFromBottom (104));
+        r.removeFromBottom (4);
+        checkTimingPlot.setBounds (r.removeFromRight (r.getWidth() * 2 / 5));
+        r.removeFromRight (8);
+        checkResponsePlot.setBounds (r);
     }
     // hi-fi
     {

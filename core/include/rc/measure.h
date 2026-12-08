@@ -1,6 +1,7 @@
 // Reluctant Astronaut Acoustics - measurement: log sweep, deconvolution, impulse analysis, responses.
 #pragma once
 #include "dsp.h"
+#include <array>
 #include <numeric>
 #include <utility>
 
@@ -96,8 +97,10 @@ inline ImpulseInfo analyseImpulse (const std::vector<double>& ir, const std::vec
 // `lengthMs` long, with a half-Hann fade out over the last 30%.
 inline std::vector<double> windowImpulse (const std::vector<double>& ir, size_t peak, double fs, double preMs, double lengthMs)
 {
-    const size_t pre = (size_t) (preMs * 1e-3 * fs), len = (size_t) (lengthMs * 1e-3 * fs);
-    const size_t start = peak > pre ? peak - pre : 0;
+    // The fade-in never starts before the beginning of the buffer: if the peak is early, the
+    // window starts at 0 and fades in over the samples that exist.
+    const size_t pre = std::min ((size_t) (preMs * 1e-3 * fs), peak), len = (size_t) (lengthMs * 1e-3 * fs);
+    const size_t start = peak - pre;
     std::vector<double> seg (len, 0.0);
     const size_t fadeOut = std::max<size_t> (1, (size_t) (len * 0.3));
     for (size_t i = 0; i < len && start + i < ir.size() / 2; ++i)
@@ -113,13 +116,17 @@ inline std::vector<double> windowImpulse (const std::vector<double>& ir, size_t 
 // Frequency-dependent windowed response (power, on grid). Low frequencies see the whole room
 // (long window); higher up the window shortens to ~`cycles` periods, so the result follows
 // what the ear hears from direct sound plus early reflections rather than the late reverb.
-inline std::vector<double> fdwResponsePower (const std::vector<double>& ir, size_t peak, double fs, const LogGrid& g, double cycles = 15.0)
+// `includeEarly`: also take in sound that arrives before the main peak (a quarter of each window,
+// up to 60 ms). Used when checking a correction, whose linear-phase bass part arrives early.
+inline std::vector<double> fdwResponsePower (const std::vector<double>& ir, size_t peak, double fs, const LogGrid& g, double cycles = 15.0,
+                                             bool includeEarly = false)
 {
     const std::vector<double> lengthsMs { 500, 200, 80, 30, 12, 5 };
     std::vector<std::vector<double>> pw;
     for (double L : lengthsMs)
     {
-        auto seg = windowImpulse (ir, peak, fs, 1.0, L);
+        const double pre = includeEarly ? std::min (60.0, L * 0.25) : 1.0;
+        auto seg = windowImpulse (ir, peak, fs, pre, L + pre);
         const size_t n = nextPow2 (std::max (seg.size(), (size_t) (fs * 0.5)));
         auto X = rfftPadded (seg, n);
         auto p = spectrumToGridPower (X, fs, g);
