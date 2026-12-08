@@ -7,7 +7,7 @@ using namespace obp;
 // ======================================================================= defaults per kind
 std::vector<MicPosition> positionsFor (Kind k)
 {
-    const juce::String aim = " Mic horizontal, pointing forward at the screen, capsule at ear height.";
+    const juce::String aim = " Every position is measured from position 1. Mic horizontal, pointing forward at the screen.";
     if (k == Kind::HiFi)
         return {
             { "1  Chair - head position", "Mic where your head is when you sit in the chair (between your ears)." + aim, 2.0 },
@@ -26,14 +26,14 @@ std::vector<MicPosition> positionsFor (Kind k)
     return {
         { "1  Listening position", "Mic exactly where the middle of your head is when you mix (between your ears)." + aim
                                    + " This position counts double and sets the time and level alignment.", 2.0 },
-        { "2  15 cm left", "Move the mic 15 cm to the left of position 1." + aim, 1.0 },
-        { "3  15 cm right", "15 cm to the right of position 1." + aim, 1.0 },
-        { "4  15 cm forward", "15 cm towards the speakers from position 1." + aim, 1.0 },
-        { "5  15 cm back", "15 cm away from the speakers from position 1." + aim, 1.0 },
+        { "2  15 cm left", "Move the mic 15 cm to the left of position 1, same height as position 1." + aim, 1.0 },
+        { "3  15 cm right", "15 cm to the right of position 1, same height as position 1." + aim, 1.0 },
+        { "4  15 cm forward", "15 cm towards the speakers from position 1, same height as position 1." + aim, 1.0 },
+        { "5  15 cm back", "15 cm away from the speakers from position 1, same height as position 1." + aim, 1.0 },
         { "6  10 cm up", "10 cm above position 1." + aim, 1.0 },
         { "7  10 cm down", "10 cm below position 1." + aim, 1.0 },
-        { "8  15 cm left, 15 cm back", "15 cm left and 15 cm back from position 1." + aim, 1.0 },
-        { "9  15 cm right, 15 cm back", "15 cm right and 15 cm back from position 1." + aim, 1.0 },
+        { "8  15 cm left, 15 cm back", "15 cm left and 15 cm back from position 1 - back at the height of position 1 (not 10 cm down)." + aim, 1.0 },
+        { "9  15 cm right, 15 cm back", "15 cm right and 15 cm back from position 1 - back at the height of position 1." + aim, 1.0 },
     };
 }
 
