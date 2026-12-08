@@ -67,7 +67,9 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     addAndMakeVisible (plot);
 
     // Tweaks: five draggable EQ points on the graph, laid on top of the suggested correction.
-    tweakL.setColour (juce::Label::textColourId, colours::warn);
+    tweakL.setColour (juce::Label::textColourId, colours::tweaks);
+    plot.setHiddenCurves (proc.hiddenCurves);
+    plot.onVisibilityChanged = [this] { proc.hiddenCurves = plot.getHiddenCurves(); };
     tweakL.setJustificationType (juce::Justification::centredLeft);
     addAndMakeVisible (tweakL);
     addAndMakeVisible (resetTweaksButton);
@@ -192,9 +194,9 @@ void RoomCorrectionEditor::refreshPlot()
         auto t = ResponsePlot::fromGrid ("Target", colours::target, g, tgt, -toff); t.dashed = true; curves.push_back (t);
         if (corr)
         {
-            auto c = ResponsePlot::fromGrid ("Correction", colours::corr, corr->grid, corr->channels[0].magDb); c.thickness = 1.0f; c.dashed = true; curves.push_back (c);
+            auto c = ResponsePlot::fromGrid ("Correction", colours::correction, corr->grid, corr->channels[0].magDb); c.thickness = 1.6f; c.dashed = true; curves.push_back (c);
             std::vector<double> res (g.size()); for (size_t i = 0; i < g.size(); ++i) res[i] = raw[i] - off + corr->channels[0].magDb[i];
-            auto r = ResponsePlot::fromGrid ("Result", colours::corr.brighter (0.4f), g, res); r.thickness = 2.2f; curves.push_back (r);
+            auto r = ResponsePlot::fromGrid ("Result", colours::result, g, res); r.thickness = 2.4f; curves.push_back (r);
         }
         text = "Headphone correction from the published NDH 30 measurement by oratory1990 (via AutoEq). "
                "Same curve for both ears; no room profile involved.";
@@ -219,8 +221,8 @@ void RoomCorrectionEditor::refreshPlot()
         auto t = ResponsePlot::fromGrid ("Target", colours::target, g, tgt, -toff); t.dashed = true; curves.push_back (t);
         if (corr)
         {
-            auto c = ResponsePlot::fromGrid ("Correction", colours::corr, g, corr->channels[0].magDb); c.thickness = 1.0f; c.dashed = true; curves.push_back (c);
-            auto r = ResponsePlot::fromGrid ("Result", colours::corr.brighter (0.4f), g, avgRes); r.thickness = 2.2f; curves.push_back (r);
+            auto c = ResponsePlot::fromGrid ("Correction", colours::correction, g, corr->channels[0].magDb); c.thickness = 1.6f; c.dashed = true; curves.push_back (c);
+            auto r = ResponsePlot::fromGrid ("Result", colours::result, g, avgRes); r.thickness = 2.4f; curves.push_back (r);
         }
         text << juce::String (prof->name) << "  |  " << prof->positions << " positions, " << juce::String (prof->created)
              << "\nL: " << juce::String (prof->channels[0].delayMs, 2) << " ms, " << juce::String (prof->channels[0].levelDb, 1) << " dB   "
@@ -247,7 +249,7 @@ void RoomCorrectionEditor::refreshPlot()
             const auto g = rc::makeGrid();
             std::vector<double> t (g.size());
             for (size_t i = 0; i < g.size(); ++i) t[i] = rc::trimDb (bands, g.f[i]);
-            auto c = ResponsePlot::fromGrid ("Your tweaks", colours::warn, g, t); c.thickness = 1.4f; curves.push_back (c);
+            auto c = ResponsePlot::fromGrid ("Your tweaks", colours::tweaks, g, t); c.thickness = 1.6f; curves.push_back (c);
         }
     }
     if (corr) text << "\nHeadroom " << juce::String (corr->headroomDb, 1) << " dB (prevents clipping from boosts)";

@@ -119,9 +119,27 @@ private:
 
     // ---- results page
     obp::ResponsePlot resultPlot;
-    juce::Label resultInfo;
-    juce::TextButton saveButton { "Save profile" };
+    juce::Label resultInfo, historyL, resultNameL;
+    juce::TextEditor resultName;
+    juce::TextButton saveButton { "Save profile" }, showFolderButton { "Show in Finder" };
     std::optional<rc::Profile> builtProfile;
+    juce::var builtSetup;
+    // Every finished measurement is kept in History automatically (even if never saved as a
+    // profile); saved profiles live in Profiles. Both are listed on the Results page.
+    struct HistoryEntry { juce::File file; bool saved = false; juce::String title, when; };
+    std::vector<HistoryEntry> history;
+    juce::ListBox historyList;
+    struct HistoryModel : juce::ListBoxModel
+    {
+        MainComponent* owner = nullptr;
+        int getNumRows() override { return (int) owner->history.size(); }
+        void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
+        void selectedRowsChanged (int row) override;
+    } historyModel;
+    static juce::File historyDirectory();
+    void refreshHistory (const juce::File& select = {});
+    void showProfile (const rc::Profile&, bool freshMeasurement);
+    juce::var setupVar();
     void buildResults();
     void saveProfile();
 

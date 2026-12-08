@@ -157,6 +157,7 @@ void RoomCorrectionProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("profile", getCurrentProfileName(), nullptr);
+    state.setProperty ("hiddenCurves", hiddenCurves.joinIntoString ("|"), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -167,6 +168,8 @@ void RoomCorrectionProcessor::setStateInformation (const void* data, int size)
         auto state = juce::ValueTree::fromXml (*xml);
         if (! state.isValid()) return;
         apvts.replaceState (state);
+        hiddenCurves = juce::StringArray::fromTokens (state.getProperty ("hiddenCurves").toString(), "|", "");
+        hiddenCurves.removeEmptyStrings();
         const auto name = state.getProperty ("profile").toString();
         if (name.isNotEmpty()) selectProfile (name);
         settingsDirty = true;

@@ -186,11 +186,21 @@ MainComponent::MainComponent()
     // ---------- results page
     resultsPage.addAndMakeVisible (resultPlot);
     resultPlot.setRange (-24, 18);
-    label (resultInfo, "Measure all positions first.", resultsPage, true);
+    label (resultInfo, "No measurements yet. Measure all positions on the Measure page.", resultsPage, true);
     resultInfo.setJustificationType (juce::Justification::topLeft);
     resultsPage.addAndMakeVisible (saveButton);
     saveButton.setColour (juce::TextButton::buttonColourId, colours::corr.darker (0.5f));
     saveButton.onClick = [this] { saveProfile(); };
+    resultsPage.addAndMakeVisible (showFolderButton);
+    showFolderButton.onClick = [] { profilesDirectory().getParentDirectory().revealToUser(); };
+    label (resultNameL, "Profile name", resultsPage);
+    resultsPage.addAndMakeVisible (resultName);
+    label (historyL, "Measurements and profiles (green = saved profile)", resultsPage);
+    historyModel.owner = this;
+    historyList.setModel (&historyModel);
+    historyList.setRowHeight (38);
+    historyList.setColour (juce::ListBox::backgroundColourId, colours::panel);
+    resultsPage.addAndMakeVisible (historyList);
 
     // ---------- Hi-Fi page
     label (hifiInfo, "", hifiPage, true);
@@ -236,6 +246,8 @@ MainComponent::MainComponent()
     refreshChannelBoxes();
     enableAllChannels();
     refreshHiFiProfiles();
+    refreshHistory();
+    if (! history.empty()) historyList.selectRow (0);
     setSize (1100, 760);
     startTimerHz (20);
 }
@@ -483,7 +495,72 @@ void MainComponent::analyseTakes (int position, std::vector<float> left, std::ve
     });
 }
 
-// ======================================================================= results
+// ======================================================================= results + history
+juce::File MainComponent::historyDirectory()
+{
+    auto d = profilesDirectory().getParentDirectory().getChildFile ("History");
+    d.createDirectory();
+    return d;
+}
+
+juce::var MainComponent::setupVar()
+{
+    auto* setup = new juce::DynamicObject();
+    for (auto& g : geom) setup->setProperty (g.label.getText().removeCharacters (" ()/'"), g.edit.getText().getDoubleValue());
+    setup->setProperty ("positions", (int) positions.size());
+    return juce::var (setup);
+}
+
+void MainComponent::refreshHistory (const juce::File& select)
+{
+    history.clear();
+    auto add = [this] (const juce::File& dir, bool saved)
+    {
+        for (auto& f : dir.findChildFiles (juce::File::findFiles, false, "*.json"))
+        {
+            auto p = loadProfile (f);
+            if (! p) continue;
+            HistoryEntry e; e.file = f; e.saved = saved;
+            e.title = saved ? f.getFileNameWithoutExtension() : juce::String (p->name);
+            e.when = juce::String (p->created);
+            history.push_back (e);
+        }
+    };
+    add (profilesDirectory(), true);
+    add (historyDirectory(), false);
+    std::sort (history.begin(), history.end(), [] (auto& a, auto& b) { return a.when != b.when ? a.when > b.when : a.saved > b.saved; });
+    historyList.updateContent();
+    historyList.repaint();
+    for (size_t i = 0; i < history.size(); ++i)
+        if (select != juce::File() && history[i].file == select) historyList.selectRow ((int) i, false, true);
+}
+
+void MainComponent::HistoryModel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
+{
+    if (row < 0 || row >= (int) owner->history.size()) return;
+    auto& e = owner->history[(size_t) row];
+    if (selected) g.fillAll (colours::grid);
+    g.setColour (e.saved ? colours::good : colours::dim);
+    g.fillEllipse (8.0f, h * 0.5f - 4.0f, 8.0f, 8.0f);
+    g.setColour (colours::text);
+    g.setFont (juce::Font (juce::FontOptions (13.0f)));
+    g.drawText (e.title, 24, 2, w - 28, h / 2, juce::Justification::centredLeft, true);
+    g.setColour (colours::dim);
+    g.setFont (juce::Font (juce::FontOptions (11.0f)));
+    g.drawText (e.when + (e.saved ? "   saved profile" : "   measurement (not saved as profile)"), 24, h / 2, w - 28, h / 2 - 2, juce::Justification::centredLeft, true);
+}
+
+void MainComponent::HistoryModel::selectedRowsChanged (int row)
+{
+    if (row < 0 || row >= (int) owner->history.size()) return;
+    if (auto p = loadProfile (owner->history[(size_t) row].file))
+    {
+        owner->builtProfile = *p;
+        owner->resultName.setText (juce::String (p->name), juce::dontSendNotification);
+        owner->showProfile (*p, false);
+    }
+}
+
 void MainComponent::buildResults()
 {
     std::vector<rc::ChannelTakes> chans (2);
@@ -499,40 +576,51 @@ void MainComponent::buildResults()
     prof.created = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M").toStdString();
     prof.mic = micName.toStdString();
     builtProfile = prof;
+    resultName.setText (nameEdit.getText(), juce::dontSendNotification);
 
+    // Keep it in History straight away, so closing the app never loses a measurement.
+    auto f = historyDirectory().getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M ")
+                                                         + juce::File::createLegalFileName (nameEdit.getText()), ".json", false);
+    f.replaceWithText (profileToJson (prof, setupVar()));
+    showProfile (prof, true);
+    refreshHistory (f);
+}
+
+void MainComponent::showProfile (const rc::Profile& prof, bool fresh)
+{
     const auto& g = prof.grid;
     std::vector<ResponsePlot::Curve> curves;
     const double off = rc::bandMean (prof.channels[0].fineDb, g, 300, 3000);
     curves.push_back (ResponsePlot::fromGrid ("Left", colours::left, g, prof.channels[0].fineDb, -off));
     curves.push_back (ResponsePlot::fromGrid ("Right", colours::right, g, prof.channels[1].fineDb, -off));
     std::vector<ResponsePlot::Marker> marks;
-    for (auto& p : rc::predictRoom (geometry)) if (p.hz >= 30 && p.hz <= 300) marks.push_back ({ p.hz, p.what });
+    if (prof.kind != "hifi" || kind() == Kind::HiFi)
+        for (auto& p : rc::predictRoom (geometry)) if (p.hz >= 30 && p.hz <= 300) marks.push_back ({ p.hz, p.what });
     resultPlot.setCurves (curves);
     resultPlot.setMarkers (marks);
     resultPlot.setTitle ("Measured in-room response (yellow lines = predicted bass features)");
 
     juce::String t;
+    t << juce::String (prof.name) << "  -  measured " << juce::String (prof.created) << ", " << prof.positions << " positions, " << juce::String (prof.mic) << "\n";
     t << "Alignment: left " << juce::String (prof.channels[0].delayMs, 2) << " ms / " << juce::String (prof.channels[0].levelDb, 1) << " dB,  right "
-      << juce::String (prof.channels[1].delayMs, 2) << " ms / " << juce::String (prof.channels[1].levelDb, 1) << " dB\n";
-    t << "Speakers reach down to about " << juce::String (juce::roundToInt (std::min (prof.channels[0].fLow, prof.channels[1].fLow))) << " Hz in this room; the correction stops there.\n";
+      << juce::String (prof.channels[1].delayMs, 2) << " ms / " << juce::String (prof.channels[1].levelDb, 1) << " dB.   "
+      << "Correction works down to about " << juce::String (juce::roundToInt (std::min (prof.channels[0].fLow, prof.channels[1].fLow))) << " Hz.\n";
     if (std::abs (prof.channels[0].levelDb - prof.channels[1].levelDb) > 3) t << "Left and right differ by more than 3 dB - check the speakers' own volume/trim settings.\n";
-    const bool allGood = std::all_of (results.begin(), results.end(), [] (auto& x) { return x.good; });
-    if (! allGood) t << "Some positions had warnings (yellow on the Measure page). Consider redoing them before saving.\n";
-    t << "Save the profile, then choose it in Reluctant Astronaut Acoustics in Cubase (Control Room insert) or on the Hi-Fi page.";
+    if (fresh && ! std::all_of (results.begin(), results.end(), [] (auto& x) { return x.good; }))
+        t << "Some positions had warnings (yellow on the Measure page). Consider redoing them before saving.\n";
     resultInfo.setText (t, juce::dontSendNotification);
 }
 
 void MainComponent::saveProfile()
 {
     if (! builtProfile) { buildResults(); if (! builtProfile) return; }
-    builtProfile->name = nameEdit.getText().toStdString();
-    auto* setup = new juce::DynamicObject();
-    for (auto& g : geom) setup->setProperty (g.label.getText().removeCharacters (" ()/'"), g.edit.getText().getDoubleValue());
-    setup->setProperty ("positions", (int) positions.size());
-    auto f = fileForNewProfile (nameEdit.getText());
-    if (f.replaceWithText (profileToJson (*builtProfile, juce::var (setup))))
+    const auto name = resultName.getText().trim().isNotEmpty() ? resultName.getText().trim() : nameEdit.getText();
+    builtProfile->name = name.toStdString();
+    auto f = fileForNewProfile (name);
+    if (f.replaceWithText (profileToJson (*builtProfile, setupVar())))
     {
         refreshHiFiProfiles();
+        refreshHistory (f);
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Saved",
             "Profile saved as \"" + f.getFileNameWithoutExtension() + "\".\nIn the plugin, press Refresh and choose it.");
     }
@@ -713,10 +801,19 @@ void MainComponent::resized()
     // results
     {
         auto r = page;
-        auto bottom = r.removeFromBottom (110);
-        saveButton.setBounds (bottom.removeFromRight (160).removeFromBottom (40));
-        resultInfo.setBounds (bottom);
-        resultPlot.setBounds (r.withTrimmedBottom (8));
+        auto side = r.removeFromLeft (290);
+        historyL.setBounds (side.removeFromTop (24));
+        historyList.setBounds (side);
+        r.removeFromLeft (14);
+        auto top = r.removeFromTop (34);
+        resultNameL.setBounds (top.removeFromLeft (90));
+        resultName.setBounds (top.removeFromLeft (300).reduced (2, 4));
+        top.removeFromLeft (8);
+        saveButton.setBounds (top.removeFromLeft (150).reduced (2));
+        showFolderButton.setBounds (top.removeFromLeft (150).reduced (2));
+        r.removeFromTop (6);
+        resultInfo.setBounds (r.removeFromBottom (64));
+        resultPlot.setBounds (r.withTrimmedBottom (6));
     }
     // hi-fi
     {

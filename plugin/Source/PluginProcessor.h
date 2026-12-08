@@ -37,6 +37,7 @@ public:
     void refreshProfiles() { profileFiles = obp::listProfiles(); }
 
     obp::CorrectionEngine engine;
+    juce::StringArray hiddenCurves; // curves unticked in the display (saved with the project)
     juce::AudioProcessorValueTreeState apvts;
 
     // Tweak (trim EQ) parameter ids: separate sets for speakers and headphones.
