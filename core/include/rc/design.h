@@ -120,6 +120,7 @@ struct DesignParams
     double phaseAmount = 1.0;   // 0..1 share of the low-frequency phase correction
     double maxGroupDelayMs = 30;
     std::vector<TrimBand> trim; // user tweaks, added after the automatic correction
+    double amount = 1.0;        // 0..1: how much of the automatic correction is applied (tweaks always apply)
 };
 
 struct ChannelCorrection
@@ -201,7 +202,7 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
             C[i] *= 1.0 - logFade (f, ch.fLow * 0.6, ch.fLow);
         }
         C = smoothValues (C, g, [] (double) { return 24.0; });
-        for (size_t i = 0; i < g.size(); ++i) C[i] += trimDb (p.trim, g.f[i]);
+        for (size_t i = 0; i < g.size(); ++i) C[i] = C[i] * p.amount + trimDb (p.trim, g.f[i]);
 
         ChannelCorrection cc2; cc2.magDb = C; cc2.delayMs = ch.delayMs; cc2.levelDb = ch.levelDb;
         cc2.phase.assign (g.size(), 0.0);
@@ -212,8 +213,8 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
             {
                 const double f = g.f[i];
                 const double w = logFade (f, 250, 500) * (1.0 - logFade (f, ch.fLow * 0.6, ch.fLow));
-                cc2.phaseWeight[i] = w * p.phaseAmount;
-                if (! ch.excessPhase.empty()) cc2.phase[i] = -ch.excessPhase[i] * w * p.phaseAmount;
+                cc2.phaseWeight[i] = w * p.phaseAmount * p.amount;
+                if (! ch.excessPhase.empty()) cc2.phase[i] = -ch.excessPhase[i] * w * p.phaseAmount * p.amount;
             }
             // Limit group delay (pre-ringing) of the phase correction.
             double maxGd = 0;
@@ -256,7 +257,7 @@ inline Correction designHeadphones (const DesignParams& p, const LogGrid& g = ma
         C[i] = v;
     }
     C = smoothValues (C, g, [] (double) { return 6.0; });
-    for (size_t i = 0; i < g.size(); ++i) C[i] += trimDb (p.trim, g.f[i]);
+    for (size_t i = 0; i < g.size(); ++i) C[i] = C[i] * p.amount + trimDb (p.trim, g.f[i]);
     for (int k = 0; k < 2; ++k)
     {
         ChannelCorrection ch; ch.magDb = C; ch.phase.assign (g.size(), 0.0); ch.phaseWeight.assign (g.size(), 0.0);

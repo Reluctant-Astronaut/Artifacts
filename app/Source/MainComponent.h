@@ -146,7 +146,16 @@ private:
     // ---- Hi-Fi page
     juce::Label hifiInfo, hifiOutL, hifiProfileL, hifiTargetL, hifiStatus, hifiBassL, hifiTiltL;
     juce::ComboBox hifiOutLeft, hifiOutRight, hifiProfileBox, hifiTargetBox, hifiModeBox;
-    juce::Slider hifiBass, hifiTilt;
+    juce::Slider hifiBass, hifiTilt, hifiAmount;
+    juce::Label hifiAmountL, hifiTweakL;
+    juce::TextButton hifiResetTweaks { "Reset tweaks" };
+    obp::ResponsePlot hifiPlot;
+    std::array<rc::TrimBand, 5> hifiTrim;
+    static std::array<rc::TrimBand, 5> defaultTrim();
+    void loadHiFiTweaks();
+    void saveHiFiTweaks();
+    void refreshHiFiPlot();
+    void updateHiFiTweakReadout();
     juce::TextButton hifiStart { "Start Hi-Fi" }, hifiCorrection { "Correction ON" };
     ListenMode listenMode = ListenMode::Off;
     juce::String measurementOutputDevice;

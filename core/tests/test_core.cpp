@@ -232,6 +232,15 @@ int main()
         CHECK (cb.headroomDb <= ca.headroomDb, "headroom follows tweaks (%.1f -> %.1f dB)", ca.headroomDb, cb.headroomDb);
     }
 
+    // --- 4c. Correction amount scales the automatic part.
+    {
+        DesignParams full, half; half.amount = 0.5;
+        auto a = designSpeakers (prof, full), b = designSpeakers (prof, half);
+        double worst = 0;
+        for (size_t i = 0; i < g.size(); ++i) worst = std::max (worst, std::abs (b.channels[0].magDb[i] - 0.5 * a.channels[0].magDb[i]));
+        CHECK (worst < 1e-9, "correction amount 50%% halves the correction (max error %.2g dB)", worst);
+    }
+
     // --- 5. Room predictions for the studio.
     {
         RoomGeometry r; r.speakerToFrontWallM = 0.8;

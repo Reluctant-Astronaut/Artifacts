@@ -232,6 +232,30 @@ MainComponent::MainComponent()
     hifiBass.setRange (-6, 6, 0.1); hifiBass.setTextValueSuffix (" dB"); hifiBass.setValue (settings->getDoubleValue ("hifiBass", 0), juce::dontSendNotification);
     hifiTilt.setRange (-1.5, 1.5, 0.05); hifiTilt.setTextValueSuffix (" dB/oct"); hifiTilt.setValue (settings->getDoubleValue ("hifiTilt", 0), juce::dontSendNotification);
     for (auto* b : { &hifiStart, &hifiCorrection }) hifiPage.addAndMakeVisible (*b);
+
+    // Correction amount + tweak EQ (draggable points on the graph)
+    label (hifiAmountL, "Correction amount", hifiPage);
+    hifiAmount.setSliderStyle (juce::Slider::LinearHorizontal);
+    hifiAmount.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+    hifiAmount.setRange (0, 100, 1); hifiAmount.setTextValueSuffix (" %");
+    hifiAmount.setValue (settings->getDoubleValue ("hifiAmount", 100), juce::dontSendNotification);
+    hifiAmount.onValueChange = [this] { pushHiFiSettings(); };
+    hifiPage.addAndMakeVisible (hifiAmount);
+    hifiPage.addAndMakeVisible (hifiPlot);
+    hifiPlot.setRange (-18, 18);
+    hifiPlot.setNodeLimits (6.0);
+    label (hifiTweakL, "", hifiPage);
+    hifiTweakL.setColour (juce::Label::textColourId, colours::tweaks);
+    hifiPage.addAndMakeVisible (hifiResetTweaks);
+    hifiResetTweaks.onClick = [this] { hifiTrim = defaultTrim(); saveHiFiTweaks(); pushHiFiSettings(); };
+    hifiPlot.onNodeDragged = [this] (int b, double hz, double db) { hifiTrim[(size_t) b].hz = hz; hifiTrim[(size_t) b].gainDb = db; pushHiFiSettings(); };
+    hifiPlot.onNodeWheel = [this] (int b, double d) { auto& q = hifiTrim[(size_t) b].q; q = juce::jlimit (0.3, 8.0, q * std::pow (2.0, d * 2.0)); saveHiFiTweaks(); pushHiFiSettings(); };
+    hifiPlot.onNodeReset = [this] (int b) { hifiTrim[(size_t) b] = defaultTrim()[(size_t) b]; saveHiFiTweaks(); pushHiFiSettings(); };
+    hifiPlot.onNodeSelected = [this] (int) { updateHiFiTweakReadout(); };
+    hifiPlot.onNodeDragEnd = [this] (int) { saveHiFiTweaks(); };
+    audio.hifi.onDesignChanged = [this] { refreshHiFiPlot(); };
+    loadHiFiTweaks();
+    refreshHiFiPlot();
     hifiStart.onClick = [this] { isHiFiRunning() ? stopHiFi() : startHiFi(); };
     hifiCorrection.setClickingTogglesState (true);
     hifiCorrection.setToggleState (true, juce::dontSendNotification);
@@ -266,6 +290,8 @@ MainComponent::~MainComponent()
         s->setValue ("hifiTarget", hifiTargetBox.getSelectedItemIndex());
         s->setValue ("hifiBass", hifiBass.getValue());
         s->setValue ("hifiTilt", hifiTilt.getValue());
+        s->setValue ("hifiAmount", hifiAmount.getValue());
+        saveHiFiTweaks();
         s->setValue ("hifiOutLeft", hifiOutLeft.getSelectedItemIndex());
         s->setValue ("hifiOutRight", hifiOutRight.getSelectedItemIndex());
         props.saveIfNeeded();
@@ -645,7 +671,10 @@ void MainComponent::pushHiFiSettings()
     s.speakerTarget = (rc::Target) juce::jmax (0, hifiTargetBox.getSelectedItemIndex());
     s.bassDb = hifiBass.getValue(); s.tiltDbPerOct = hifiTilt.getValue();
     s.phaseMode = rc::PhaseMode::Linear;
+    s.trim = hifiTrim;
+    s.amount = hifiAmount.getValue() / 100.0;
     audio.hifi.setSettings (s);
+    refreshHiFiPlot();
     audio.hifi.setEnabled (listenMode != ListenMode::Bypass && hifiCorrection.getToggleState());
     audio.hifi.setProfile (loadProfile (profilesDirectory().getChildFile (hifiProfileBox.getText() + ".json")));
 }
@@ -722,6 +751,76 @@ void MainComponent::stopHiFi()
     if (onListenModeChanged) onListenModeChanged();
 }
 
+std::array<rc::TrimBand, 5> MainComponent::defaultTrim()
+{
+    return { rc::TrimBand { 60, 0, 1 }, { 200, 0, 1 }, { 1000, 0, 1 }, { 4000, 0, 1 }, { 10000, 0, 1 } };
+}
+
+void MainComponent::loadHiFiTweaks()
+{
+    hifiTrim = defaultTrim();
+    auto parts = juce::StringArray::fromTokens (props.getUserSettings()->getValue ("hifiTrim"), ";", "");
+    for (int i = 0; i < juce::jmin (5, parts.size()); ++i)
+    {
+        auto v = juce::StringArray::fromTokens (parts[i], ",", "");
+        if (v.size() == 3) hifiTrim[(size_t) i] = { v[0].getDoubleValue(), v[1].getDoubleValue(), v[2].getDoubleValue() };
+    }
+}
+
+void MainComponent::saveHiFiTweaks()
+{
+    juce::StringArray parts;
+    for (auto& b : hifiTrim) parts.add (juce::String (b.hz, 1) + "," + juce::String (b.gainDb, 1) + "," + juce::String (b.q, 2));
+    props.getUserSettings()->setValue ("hifiTrim", parts.joinIntoString (";"));
+}
+
+void MainComponent::updateHiFiTweakReadout()
+{
+    const int b = hifiPlot.getSelectedNode();
+    if (b < 0) { hifiTweakL.setText ("Tweaks: drag a numbered point (left/right = frequency, up/down = gain, max 6 dB). Scroll on it = wider/narrower. Double-click = reset.", juce::dontSendNotification); return; }
+    auto& t = hifiTrim[(size_t) b];
+    hifiTweakL.setText ("Tweak " + juce::String (b + 1) + ":  " + (t.hz >= 1000 ? juce::String (t.hz / 1000.0, 2) + " kHz" : juce::String (juce::roundToInt (t.hz)) + " Hz")
+                        + "   " + (t.gainDb > 0 ? "+" : "") + juce::String (t.gainDb, 1) + " dB   Q " + juce::String (t.q, 2), juce::dontSendNotification);
+}
+
+void MainComponent::refreshHiFiPlot()
+{
+    std::vector<ResponsePlot::Node> nodes;
+    for (auto& t : hifiTrim) nodes.push_back ({ t.hz, t.gainDb, t.gainDb != 0.0 });
+    hifiPlot.setNodes (nodes);
+    updateHiFiTweakReadout();
+
+    std::vector<ResponsePlot::Curve> curves;
+    const auto g = rc::makeGrid();
+    auto prof = audio.hifi.getProfile();
+    auto corr = audio.hifi.getCorrection();
+    const bool headphones = listenMode == ListenMode::Headphones;
+    if (prof && ! headphones && prof->grid.size() == g.size())
+    {
+        std::vector<double> avg (g.size());
+        for (size_t i = 0; i < g.size(); ++i) avg[i] = 0.5 * (prof->channels[0].fineDb[i] + prof->channels[1].fineDb[i]);
+        const double off = rc::bandMean (avg, g, 300, 3000);
+        auto m = ResponsePlot::fromGrid ("Measured", colours::left, g, avg, -off); m.thickness = 1.2f; curves.push_back (m);
+        if (corr && corr->grid.size() == g.size())
+        {
+            auto c = ResponsePlot::fromGrid ("Correction", colours::correction, g, corr->channels[0].magDb); c.dashed = true; curves.push_back (c);
+            std::vector<double> res (g.size());
+            for (size_t i = 0; i < g.size(); ++i) res[i] = avg[i] - off + 0.5 * (corr->channels[0].magDb[i] + corr->channels[1].magDb[i]);
+            auto r = ResponsePlot::fromGrid ("Result", colours::result, g, res); r.thickness = 2.4f; curves.push_back (r);
+        }
+    }
+    else if (corr && corr->grid.size() == g.size())
+    {
+        auto c = ResponsePlot::fromGrid ("Correction", colours::correction, g, corr->channels[0].magDb); c.dashed = true; curves.push_back (c);
+    }
+    std::vector<double> t (g.size());
+    bool any = false;
+    std::vector<rc::TrimBand> bands (hifiTrim.begin(), hifiTrim.end());
+    for (size_t i = 0; i < g.size(); ++i) { t[i] = rc::trimDb (bands, g.f[i]); any = any || t[i] != 0.0; }
+    if (any) { auto c = ResponsePlot::fromGrid ("Your tweaks", colours::tweaks, g, t); c.thickness = 1.6f; curves.push_back (c); }
+    hifiPlot.setCurves (std::move (curves));
+}
+
 // ======================================================================= timer / painting
 void MainComponent::timerCallback()
 {
@@ -756,7 +855,8 @@ void MainComponent::resized()
 {
     const juce::ScopedValueSetter<bool> guard (inLayout, true);
     tabs.setBounds (getLocalBounds());
-    auto page = tabs.getLocalBounds().withTrimmedTop (tabs.getTabBarDepth()).reduced (14);
+    // (the tab component insets its pages a little, so leave a margin at the bottom)
+    auto page = tabs.getLocalBounds().withTrimmedTop (tabs.getTabBarDepth()).reduced (14).withTrimmedBottom (14);
 
     // setup
     {
@@ -832,9 +932,15 @@ void MainComponent::resized()
         row (&hifiTargetL, { &hifiTargetBox });
         row (&hifiBassL, { &hifiBass });
         row (&hifiTiltL, { &hifiTilt });
-        r.removeFromTop (10);
-        hifiStatus.setBounds (r.removeFromTop (30));
-        hifiMeter.setBounds (r.removeFromTop (24).removeFromLeft (440).withTrimmedLeft (180).reduced (2, 2));
+        row (&hifiAmountL, { &hifiAmount });
+        auto st = r.removeFromTop (28);
+        hifiStatus.setBounds (st.removeFromLeft (560));
+        hifiMeter.setBounds (st.removeFromLeft (300).reduced (2, 4));
+        r.removeFromTop (4);
+        auto tw = r.removeFromBottom (26);
+        hifiResetTweaks.setBounds (tw.removeFromRight (120).reduced (0, 1));
+        hifiTweakL.setBounds (tw);
+        hifiPlot.setBounds (r.withTrimmedBottom (4));
     }
 }
 

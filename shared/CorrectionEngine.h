@@ -17,12 +17,13 @@ struct EngineSettings
     double bassDb = 0, tiltDbPerOct = 0, phaseAmount = 1.0, maxBoostDb = 6.0;
     rc::PhaseMode phaseMode = rc::PhaseMode::Linear;
     std::array<rc::TrimBand, 5> trim {}; // the user's tweaks for the current listening mode
+    double amount = 1.0;                 // share of the automatic correction (0..1)
 
     bool operator== (const EngineSettings& o) const
     {
         return headphones == o.headphones && speakerTarget == o.speakerTarget && headphoneTarget == o.headphoneTarget
             && bassDb == o.bassDb && tiltDbPerOct == o.tiltDbPerOct && phaseAmount == o.phaseAmount
-            && maxBoostDb == o.maxBoostDb && phaseMode == o.phaseMode && trim == o.trim;
+            && maxBoostDb == o.maxBoostDb && phaseMode == o.phaseMode && trim == o.trim && amount == o.amount;
     }
     bool operator!= (const EngineSettings& o) const { return ! (*this == o); }
 };
@@ -125,6 +126,7 @@ private:
         rc::DesignParams dp;
         dp.bassDb = s.bassDb; dp.tiltDbPerOct = s.tiltDbPerOct; dp.phaseAmount = s.phaseAmount; dp.maxBoostDb = s.maxBoostDb;
         dp.trim.assign (s.trim.begin(), s.trim.end());
+        dp.amount = s.amount;
         std::optional<rc::Correction> corr;
         if (s.headphones) { dp.target = s.headphoneTarget; corr = rc::designHeadphones (dp); }
         else if (prof) { dp.target = s.speakerTarget; corr = rc::designSpeakers (*prof, dp); }
