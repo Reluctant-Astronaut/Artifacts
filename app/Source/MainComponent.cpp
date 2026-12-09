@@ -144,7 +144,12 @@ MainComponent::MainComponent()
         label (geom[i].label, geomNames[i], setupPage);
         geom[i].target = geomTargets[i];
         geom[i].edit.setInputRestrictions (6, "0123456789.");
-        geom[i].edit.onTextChange = [this] { readGeometry(); updateAdvice(); };
+        geom[i].edit.onTextChange = [this, i]
+        {
+            readGeometry(); updateAdvice();
+            // Remember what you type, per kind of profile, so it is there next time.
+            props.getUserSettings()->setValue ("geom" + juce::String ((int) kind()) + "_" + juce::String ((int) i), geom[i].edit.getText());
+        };
         setupPage.addAndMakeVisible (geom[i].edit);
     }
     adviceBox.setJustificationType (juce::Justification::topLeft);
@@ -407,8 +412,15 @@ void MainComponent::applyKindDefaults()
 {
     const auto k = kind();
     geometry = geometryFor (k);
-    for (auto& g : geom)
-        g.edit.setText (*g.target > 0 ? juce::String (juce::roundToInt (*g.target * 100.0)) : juce::String(), juce::dontSendNotification);
+    for (size_t i = 0; i < geom.size(); ++i)
+    {
+        auto& g = geom[i];
+        const auto key = "geom" + juce::String ((int) k) + "_" + juce::String ((int) i);
+        const auto saved = props.getUserSettings()->getValue (key);
+        g.edit.setText (saved.isNotEmpty() ? saved : *g.target > 0 ? juce::String (juce::roundToInt (*g.target * 100.0)) : juce::String(),
+                        juce::dontSendNotification);
+    }
+    readGeometry();
     const auto date = juce::Time::getCurrentTime().formatted ("%Y-%m-%d");
     nameEdit.setText ((k == Kind::Studio ? "KRK V4 studio " : k == Kind::HiFi ? "Philips GL124 hi-fi " : "Speakers ") + date, juce::dontSendNotification);
     stepInfo.setText (k == Kind::HiFi
