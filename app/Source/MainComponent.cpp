@@ -200,6 +200,19 @@ MainComponent::MainComponent()
     saveButton.setColour (juce::TextButton::buttonColourId, colours::corr.darker (0.5f));
     saveButton.onClick = [this] { saveProfile(); };
     resultsPage.addAndMakeVisible (showFolderButton);
+    resultsPage.addAndMakeVisible (importRewButton);
+    importRewButton.setTooltip ("Room EQ Wizard: File > Export > Export measurement as text. One file for both speakers, or one for left and one for right.");
+    importRewButton.onClick = [this] { importRew(); };
+    label (compareL, "Compare with", resultsPage);
+    resultsPage.addAndMakeVisible (compareBox);
+    compareBox.onChange = [this]
+    {
+        const int idx = compareBox.getSelectedId() - 2;
+        compareFile = (idx >= 0 && idx < (int) history.size()) ? history[(size_t) idx].file : juce::File();
+        if (shownProfile) showProfile (*shownProfile, shownFresh);
+    };
+    label (matchLabel, "", resultsPage, true);
+    matchLabel.setFont (juce::Font (juce::FontOptions (15.0f, juce::Font::bold)));
     showFolderButton.onClick = [] { profilesDirectory().getParentDirectory().revealToUser(); };
     label (resultNameL, "Profile name", resultsPage);
     resultsPage.addAndMakeVisible (resultName);
@@ -619,6 +632,60 @@ void MainComponent::refreshHistory (const juce::File& select)
     historyList.repaint();
     for (size_t i = 0; i < history.size(); ++i)
         if (select != juce::File() && history[i].file == select) historyList.selectRow ((int) i, false, true);
+    refreshCompareBox();
+}
+
+void MainComponent::refreshCompareBox()
+{
+    compareBox.clear (juce::dontSendNotification);
+    compareBox.addItem ("None", 1);
+    int sel = 1;
+    for (size_t i = 0; i < history.size(); ++i)
+    {
+        compareBox.addItem (history[i].title + "  (" + history[i].when + ")", (int) i + 2);
+        if (history[i].file == compareFile) sel = (int) i + 2;
+    }
+    compareBox.setSelectedId (sel, juce::dontSendNotification);
+}
+
+void MainComponent::importRew()
+{
+    chooser = std::make_unique<juce::FileChooser> ("REW measurement export (.txt) - one file for both speakers, or left and right", juce::File(), "*.txt");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                          [this] (const juce::FileChooser& fc)
+    {
+        auto files = fc.getResults();
+        if (files.isEmpty()) return;
+        juce::File l, r;
+        for (auto& f : files)
+        {
+            const auto n = f.getFileNameWithoutExtension().toLowerCase();
+            const bool right = n.contains ("right") || n.endsWith (" r") || n.endsWith ("_r") || n.endsWith ("-r");
+            if (right && r == juce::File()) r = f; else if (l == juce::File()) l = f; else r = f;
+        }
+        if (r == juce::File()) r = l;
+        auto rl = rc::parseRewResponse (l.loadFileAsString().toStdString()), rr = rc::parseRewResponse (r.loadFileAsString().toStdString());
+        if (rl.hz.size() < 20 || rr.hz.size() < 20)
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "REW import",
+                "That doesn't look like a REW measurement export. In REW use File > Export > Export measurement as text.");
+            return;
+        }
+        const auto name = "REW " + l.getFileNameWithoutExtension() + (r != l ? " + " + r.getFileNameWithoutExtension() : juce::String());
+        auto p = rc::profileFromRew (name.toStdString(), rl, rr);
+        p.created = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H:%M").toStdString();
+        p.positions = 1;
+        auto f = fileForNewProfile (name);
+        f.replaceWithText (profileToJson (p));
+        // Compare it straight away with the measurement that was on screen.
+        const auto previouslyShown = historyList.getSelectedRow() >= 0 && historyList.getSelectedRow() < (int) history.size()
+                                         ? history[(size_t) historyList.getSelectedRow()].file : juce::File();
+        compareFile = f;
+        refreshHiFiProfiles();
+        refreshCheckProfiles();
+        refreshHistory (previouslyShown);
+        if (shownProfile) showProfile (*shownProfile, shownFresh);
+    });
 }
 
 void MainComponent::HistoryModel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
@@ -674,11 +741,35 @@ void MainComponent::buildResults()
 
 void MainComponent::showProfile (const rc::Profile& prof, bool fresh)
 {
+    shownProfile = prof; shownFresh = fresh;
     const auto& g = prof.grid;
     std::vector<ResponsePlot::Curve> curves;
     const double off = rc::bandMean (prof.channels[0].fineDb, g, 300, 3000);
     curves.push_back (ResponsePlot::fromGrid ("Left", colours::left, g, prof.channels[0].fineDb, -off));
     curves.push_back (ResponsePlot::fromGrid ("Right", colours::right, g, prof.channels[1].fineDb, -off));
+
+    // Second measurement to compare (e.g. REW), dashed, with a match grade.
+    matchLabel.setText ({}, juce::dontSendNotification);
+    if (auto other = compareFile.existsAsFile() ? loadProfile (compareFile) : std::nullopt; other && other->grid.size() == g.size())
+    {
+        // Level-match the comparison to this measurement over 300 Hz - 3 kHz.
+        for (size_t c = 0; c < 2; ++c)
+        {
+            const double o = rc::bandMean (other->channels[c].fineDb, g, 300, 3000) - rc::bandMean (prof.channels[c].fineDb, g, 300, 3000);
+            auto k = ResponsePlot::fromGrid (c == 0 ? "Left (compare)" : "Right (compare)", (c == 0 ? colours::left : colours::right).brighter (0.5f),
+                                             g, other->channels[c].fineDb, -off - o);
+            k.dashed = true; k.thickness = 1.4f;
+            curves.push_back (k);
+        }
+        const auto m = rc::compareProfiles (prof, *other);
+        const juce::Colour gc[] = { colours::bad, colours::bad, colours::warn, colours::good, colours::good, colours::good };
+        matchLabel.setColour (juce::Label::textColourId, gc[m.grade]);
+        matchLabel.setText (juce::String (rc::matchGradeName (m.grade)).toUpperCase() + "  -  average difference " + juce::String (m.overall, 1)
+                            + " dB  (bass " + juce::String (m.bass, 1) + ", mids " + juce::String (m.mids, 1) + ", treble " + juce::String (m.treble, 1) + " dB)",
+                            juce::dontSendNotification);
+        matchLabel.setTooltip ("Perfect < 0.75 dB, Great < 1.5, Good < 2.5, Moderate < 4, Poor < 6 dB average difference "
+                               "(1/3-octave smoothed, levels matched at 300 Hz-3 kHz, 12 kHz and up left out because the mics differ most there).");
+    }
     std::vector<ResponsePlot::Marker> marks;
     if (prof.kind != "hifi" || kind() == Kind::HiFi)
         for (auto& p : rc::predictRoom (geometry)) if (p.hz >= 30 && p.hz <= 300) marks.push_back ({ p.hz, p.what });
@@ -1108,7 +1199,14 @@ void MainComponent::resized()
         top.removeFromLeft (8);
         saveButton.setBounds (top.removeFromLeft (150).reduced (2));
         showFolderButton.setBounds (top.removeFromLeft (150).reduced (2));
-        r.removeFromTop (6);
+        auto top2 = r.removeFromTop (34);
+        importRewButton.setBounds (top2.removeFromLeft (170).reduced (2));
+        top2.removeFromLeft (10);
+        compareL.setBounds (top2.removeFromLeft (92));
+        compareBox.setBounds (top2.removeFromLeft (330).reduced (2, 4));
+        r.removeFromTop (2);
+        matchLabel.setBounds (r.removeFromTop (24));
+        r.removeFromTop (4);
         resultInfo.setBounds (r.removeFromBottom (64));
         resultPlot.setBounds (r.withTrimmedBottom (6));
     }

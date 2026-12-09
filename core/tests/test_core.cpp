@@ -3,6 +3,7 @@
 #include "rc/analysis.h"
 #include "rc/fir.h"
 #include "rc/verify.h"
+#include "rc/rew.h"
 #include <cstdio>
 #include <random>
 #include <array>
@@ -282,6 +283,39 @@ int main()
         const double f = prof.channels[0].fLow * 0.58;
         CHECK (std::abs (g.interp (a.channels[0].magDb, f)) < 0.05 && std::abs (g.interp (b.channels[0].magDb, f)) > 0.3,
                "correct down to %.0f Hz: at %.0f Hz %.2f dB (auto) -> %.2f dB", down.lowLimitHz, f, g.interp (a.channels[0].magDb, f), g.interp (b.channels[0].magDb, f));
+    }
+
+    // --- 4e. REW files: measurement export and EQ filter settings.
+    {
+        const std::string meas = "* Measurement data measured by REW V5.40\n* Source: ECM8000\nFreq(Hz) SPL(dB) Phase(degrees)\n"
+                                 "20.000, 60.0, 0\n100.000, 80.0, 0\n135.000, 89.0, 0\n1000.000, 80.0, 0\n10000.000, 79.0, 0\n20000.000, 70.0, 0\n";
+        auto r = parseRewResponse (meas);
+        CHECK (r.hz.size() == 6 && std::abs (rewInterp (r, 1000) - 80) < 1e-9, "REW measurement export read: %zu points", r.hz.size());
+        auto rp = profileFromRew ("REW test", r, r, g);
+        CHECK (rp.channels.size() == 2 && std::abs (g.interp (rp.channels[0].fineDb, 1000) - 80) < 1.5, "REW profile: %.1f dB at 1 kHz", g.interp (rp.channels[0].fineDb, 1000));
+        const std::string eq = "Filter Settings file\n\nRoom EQ V5.40\nEqualiser: Generic\n\n"
+                               "Filter  1: ON  PK       Fc   135.0 Hz  Gain  -8.00 dB  Q  4.000\n"
+                               "Filter  2: ON  LS       Fc    80.0 Hz  Gain   3.00 dB  Q  0.707\n"
+                               "Filter  3: OFF PK       Fc   500.0 Hz  Gain   4.00 dB  Q  2.000\n"
+                               "Filter  4: ON  None\n";
+        auto fl = parseRewFilters (eq);
+        CHECK (fl.size() == 2, "REW filter settings read: %zu filters switched on", fl.size());
+        const double pk = rewFilterDb (fl[0], 135), ls = rewFilterDb (fl[1], 20);
+        CHECK (std::abs (pk + 8) < 0.05 && std::abs (ls - 3) < 0.2, "REW filters: PK %.2f dB at 135 Hz, LS %.2f dB at 20 Hz", pk, ls);
+        auto c = designFromRewEq (fl, fl, {}, g);
+        CHECK (std::abs (g.interp (c.channels[0].magDb, 135) - rewEqDb (fl, 135)) < 0.3 && c.headroomDb < 0, "REW EQ as correction (%.2f dB at 135 Hz, headroom %.1f dB)",
+               g.interp (c.channels[0].magDb, 135), c.headroomDb);
+    }
+
+    // --- 4f. Match grade between two measurements of the same speakers.
+    {
+        auto same = compareProfiles (prof, prof);
+        Profile shifted = prof;
+        for (auto& c : shifted.channels) for (size_t i = 0; i < g.size(); ++i)
+            { const double d = 4.0 * std::exp (-0.5 * std::pow (std::log2 (g.f[i] / 120.0) / 0.3, 2.0)); c.coarseDb[i] += d; c.fineDb[i] += d; }
+        auto diff = compareProfiles (prof, shifted);
+        CHECK (same.grade == 5 && diff.grade < 5 && diff.bass > diff.mids, "match grade: identical = %s, +4 dB bass bump = %s (bass %.1f, mids %.1f dB)",
+               matchGradeName (same.grade), matchGradeName (diff.grade), diff.bass, diff.mids);
     }
 
     // --- 5. Room predictions for the studio.

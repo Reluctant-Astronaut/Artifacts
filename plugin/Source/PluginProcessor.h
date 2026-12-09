@@ -36,6 +36,11 @@ public:
     void selectProfile (const juce::String& fileNameWithoutExtension);
     void refreshProfiles() { profileFiles = obp::listProfiles(); }
 
+    // REW EQ (second opinion): filter-settings text files exported from Room EQ Wizard.
+    void loadRewEq (const juce::Array<juce::File>& files);
+    juce::String rewName, rewTextL, rewTextR;
+    std::vector<rc::RewFilter> rewL, rewR;
+
     obp::CorrectionEngine engine;
     juce::StringArray hiddenCurves; // curves unticked in the display (saved with the project)
     juce::AudioProcessorValueTreeState apvts;

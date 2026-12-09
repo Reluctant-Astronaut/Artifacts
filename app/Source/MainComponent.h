@@ -4,6 +4,7 @@
 #include <juce_gui_extra/juce_gui_extra.h>
 #include "AudioEngine.h"
 #include <rc/verify.h>
+#include <rc/rew.h>
 #include "../../shared/ProfileIO.h"
 #include "../../shared/ResponsePlot.h"
 
@@ -122,7 +123,14 @@ private:
     obp::ResponsePlot resultPlot;
     juce::Label resultInfo, historyL, resultNameL;
     juce::TextEditor resultName;
-    juce::TextButton saveButton { "Save profile" }, showFolderButton { "Show in Finder" };
+    juce::TextButton saveButton { "Save profile" }, showFolderButton { "Show in Finder" }, importRewButton { "Import from REW..." };
+    juce::Label compareL, matchLabel;
+    juce::ComboBox compareBox;            // a second measurement to overlay and grade against
+    juce::File compareFile;
+    std::optional<rc::Profile> shownProfile;
+    bool shownFresh = false;
+    void importRew();
+    void refreshCompareBox();
     std::optional<rc::Profile> builtProfile;
     juce::var builtSetup;
     // Every finished measurement is kept in History automatically (even if never saved as a

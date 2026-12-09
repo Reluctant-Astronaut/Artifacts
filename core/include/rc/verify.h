@@ -121,3 +121,46 @@ inline double medianAbs (const std::vector<double>& v, const LogGrid& g, double 
 }
 
 } // namespace rc
+
+namespace rc {
+
+// How well two measurements of the same speakers agree (e.g. ours and REW's), after matching
+// their levels over 300 Hz - 3 kHz. RMS differences in dB, averaged over left and right.
+struct MatchResult { double bass = 0, mids = 0, treble = 0, overall = 0; int grade = 0; };
+
+inline const char* matchGradeName (int g)
+{
+    const char* n[] = { "No match", "Poor match", "Moderate match", "Good match", "Great match", "Perfect match" };
+    return n[std::clamp (g, 0, 5)];
+}
+
+inline MatchResult compareProfiles (const Profile& a, const Profile& b)
+{
+    MatchResult m;
+    const auto& g = a.grid;
+    if (b.grid.size() != g.size() || a.channels.size() < 2 || b.channels.size() < 2) return m;
+    auto rms = [&] (const std::vector<double>& x, const std::vector<double>& y, double lo, double hi)
+    {
+        std::vector<double> d (g.size());
+        for (size_t i = 0; i < g.size(); ++i) d[i] = x[i] - y[i];
+        const double ref = bandMean (d, g, 300, 3000);
+        double s = 0; int n = 0;
+        for (size_t i = 0; i < g.size(); ++i) if (g.f[i] >= lo && g.f[i] <= hi) { s += (d[i] - ref) * (d[i] - ref); ++n; }
+        return n ? std::sqrt (s / n) : 0.0;
+    };
+    // Below the speakers' low limit both measurements are mostly noise and room roll-off, and above
+    // 12 kHz the two microphones differ more than the room does, so those ends are left out.
+    const double lo = std::max (30.0, std::min (a.channels[0].fLow, b.channels[0].fLow) * 0.8);
+    for (size_t c = 0; c < 2; ++c)
+    {
+        const auto& x = a.channels[c].coarseDb; const auto& y = b.channels[c].coarseDb;
+        m.bass += 0.5 * rms (x, y, lo, 300);
+        m.mids += 0.5 * rms (x, y, 300, 3000);
+        m.treble += 0.5 * rms (x, y, 3000, 12000);
+        m.overall += 0.5 * rms (x, y, lo, 12000);
+    }
+    m.grade = m.overall <= 0.75 ? 5 : m.overall <= 1.5 ? 4 : m.overall <= 2.5 ? 3 : m.overall <= 4.0 ? 2 : m.overall <= 6.0 ? 1 : 0;
+    return m;
+}
+
+} // namespace rc

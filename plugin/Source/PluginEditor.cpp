@@ -41,6 +41,22 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     spkAtt = std::make_unique<CA> (s, "speakerTarget", speakerTargetBox);
     hpAtt = std::make_unique<CA> (s, "headphoneTarget", headphoneTargetBox);
     phaseModeAtt = std::make_unique<CA> (s, "phaseMode", phaseModeBox);
+    sourceBox.addItemList ({ "Our correction", "REW EQ file" }, 1);
+    addAndMakeVisible (sourceBox);
+    sourceAtt = std::make_unique<CA> (s, "source", sourceBox);
+    sourceBox.setTooltip ("Second opinion: use an EQ designed in Room EQ Wizard (export its filter settings as text) instead of our correction.");
+    addAndMakeVisible (loadRewButton);
+    loadRewButton.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("REW filter settings (.txt) - one file for both speakers, or one for left and one for right", juce::File(), "*.txt");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
+                              [this] (const juce::FileChooser& fc)
+        {
+            if (fc.getResults().isEmpty()) return;
+            proc.loadRewEq (fc.getResults());
+            if (auto* p = proc.apvts.getParameter ("source")) p->setValueNotifyingHost (1.0f);
+        });
+    };
     lowLimitBox.addItemList (obp::lowLimitNames(), 1);
     addAndMakeVisible (lowLimitBox);
     lowLimitAtt = std::make_unique<CA> (s, "lowLimit", lowLimitBox);
@@ -66,6 +82,7 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     styleLabel (targetL, "Target", *this);
     styleLabel (filterL, "Filter", *this);
     styleLabel (lowLimitL, "Down to", *this);
+    styleLabel (sourceL, "Source", *this);
     styleLabel (latencyL, "", *this);
     info.setColour (juce::Label::textColourId, colours::dim);
     info.setJustificationType (juce::Justification::topLeft);
@@ -110,7 +127,7 @@ RoomCorrectionEditor::RoomCorrectionEditor (RoomCorrectionProcessor& p) : AudioP
     refreshPlot();
     setResizable (true, true);
     setResizeLimits (820, 520, 1600, 1000);
-    setSize (940, 680);
+    setSize (940, 712);
     startTimerHz (15);
 }
 
@@ -133,6 +150,7 @@ void RoomCorrectionEditor::updateVisibility()
     profileBox.setEnabled (! hp); refreshButton.setEnabled (! hp);
     phaseAmount.setEnabled (! hp);
     lowLimitBox.setEnabled (! hp);
+    sourceBox.setEnabled (! hp); loadRewButton.setEnabled (! hp);
     syncNodes();
 }
 
@@ -260,6 +278,9 @@ void RoomCorrectionEditor::refreshPlot()
             auto c = ResponsePlot::fromGrid ("Your tweaks", colours::tweaks, g, t); c.thickness = 1.6f; curves.push_back (c);
         }
     }
+    if (! s.headphones && s.useRewEq)
+        text << "\nSource: REW EQ " << (proc.rewName.isNotEmpty() ? proc.rewName + "  (" + juce::String ((int) s.rewL.size()) + " / " + juce::String ((int) s.rewR.size()) + " filters)"
+                                                                 : juce::String ("- no file loaded yet, press Load REW EQ..."));
     if (corr) text << "\nHeadroom " << juce::String (corr->headroomDb, 1) << " dB (prevents clipping from boosts)";
     info.setText (text, juce::dontSendNotification);
     plot.setCurves (std::move (curves));
@@ -289,13 +310,19 @@ void RoomCorrectionEditor::resized()
 
     info.setBounds (r.removeFromBottom (54));
     r.removeFromBottom (6);
-    auto bottom = r.removeFromBottom (148);
+    auto bottom = r.removeFromBottom (178);
     auto left = bottom.removeFromLeft (300);
     auto row = [&] (juce::Label& l, juce::Component& c) { auto a = left.removeFromTop (30); l.setBounds (a.removeFromLeft (60)); c.setBounds (a.reduced (2, 3)); };
     left.removeFromTop (4);
     row (targetL, speakerTargetBox); headphoneTargetBox.setBounds (speakerTargetBox.getBounds());
     row (filterL, phaseModeBox);
     row (lowLimitL, lowLimitBox);
+    {
+        auto a = left.removeFromTop (30);
+        sourceL.setBounds (a.removeFromLeft (60));
+        loadRewButton.setBounds (a.removeFromRight (110).reduced (2, 3));
+        sourceBox.setBounds (a.reduced (2, 3));
+    }
     levelMatchButton.setBounds (left.removeFromTop (26).withTrimmedLeft (60));
     latencyL.setBounds (left.removeFromTop (20).withTrimmedLeft (60));
     const int w = bottom.getWidth() / 5;

@@ -9,7 +9,7 @@ namespace ids
 {
     constexpr auto enabled = "enabled", mode = "mode", spkTarget = "speakerTarget", hpTarget = "headphoneTarget",
                    bass = "bass", tilt = "tilt", phaseMode = "phaseMode", phaseAmount = "phaseAmount",
-                   maxBoost = "maxBoost", levelMatch = "levelMatch", output = "output", lowLimit = "lowLimit";
+                   maxBoost = "maxBoost", levelMatch = "levelMatch", output = "output", lowLimit = "lowLimit", source = "source";
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout RoomCorrectionProcessor::createLayout()
@@ -29,6 +29,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RoomCorrectionProcessor::cre
                                                         AudioParameterFloatAttributes().withLabel ("%")));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::maxBoost, 1 }, "Max boost", NormalisableRange<float> (0.f, 10.f, 0.5f), 6.f,
                                                         AudioParameterFloatAttributes().withLabel ("dB")));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::source, 1 }, "Correction from", StringArray { "Our correction", "REW EQ file" }, 0));
     p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { ids::lowLimit, 1 }, "Correct down to", obp::lowLimitNames(), 0));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { ids::levelMatch, 1 }, "Level-matched bypass", true));
     p.push_back (std::make_unique<AudioParameterFloat> (ParameterID { ids::output, 1 }, "Output", NormalisableRange<float> (-12.f, 6.f, 0.1f), 0.f,
@@ -60,7 +61,7 @@ RoomCorrectionProcessor::RoomCorrectionProcessor()
       apvts (*this, nullptr, "OBPRoom", createLayout())
 {
     for (auto* id : { ids::enabled, ids::mode, ids::spkTarget, ids::hpTarget, ids::bass, ids::tilt, ids::phaseMode,
-                      ids::phaseAmount, ids::maxBoost, ids::levelMatch, ids::output, ids::lowLimit })
+                      ids::phaseAmount, ids::maxBoost, ids::levelMatch, ids::output, ids::lowLimit, ids::source })
         apvts.addParameterListener (id, this);
     for (bool hp : { false, true })
         for (int b = 0; b < numTrimBands; ++b)
@@ -123,6 +124,8 @@ void RoomCorrectionProcessor::pushSettings()
     s.phaseAmount = v (ids::phaseAmount) / 100.0;
     s.maxBoostDb = v (ids::maxBoost);
     s.lowLimitHz = obp::lowLimitHzFor ((int) v (ids::lowLimit));
+    s.useRewEq = v (ids::source) > 0.5;
+    s.rewL = rewL; s.rewR = rewR;
     for (int b = 0; b < numTrimBands; ++b)
         s.trim[(size_t) b] = { (double) *apvts.getRawParameterValue (trimId (s.headphones, b, "Freq")),
                                (double) *apvts.getRawParameterValue (trimId (s.headphones, b, "Gain")),
@@ -139,6 +142,24 @@ void RoomCorrectionProcessor::resetTrim (bool headphones)
         for (auto* what : { "Freq", "Gain", "Q" })
             if (auto* p = apvts.getParameter (trimId (headphones, b, what)))
                 p->setValueNotifyingHost (p->getDefaultValue());
+}
+
+void RoomCorrectionProcessor::loadRewEq (const juce::Array<juce::File>& files)
+{
+    // One file = both speakers. Two files: the one whose name says right/R goes to the right.
+    juce::File l, r;
+    for (auto& f : files)
+    {
+        const auto n = f.getFileNameWithoutExtension().toLowerCase();
+        const bool right = n.contains ("right") || n.endsWith (" r") || n.endsWith ("_r") || n.endsWith ("-r") || n.contains ("hoyre") || n.contains ("hřyre");
+        if (right && r == juce::File()) r = f; else if (l == juce::File()) l = f; else r = f;
+    }
+    rewTextL = l.existsAsFile() ? l.loadFileAsString() : juce::String();
+    rewTextR = r.existsAsFile() ? r.loadFileAsString() : juce::String();
+    rewName = (l.existsAsFile() ? l.getFileName() : juce::String()) + (r.existsAsFile() ? " / " + r.getFileName() : juce::String());
+    rewL = rc::parseRewFilters (rewTextL.toStdString());
+    rewR = rc::parseRewFilters (rewTextR.toStdString());
+    settingsDirty = true;
 }
 
 juce::StringArray RoomCorrectionProcessor::getProfileNames() const
@@ -160,6 +181,9 @@ void RoomCorrectionProcessor::getStateInformation (juce::MemoryBlock& dest)
     auto state = apvts.copyState();
     state.setProperty ("profile", getCurrentProfileName(), nullptr);
     state.setProperty ("hiddenCurves", hiddenCurves.joinIntoString ("|"), nullptr);
+    state.setProperty ("rewName", rewName, nullptr);
+    state.setProperty ("rewL", rewTextL, nullptr);
+    state.setProperty ("rewR", rewTextR, nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, dest);
 }
 
@@ -172,6 +196,9 @@ void RoomCorrectionProcessor::setStateInformation (const void* data, int size)
         apvts.replaceState (state);
         hiddenCurves = juce::StringArray::fromTokens (state.getProperty ("hiddenCurves").toString(), "|", "");
         hiddenCurves.removeEmptyStrings();
+        rewName = state.getProperty ("rewName").toString();
+        rewTextL = state.getProperty ("rewL").toString(); rewTextR = state.getProperty ("rewR").toString();
+        rewL = rc::parseRewFilters (rewTextL.toStdString()); rewR = rc::parseRewFilters (rewTextR.toStdString());
         const auto name = state.getProperty ("profile").toString();
         if (name.isNotEmpty()) selectProfile (name);
         settingsDirty = true;

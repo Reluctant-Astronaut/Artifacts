@@ -4,6 +4,7 @@
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 #include <rc/fir.h>
+#include <rc/rew.h>
 #include <array>
 #include <optional>
 
@@ -23,12 +24,15 @@ struct EngineSettings
     std::array<rc::TrimBand, 5> trim {}; // the user's tweaks for the current listening mode
     double amount = 1.0;                 // share of the automatic correction (0..1)
     double lowLimitHz = 0;               // correct down to (0 = automatic)
+    bool useRewEq = false;               // use an EQ designed in REW instead of our own correction
+    std::vector<rc::RewFilter> rewL, rewR;
 
     bool operator== (const EngineSettings& o) const
     {
         return headphones == o.headphones && speakerTarget == o.speakerTarget && headphoneTarget == o.headphoneTarget
             && bassDb == o.bassDb && tiltDbPerOct == o.tiltDbPerOct && phaseAmount == o.phaseAmount
-            && maxBoostDb == o.maxBoostDb && phaseMode == o.phaseMode && trim == o.trim && amount == o.amount && lowLimitHz == o.lowLimitHz;
+            && maxBoostDb == o.maxBoostDb && phaseMode == o.phaseMode && trim == o.trim && amount == o.amount && lowLimitHz == o.lowLimitHz
+            && useRewEq == o.useRewEq && rewL == o.rewL && rewR == o.rewR;
     }
     bool operator!= (const EngineSettings& o) const { return ! (*this == o); }
 };
@@ -135,6 +139,18 @@ private:
         dp.lowLimitHz = s.lowLimitHz;
         std::optional<rc::Correction> corr;
         if (s.headphones) { dp.target = s.headphoneTarget; corr = rc::designHeadphones (dp); }
+        else if (s.useRewEq)
+        {
+            if (! s.rewL.empty() || ! s.rewR.empty())
+            {
+                corr = rc::designFromRewEq (s.rewL.empty() ? s.rewR : s.rewL, s.rewR.empty() ? s.rewL : s.rewR, dp);
+                if (prof)   // keep our time and level alignment between the speakers
+                {
+                    for (size_t c = 0; c < 2; ++c) { corr->channels[c].delayMs = prof->channels[c].delayMs; corr->channels[c].levelDb = prof->channels[c].levelDb; }
+                    rc::finaliseCorrection (*corr);
+                }
+            }
+        }
         else if (prof) { dp.target = s.speakerTarget; corr = rc::designSpeakers (*prof, dp); }
 
         if (! corr)
