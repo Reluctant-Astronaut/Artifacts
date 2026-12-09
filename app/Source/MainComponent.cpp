@@ -134,11 +134,13 @@ MainComponent::MainComponent()
             micBox.setSelectedId (2, juce::dontSendNotification);
         });
     };
-    label (geomTitle, "Placement (cm) - used for the bass predictions and placement checks", setupPage, true);
+    label (geomTitle, "Placement (cm, toe-in in degrees) - for the bass predictions and placement checks", setupPage, true);
     const char* geomNames[] = { "Tweeter spacing (centre to centre)", "Ear to tweeter", "Tweeter height", "Ear height",
-                                "Front of speaker to wall behind it", "Speaker to side wall/shelf", "Ears to wall behind you", "Room width at the speakers" };
+                                "Front of speaker to wall behind it", "Speaker to side wall/shelf", "Ears to wall behind you", "Room width at the speakers",
+                                "Toe-in (degrees inwards)" };
     double* geomTargets[] = { &geometry.speakerSpacingM, &geometry.listeningDistanceM, &geometry.tweeterHeightM, &geometry.earHeightM,
-                              &geometry.speakerToFrontWallM, &geometry.speakerToSideWallM, &geometry.earToBackWallM, &geometry.widthM };
+                              &geometry.speakerToFrontWallM, &geometry.speakerToSideWallM, &geometry.earToBackWallM, &geometry.widthM,
+                              &geometry.toeInDeg };
     for (size_t i = 0; i < geom.size(); ++i)
     {
         label (geom[i].label, geomNames[i], setupPage);
@@ -417,7 +419,8 @@ void MainComponent::applyKindDefaults()
         auto& g = geom[i];
         const auto key = "geom" + juce::String ((int) k) + "_" + juce::String ((int) i);
         const auto saved = props.getUserSettings()->getValue (key);
-        g.edit.setText (saved.isNotEmpty() ? saved : *g.target > 0 ? juce::String (juce::roundToInt (*g.target * 100.0)) : juce::String(),
+        const double scale = g.target == &geometry.toeInDeg ? 1.0 : 100.0;
+        g.edit.setText (saved.isNotEmpty() ? saved : *g.target > 0 ? juce::String (juce::roundToInt (*g.target * scale)) : juce::String(),
                         juce::dontSendNotification);
     }
     readGeometry();
@@ -446,7 +449,7 @@ void MainComponent::applyKindDefaults()
 
 void MainComponent::readGeometry()
 {
-    for (auto& g : geom) *g.target = g.edit.getText().getDoubleValue() / 100.0;
+    for (auto& g : geom) *g.target = g.edit.getText().getDoubleValue() / (g.target == &geometry.toeInDeg ? 1.0 : 100.0);
 }
 
 void MainComponent::updateAdvice()

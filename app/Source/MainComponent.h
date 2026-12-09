@@ -75,7 +75,7 @@ private:
     juce::TextEditor nameEdit;
     juce::TextButton loadCalButton { "Load calibration file..." };
     struct GeomField { juce::Label label; juce::TextEditor edit; double* target = nullptr; };
-    std::array<GeomField, 8> geom;
+    std::array<GeomField, 9> geom;
     rc::RoomGeometry geometry;
     rc::MicCalibration micCal;
     juce::String micName = "Behringer ECM8000 (no calibration file, treated as flat)";

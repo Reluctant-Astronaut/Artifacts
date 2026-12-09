@@ -67,9 +67,10 @@ inline Profile buildProfile (const std::string& name, std::vector<ChannelTakes> 
 struct RoomGeometry
 {
     double lengthM = 7.5, widthM = 2.8, heightLowM = 1.9, heightHighM = 2.3; // desk neck 2.8 m wide, sloped ceiling
-    double speakerSpacingM = 1.30, speakerToFrontWallM = 1.06, tweeterHeightM = 1.17, earHeightM = 1.15;
-    double listeningDistanceM = 0.85, speakerToSideWallM = 0.68; // 59 cm from cabinet side + half cabinet width
+    double speakerSpacingM = 1.30, speakerToFrontWallM = 1.06, tweeterHeightM = 1.17, earHeightM = 1.17;
+    double listeningDistanceM = 0.90, speakerToSideWallM = 0.68; // 59 cm from cabinet side + half cabinet width
     double earToBackWallM = 6.0;
+    double toeInDeg = 15;   // how far each speaker is angled inwards
 };
 
 // Philips GL124 hi-fi listening (same chair, also ~2.5 m further back).
@@ -119,7 +120,7 @@ inline std::vector<Prediction> predictRoom (const RoomGeometry& r)
 inline std::vector<std::string> placementAdvice (const RoomGeometry& r)
 {
     std::vector<std::string> tips;
-    char b[200];
+    char b[400];
     if (r.speakerSpacingM > 0 && r.listeningDistanceM > 0)
     {
         const double ratio = r.listeningDistanceM / r.speakerSpacingM;
@@ -132,6 +133,20 @@ inline std::vector<std::string> placementAdvice (const RoomGeometry& r)
     {
         std::snprintf (b, sizeof b, "Tweeters are %.0f cm %s your ears: tilt the speakers towards your ears.",
                        std::abs (r.tweeterHeightM - r.earHeightM) * 100, r.tweeterHeightM > r.earHeightM ? "above" : "below");
+        tips.push_back (b);
+    }
+    if (r.speakerSpacingM > 0 && r.listeningDistanceM > r.speakerSpacingM * 0.5)
+    {
+        // Toe-in that points the tweeters straight at the listening position.
+        const double aimDeg = std::asin (r.speakerSpacingM * 0.5 / r.listeningDistanceM) * 180.0 / kPi;
+        const double off = aimDeg - r.toeInDeg;
+        if (std::abs (off) <= 5)
+            std::snprintf (b, sizeof b, "Toe-in %.0f degrees: the tweeters point at your head (about %.0f degrees would be exact).", r.toeInDeg, aimDeg);
+        else if (off > 0)
+            std::snprintf (b, sizeof b, "Toe-in %.0f degrees: the tweeters point %.0f degrees past your ears (aiming at your head would be about %.0f degrees). "
+                                        "Off-axis, the treble above about 8 kHz falls a little - you can see it in the measurement.", r.toeInDeg, off, aimDeg);
+        else
+            std::snprintf (b, sizeof b, "Toe-in %.0f degrees: the tweeters cross in front of your head (about %.0f degrees would aim at it).", r.toeInDeg, aimDeg);
         tips.push_back (b);
     }
     if (r.speakerToFrontWallM > 0)
