@@ -318,6 +318,16 @@ int main()
                matchGradeName (same.grade), matchGradeName (diff.grade), diff.bass, diff.mids);
     }
 
+    // --- 4g. Bass phase correction is shared by both speakers (keeps their phase match).
+    {
+        Profile p2 = prof;
+        for (size_t i = 0; i < g.size(); ++i) p2.channels[1].excessPhase[i] += 0.8 * std::sin (g.f[i] / 40.0);
+        auto c = designSpeakers (p2, {});
+        double worst = 0;
+        for (size_t i = 0; i < g.size(); ++i) worst = std::max (worst, std::abs (c.channels[0].phase[i] - c.channels[1].phase[i]));
+        CHECK (worst < 1e-12, "bass phase correction is identical for left and right (max difference %.1g rad)", worst);
+    }
+
     // --- 5. Room predictions for the studio.
     {
         RoomGeometry r; r.speakerToFrontWallM = 0.8;

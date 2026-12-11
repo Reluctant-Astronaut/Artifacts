@@ -177,6 +177,14 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
     std::vector<double> T (g.size());
     for (size_t i = 0; i < g.size(); ++i) T[i] = targetDb (p.target, g.f[i]) + userCurveDb (p, g.f[i]);
 
+    // One shared bass phase correction for both speakers (average of their excess phase), so the
+    // timing fix never pulls left and right apart in phase - it keeps the stereo image as it is.
+    std::vector<double> sharedExcess (g.size(), 0.0);
+    int nEx = 0;
+    for (auto& ch : prof.channels)
+        if (ch.excessPhase.size() == g.size()) { for (size_t i = 0; i < g.size(); ++i) sharedExcess[i] += ch.excessPhase[i]; ++nEx; }
+    if (nEx) for (auto& v : sharedExcess) v /= nEx;
+
     for (auto& ch : prof.channels)
     {
         const double fLow = p.lowLimitHz > 0 ? p.lowLimitHz : ch.fLow;
@@ -216,7 +224,7 @@ inline Correction designSpeakers (const Profile& prof, const DesignParams& p)
                 const double f = g.f[i];
                 const double w = logFade (f, 250, 500) * (1.0 - logFade (f, fLow * 0.6, fLow));
                 cc2.phaseWeight[i] = w * p.phaseAmount * p.amount;
-                if (! ch.excessPhase.empty()) cc2.phase[i] = -ch.excessPhase[i] * w * p.phaseAmount * p.amount;
+                if (nEx) cc2.phase[i] = -sharedExcess[i] * w * p.phaseAmount * p.amount;
             }
             // Limit group delay (pre-ringing) of the phase correction.
             double maxGd = 0;

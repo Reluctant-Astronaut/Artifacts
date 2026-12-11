@@ -839,6 +839,7 @@ void MainComponent::startCheck()
     checkSweep = rc::makeSweep (fs, 6.0, -12.0);
     busy = true;
     checkStep = 0;
+    checkStatus.setColour (juce::Label::textColourId, colours::text);
     startCheckSweep();
 }
 
@@ -921,6 +922,14 @@ void MainComponent::analyseCheck (std::array<std::vector<float>, 4> recs, double
         checkTimingPlot.setCurves ({ timing ("Before", colours::dim, gdB, 1.4f), timing ("After", colours::result, gdA, 2.2f) });
 
         auto verdict = [] (double b, double a) { return a < b * 0.9 ? "better" : a > b * 1.1 ? "WORSE" : "about the same"; };
+        // Overall grade: bass counts double (it is what room correction is for).
+        auto pts = [] (double b, double a, int w) { return a < b * 0.9 ? w : a > b * 1.1 ? -w : 0; };
+        const double prMax = std::max (prL, prR);
+        const int score = pts (bassB, bassA, 2) + pts (midB, midA, 1) + pts (phB, phA, 1) + pts (spB, spA, 1)
+                        + (prMax < -40 ? 1 : prMax < -30 ? 0 : -2);
+        const char* grade = score >= 5 ? "EXCELLENT" : score >= 3 ? "GREAT" : score >= 1 ? "GOOD" : score == 0 ? "MIXED" : "NOT HELPING - check the settings";
+        const juce::Colour gradeCol = score >= 3 ? colours::good : score >= 1 ? colours::good.darker (0.2f) : score == 0 ? colours::warn : colours::bad;
+        checkStatus.setColour (juce::Label::textColourId, gradeCol);
         juce::String sTxt;
         sTxt << "Bass (" << juce::roundToInt (fLow) << "-400 Hz) deviation from target: " << juce::String (bassB, 1) << " -> " << juce::String (bassA, 1) << " dB  (" << verdict (bassB, bassA) << ")\n"
              << "Mids and treble (400 Hz-10 kHz): " << juce::String (midB, 1) << " -> " << juce::String (midA, 1) << " dB  (" << verdict (midB, midA) << ")\n"
@@ -931,7 +940,8 @@ void MainComponent::analyseCheck (std::array<std::vector<float>, 4> recs, double
         if (clipped) sTxt << "\nWARNING: the mic clipped - lower the SSL input gain and run the check again.";
         else if (std::min ({ snr[0], snr[1], snr[2], snr[3] }) < 40) sTxt << "\nNote: noisy measurement (signal-to-noise below 40 dB) - the numbers are less reliable.";
         checkSummary.setText (sTxt, juce::dontSendNotification);
-        checkStatus.setText ("Done - " + juce::Time::getCurrentTime().formatted ("%H:%M") + ", profile " + checkProfileBox.getText(), juce::dontSendNotification);
+        checkStatus.setText ("Correction result: " + juce::String (grade) + "   (score " + juce::String (score) + " of 6)   -   "
+                             + juce::Time::getCurrentTime().formatted ("%H:%M") + ", profile " + checkProfileBox.getText(), juce::dontSendNotification);
     });
 }
 
