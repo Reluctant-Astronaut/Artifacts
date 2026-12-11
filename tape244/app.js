@@ -323,9 +323,10 @@ function drawCassette(C) {
   });
   // the song, in pen on the label's line
   if (song.name) {
-    ctx.save(); ctx.translate(C.lab[0] + 7, C.ly - 1); ctx.rotate(-0.025);
-    ctx.fillStyle = '#1d2c58'; ctx.font = '10px "Noteworthy", "Marker Felt", "Comic Sans MS", cursive'; ctx.textBaseline = 'bottom';
-    ctx.fillText(song.name, 0, 0, C.lab[2] - 14); ctx.restore();
+    const k = C.win[3] / 112;   // (the cassette's own scale)
+    ctx.save(); ctx.translate(C.lab[0] + 7 * k, C.ly - 1 * k); ctx.rotate(-0.025);
+    ctx.fillStyle = '#1d2c58'; ctx.font = `${(10 * k).toFixed(1)}px "Noteworthy", "Marker Felt", "Comic Sans MS", cursive`; ctx.textBaseline = 'bottom';
+    ctx.fillText(song.name, 0, 0, C.lab[2] - 14 * k); ctx.restore();
   }
   // the glass
   ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(rw[0], rw[1], rw[2], rw[3] * 0.35);
