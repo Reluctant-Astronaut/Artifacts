@@ -217,9 +217,15 @@ async function pressKey(id) {
   }
   if (id === 'undo') { send({ type: 'undo' }); return; }
   if (id === 'songs') { openSongs(); return; }
-  if (['play', 'stop', 'rew', 'ffw', 'rtz'].includes(id)) send({ type: id });
+  if (id === 'rew' || id === 'ffw') {   // they wind only while held; let go and the tape stops (or plays on, if it was playing)
+    send({ type: id });
+    if (!held || held.id !== id) send({ type: 'windstop', play: false });   // (already let go while the sound woke)
+    return;
+  }
+  if (['play', 'stop', 'rtz'].includes(id)) send({ type: id });
 }
-let flash = null;
+let flash = null, held = null;
+function releaseHeld() { if (held) { send({ type: 'windstop', play: held.play }); held = null; } pointerKey = null; }
 
 // ------------------------------------------------------------------ drawing
 function resize() {
@@ -385,7 +391,9 @@ canvas.addEventListener('pointerdown', async (e) => {
   const pt = toPlate(e), Pg = P();
   wakeAudio();
   for (const k of Pg.keys) if (inRect(pt, k.r, 4)) {
-    pointerKey = k.id; setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160);
+    pointerKey = k.id;
+    if (k.id !== 'rew' && k.id !== 'ffw') setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160);
+    else { canvas.setPointerCapture(e.pointerId); held = { id: k.id, play: tape.playing && !tape.recording }; }
     pressKey(k.id); return;
   }
   for (const k of Pg.knobs) if (Math.hypot(pt.x - k.c[0], pt.y - k.c[1]) < k.size * 0.62) {
@@ -429,7 +437,7 @@ canvas.addEventListener('pointermove', (e) => {
   const v = Math.max(0, Math.min(1, drag.v + dy / (drag.kind === 'knob' ? 170 : drag.len)));
   setParam(drag.param[0], drag.param[1], v);
 });
-const endDrag = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+const endDrag = (e) => { if (drag && e.pointerId === drag.id) drag = null; releaseHeld(); };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ songs

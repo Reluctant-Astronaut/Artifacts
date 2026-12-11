@@ -27,6 +27,12 @@ async def main():
         await pg.screenshot(path=os.path.join(out, 'ui-recording.png'))
         await tap(488 + 2 * 52 + 20, 230); await pg.wait_for_timeout(700)   # STOP
         st = await pg.evaluate('JSON.stringify({len: __t244.tape.length, side: __t244.tape.side, undo: __t244.tape.undo})'); print('after take', st)
+        # hold REW for a moment: the tape winds while held and stops when let go
+        p0 = await pg.evaluate('__t244.tape.pos')
+        await pg.mouse.move(*P(488 + 20, 230)); await pg.mouse.down(); await pg.wait_for_timeout(250)
+        p1 = await pg.evaluate('__t244.tape.pos'); await pg.mouse.up(); await pg.wait_for_timeout(800)
+        p2 = await pg.evaluate('__t244.tape.pos'); await pg.wait_for_timeout(500); p3 = await pg.evaluate('__t244.tape.pos')
+        print('hold REW: %.1f -> %.1f s while held, %.1f -> %.1f s after letting go' % (p0, p1, p2, p3))
         # drag track 1's gain knob up, the master fader down
         await pg.mouse.move(*P(108, 122)); await pg.mouse.down(); await pg.mouse.move(*P(108, 82), steps=6); await pg.mouse.up()
         await pg.wait_for_timeout(300)
