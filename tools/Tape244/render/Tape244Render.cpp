@@ -115,54 +115,113 @@ static void paintTape (Graphics& g, Point<float> c, float w, const String& name,
     }
 }
 
-// the cassette in its window: a brass-framed window (as round Duality's words), a C60 with its reels and tape
-static void paintCassette (Graphics& g, Rectangle<float> win, const String& title, float leftFill, float rightFill)
+// the cassette in its window: a brass-framed window (as round Duality's words) and an old C-60 in it: a smoky shell
+// with five screws, a yellowed label with 70s stripes and the song in pen, the reels through the label's window,
+// and below, the head opening with the brown tape running across it
+static void paintCassette (Graphics& g, Rectangle<float> win, const String& title, bool sideB, float leftFill, float rightFill)
 {
+    Random r (77);
     Repair::plaque (g, win.expanded (7.0f), "", 41);
-    g.setColour (Colour (0xff0d0e0d)); g.fillRoundedRectangle (win, 3.0f);
-    g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.7f), win.getX(), win.getY(), Colours::transparentBlack, win.getX(), win.getY() + 10.0f, false));
-    g.fillRoundedRectangle (win, 3.0f);
-    const auto sh = win.reduced (10.0f, 9.0f);
-    g.setColour (Colours::black.withAlpha (0.5f)); g.fillRoundedRectangle (sh.translated (0.8f, 1.6f), 5.0f);
-    g.setGradientFill (ColourGradient (Colour (0xff45474a), sh.getX(), sh.getY(), Colour (0xff222325), sh.getRight(), sh.getBottom(), false));
-    g.fillRoundedRectangle (sh, 5.0f);
-    // the label, a red stripe and the song in pen
-    const auto lab = Rectangle<float> (sh.getX() + 7.0f, sh.getY() + 5.0f, sh.getWidth() - 14.0f, sh.getHeight() * 0.62f);
-    g.setColour (Colour (0xffece3c9)); g.fillRoundedRectangle (lab, 2.0f);
-    g.setColour (Colour (0xffb5402f)); g.fillRect (lab.getX(), lab.getY() + 15.0f, lab.getWidth(), 3.0f);
-    g.setColour (Colour (0xff22304a));
-    g.setFont (Font (FontOptions ("DejaVu Sans", 9.5f, Font::italic)));
-    g.drawText (title, Rectangle<float> (lab.getX() + 6.0f, lab.getY() + 1.0f, lab.getWidth() - 20.0f, 14.0f), Justification::centredLeft);
-    g.setFont (KintsugiFonts::serif (10.0f, true));
-    g.drawText ("A", Rectangle<float> (lab.getRight() - 16.0f, lab.getY() + 1.0f, 12.0f, 14.0f), Justification::centred);
-    // the window onto the reels
-    const auto rw = Rectangle<float> (lab.getX() + 20.0f, lab.getY() + 22.0f, lab.getWidth() - 40.0f, lab.getHeight() - 26.0f);
-    g.setColour (Colour (0xff141412)); g.fillRoundedRectangle (rw, rw.getHeight() * 0.5f);
+    g.setColour (Colour (0xff0b0b0a)); g.fillRoundedRectangle (win, 3.0f);
+    const auto sh = win.reduced (7.0f, 6.0f);
+    // the shell, smoky and a little translucent, its edge catching the light
+    g.setColour (Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (sh.translated (0.8f, 1.6f), 4.0f);
+    g.setGradientFill (ColourGradient (Colour (0xff3a332c), sh.getX(), sh.getY(), Colour (0xff17130f), sh.getRight(), sh.getBottom(), false));
+    g.fillRoundedRectangle (sh, 4.0f);
+    g.setColour (Colours::white.withAlpha (0.14f)); g.drawRoundedRectangle (sh.reduced (0.6f), 4.0f, 0.8f);
+    // the head opening: a trapezoid at the bottom, the tape running across it
+    const float bh = sh.getHeight() * 0.2f;
+    Path trap;
+    trap.startNewSubPath (sh.getX() + sh.getWidth() * 0.17f, sh.getBottom());
+    trap.lineTo (sh.getX() + sh.getWidth() * 0.22f, sh.getBottom() - bh);
+    trap.lineTo (sh.getRight() - sh.getWidth() * 0.22f, sh.getBottom() - bh);
+    trap.lineTo (sh.getRight() - sh.getWidth() * 0.17f, sh.getBottom());
+    trap.closeSubPath();
+    g.setColour (Colour (0xff221d18)); g.fillPath (trap);
+    g.setColour (Colours::white.withAlpha (0.09f)); g.strokePath (trap, PathStrokeType (0.6f));
+    const float ty = sh.getBottom() - bh * 0.32f;
+    g.setColour (Colour (0xff4a2f1c)); g.fillRect (sh.getX() + sh.getWidth() * 0.19f, ty - 1.0f, sh.getWidth() * 0.62f, 2.0f);
+    for (float fx : { 0.27f, 0.38f, 0.5f, 0.62f, 0.73f })   // capstan and guide holes
+    {
+        const Point<float> c (sh.getX() + sh.getWidth() * fx, sh.getBottom() - bh * 0.62f);
+        g.setColour (Colour (0xff080706));
+        if (fx == 0.5f) g.fillRect (Rectangle<float> (7.0f, 4.0f).withCentre (c));
+        else g.fillEllipse (Rectangle<float> (3.6f, 3.6f).withCentre (c));
+    }
+    // five screws
+    for (auto pt : { Point<float> (sh.getX() + 4.5f, sh.getY() + 4.5f), Point<float> (sh.getRight() - 4.5f, sh.getY() + 4.5f),
+                     Point<float> (sh.getX() + 4.5f, sh.getBottom() - 4.5f), Point<float> (sh.getRight() - 4.5f, sh.getBottom() - 4.5f),
+                     Point<float> (sh.getCentreX(), sh.getBottom() - bh - 3.5f) })
+    {
+        g.setGradientFill (ColourGradient (Colour (0xffd8d6ce), pt.x - 1.2f, pt.y - 1.2f, Colour (0xff5d5c57), pt.x + 1.5f, pt.y + 1.5f, false));
+        g.fillEllipse (Rectangle<float> (3.6f, 3.6f).withCentre (pt));
+        g.setColour (Colour (0xff2a2925)); g.drawLine (pt.x - 1.2f, pt.y + 1.0f, pt.x + 1.2f, pt.y - 1.0f, 0.5f);
+    }
+    // the label: yellowed paper, stripes along the top, the side, C-60, ruled lines and the song
+    const auto lab = Rectangle<float> (sh.getX() + 8.0f, sh.getY() + 4.0f, sh.getWidth() - 16.0f, sh.getHeight() - bh - 9.0f);
+    g.setGradientFill (ColourGradient (Colour (0xfff0e4c2), lab.getX(), lab.getY(), Colour (0xffd9c79a), lab.getRight(), lab.getBottom(), false));
+    g.fillRoundedRectangle (lab, 2.0f);
+    for (int i = 0; i < 30; ++i)   // age spots
+    {
+        g.setColour (Colour (0xff8a6a3a).withAlpha (0.05f + 0.07f * r.nextFloat()));
+        g.fillEllipse (Rectangle<float> (1.0f + r.nextFloat() * 3.0f, 1.0f + r.nextFloat() * 2.0f)
+                           .withCentre ({ lab.getX() + r.nextFloat() * lab.getWidth(), lab.getY() + r.nextFloat() * lab.getHeight() }));
+    }
+    const Colour stripes[] = { Colour (0xffc4502a), Colour (0xffe08a2e), Colour (0xffd9b344) };
+    for (int i = 0; i < 3; ++i)
+    {
+        g.setColour (stripes[i].withAlpha (0.92f));
+        g.fillRect (lab.getX(), lab.getY() + 3.0f + (float) i * 3.2f, lab.getWidth(), 2.4f);
+    }
+    g.setColour (Colour (0xff3a2a1a));
+    g.setFont (KintsugiFonts::serif (7.5f, true).withExtraKerningFactor (0.1f));
+    g.drawText ("C-60", Rectangle<float> (lab.getRight() - 30.0f, lab.getY() + 13.0f, 26.0f, 9.0f), Justification::centredRight);
+    g.setFont (KintsugiFonts::serif (5.5f).withExtraKerningFactor (0.2f));
+    g.drawText ("NORMAL BIAS  120" + String (CharPointer_UTF8 ("\xc2\xb5")) + "s", Rectangle<float> (lab.getX() + 18.0f, lab.getY() + 13.0f, 80.0f, 9.0f), Justification::centredLeft);
+    // the side, in a circle
+    const Point<float> sc (lab.getX() + 9.0f, lab.getY() + 17.5f);
+    g.setColour (Colour (0xff3a2a1a)); g.drawEllipse (Rectangle<float> (11.0f, 11.0f).withCentre (sc), 0.9f);
+    g.setFont (KintsugiFonts::serif (8.5f, true)); g.drawText (sideB ? "B" : "A", Rectangle<float> (11.0f, 11.0f).withCentre (sc.translated (0.0f, 0.3f)), Justification::centred);
+    // ruled line and the song in pen, a little slanted
+    const float ly = lab.getY() + 33.0f;
+    g.setColour (Colour (0xff7d8fb0).withAlpha (0.6f)); g.fillRect (lab.getX() + 5.0f, ly, lab.getWidth() - 10.0f, 0.6f);
+    {
+        Graphics::ScopedSaveState s2 (g);
+        g.addTransform (AffineTransform::rotation (-0.025f, lab.getX() + 8.0f, ly));
+        g.setColour (Colour (0xff1d2c58));
+        g.setFont (Font (FontOptions ("DejaVu Sans", 9.5f, Font::italic)));
+        g.drawText (title, Rectangle<float> (lab.getX() + 7.0f, ly - 11.5f, lab.getWidth() - 12.0f, 12.0f), Justification::centredLeft);
+    }
+    // the window through the label onto the reels
+    const auto rw = Rectangle<float> (lab.getX() + lab.getWidth() * 0.18f, ly + 4.0f, lab.getWidth() * 0.64f, lab.getBottom() - ly - 7.0f);
+    g.setColour (Colour (0xff1a1612)); g.fillRoundedRectangle (rw.expanded (1.4f), 3.0f);
+    g.setGradientFill (ColourGradient (Colour (0xff2e2721), rw.getX(), rw.getY(), Colour (0xff120f0c), rw.getX(), rw.getBottom(), false));
+    g.fillRoundedRectangle (rw, 2.5f);
     for (int side = 0; side < 2; ++side)
     {
-        const Point<float> c (side == 0 ? rw.getX() + rw.getHeight() * 0.62f : rw.getRight() - rw.getHeight() * 0.62f, rw.getCentreY());
-        const float packed = rw.getHeight() * (0.32f + 0.33f * (side == 0 ? leftFill : rightFill));
+        const Point<float> c (side == 0 ? rw.getX() + rw.getWidth() * 0.22f : rw.getRight() - rw.getWidth() * 0.22f, rw.getCentreY());
+        const float packed = rw.getHeight() * (0.55f + 0.55f * (side == 0 ? leftFill : rightFill));
         {
             Graphics::ScopedSaveState s2 (g);
             g.reduceClipRegion (rw.toNearestInt());
-            g.setColour (Colour (0xff3b2a1d)); g.fillEllipse (Rectangle<float> (packed * 2, packed * 2).withCentre (c));
+            g.setGradientFill (ColourGradient (Colour (0xff5a3a22), c.x, c.y, Colour (0xff2e1d11), c.x + packed, c.y, true));
+            g.fillEllipse (Rectangle<float> (packed * 2, packed * 2).withCentre (c));
+            g.setColour (Colours::white.withAlpha (0.05f));
+            for (float rr = packed * 0.5f; rr < packed; rr += 1.6f) g.drawEllipse (Rectangle<float> (rr * 2, rr * 2).withCentre (c), 0.4f);
         }
-        const float hub = rw.getHeight() * 0.27f;
-        g.setColour (Colour (0xfff1ece0)); g.fillEllipse (Rectangle<float> (hub * 2, hub * 2).withCentre (c));
-        g.setColour (Colour (0xff141412)); g.fillEllipse (Rectangle<float> (hub, hub).withCentre (c));
+        const float hub = rw.getHeight() * 0.36f;
+        g.setColour (Colour (0xffeee8da)); g.fillEllipse (Rectangle<float> (hub * 2, hub * 2).withCentre (c));
+        g.setColour (Colour (0xff1a1612)); g.fillEllipse (Rectangle<float> (hub * 1.15f, hub * 1.15f).withCentre (c));
         for (int t = 0; t < 6; ++t)
         {
-            const float a = (float) t * MathConstants<float>::pi / 3.0f + (float) side * 0.4f;
-            g.setColour (Colour (0xfff1ece0));
-            g.drawLine (Line<float> (c.getPointOnCircumference (hub * 0.45f, a), c.getPointOnCircumference (hub * 0.75f, a)), 1.4f);
+            const float a = (float) t * MathConstants<float>::pi / 3.0f + (float) side * 0.5f;
+            g.setColour (Colour (0xffeee8da));
+            g.drawLine (Line<float> (c.getPointOnCircumference (hub * 0.3f, a), c.getPointOnCircumference (hub * 0.6f, a)), 1.2f);
         }
     }
-    for (auto x : { sh.getX() + 5.0f, sh.getRight() - 5.0f })
-    {
-        g.setColour (Colour (0xff8b8b86)); g.fillEllipse (Rectangle<float> (4.0f, 4.0f).withCentre ({ x, sh.getBottom() - 5.0f }));
-    }
-    // the glass
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.10f), win.getX(), win.getY(), Colours::white.withAlpha (0.0f), win.getX() + win.getWidth() * 0.5f, win.getBottom(), false));
+    // the window's own glass and a sheen across the whole cassette
+    g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect (rw.withHeight (rw.getHeight() * 0.35f));
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.12f), win.getX(), win.getY(), Colours::white.withAlpha (0.0f), win.getX() + win.getWidth() * 0.45f, win.getBottom(), false));
     g.fillRoundedRectangle (win, 3.0f);
 }
 
@@ -213,19 +272,18 @@ static Page page1()
     {
         const float x0 = 58.0f + (float) i * 104.0f, cx = x0 + 50.0f;
         L.brackets.push_back ({ String (i + 1), Rectangle<int> ((int) x0 + 4, 82, 92, 10) });
-        P.knobs.push_back ({ "Gain", { x0 + 22.0f, 120.0f }, 42.0f, gains[i], "cream", {} });
-        P.knobs.push_back ({ "Pan", { x0 + 78.0f, 120.0f }, 42.0f, pans[i], "cream", {} });
-        L.keys.push_back (mk ("rec" + String (i), { x0 + 4.0f, 160.0f, 38.0f, 26.0f }, "REC", "", false, false));
-        L.keys.push_back (mk ("eq" + String (i), { x0 + 48.0f, 160.0f, 50.0f, 26.0f }, "EQ / FX", "", false, true));
+        P.knobs.push_back ({ "Gain", { cx, 122.0f }, 50.0f, gains[i], "cream", {} });
+        L.keys.push_back (mk ("eq" + String (i), { x0 + 14.0f, 166.0f, 72.0f, 26.0f }, "EQ / FX", "", false, true));
+        P.tapes.push_back ({ { cx, 208.0f }, 70.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
+        L.keys.push_back (mk ("rec" + String (i), { x0 + 6.0f, 250.0f, 34.0f, 64.0f }, "REC", "", false, false));
         if (i == 2) P.lit.insert ("rec2");
-        P.tapes.push_back ({ { cx, 203.0f }, 64.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
-        P.faders.push_back ({ { cx, 218.0f }, 146.0f, fad[i], true, "" });
+        P.faders.push_back ({ { x0 + 70.0f, 222.0f }, 142.0f, fad[i], false, "" });
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
     P.extra = [=] (Graphics& g)
     {
-        paintCassette (g, { rx, 88.0f, 172.0f, 96.0f }, "Sketch 07 - Tolia", 0.7f, 0.35f);
+        paintCassette (g, { rx, 86.0f, 172.0f, 100.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
         paintCounter (g, { 678.0f, 100.0f, 66.0f, 30.0f }, "042");
     };
     P.words.push_back ({ { 711.0f, 88.0f }, "COUNTER" });
@@ -266,22 +324,27 @@ static Page page2()
     L.brackets.push_back ({ "EQ", Rectangle<int> (274, 82, 230, 10) });
     L.brackets.push_back ({ "Out", Rectangle<int> (524, 82, 262, 10) });
     const float ks = 64.0f;
-    P.knobs.push_back ({ "Gain",   { 104.0f, 140.0f }, ks, 0.62f, "cream", {} });
-    P.knobs.push_back ({ "Drive",  { 208.0f, 140.0f }, ks, 0.35f, "brass", {} });
-    P.knobs.push_back ({ "Comp",   { 156.0f, 262.0f }, ks, 0.3f,  "cream", {} });
-    P.knobs.push_back ({ "High",   { 330.0f, 140.0f }, ks, 0.56f, "cream", { "-", "+" } });
-    P.knobs.push_back ({ "Low",    { 448.0f, 140.0f }, ks, 0.45f, "cream", { "-", "+" } });
-    P.knobs.push_back ({ "Mid",    { 330.0f, 262.0f }, ks, 0.6f,  "cream", { "-", "+" } });
-    P.knobs.push_back ({ "Freq",   { 448.0f, 262.0f }, ks, 0.5f,  "cream", { ".2", "6k" } });
-    P.knobs.push_back ({ "Reverb", { 590.0f, 140.0f }, ks, 0.3f,  "brass", {} });
-    P.knobs.push_back ({ "Pan",    { 590.0f, 262.0f }, ks, 0.5f,  "cream", { "L", "R" } });
+    P.knobs.push_back ({ "Gain",   { 104.0f, 134.0f }, ks, 0.62f, "cream", {} });
+    P.knobs.push_back ({ "Drive",  { 208.0f, 134.0f }, ks, 0.35f, "brass", {} });
+    P.knobs.push_back ({ "Comp",   { 156.0f, 250.0f }, ks, 0.3f,  "cream", {} });
+    P.knobs.push_back ({ "High",   { 330.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" } });
+    P.knobs.push_back ({ "Low",    { 448.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" } });
+    P.knobs.push_back ({ "Mid",    { 330.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" } });
+    P.knobs.push_back ({ "Freq",   { 448.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" } });
+    P.knobs.push_back ({ "Reverb", { 590.0f, 134.0f }, ks, 0.3f,  "brass", {} });
+    P.knobs.push_back ({ "Pan",    { 590.0f, 250.0f }, ks, 0.5f,  "cream", { "L", "R" } });
     P.faders.push_back ({ { 730.0f, 100.0f }, 258.0f, 0.78f, true, "" });
-    // a small transport, to listen while mixing
-    L.keys.push_back (mk ("rew", { 58.0f, 316.0f, 46.0f, 36.0f }, "", "rew", false, false));
-    L.keys.push_back (mk ("stop", { 110.0f, 316.0f, 46.0f, 36.0f }, "", "stop", false, false));
-    L.keys.push_back (mk ("play", { 162.0f, 316.0f, 46.0f, 36.0f }, "", "play", false, false));
+    // the full transport, centred along the bottom, with the counter
+    {
+        const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
+        const float kw = 50.0f, gap = 6.0f, cw = 62.0f, total = 5 * kw + 4 * gap + 12.0f + cw;
+        const float x = (836.0f - total) * 0.5f;
+        for (int k = 0; k < 5; ++k)
+            L.keys.push_back (mk (ids[k], { x + (float) k * (kw + gap), 314.0f, kw, 38.0f }, "", ids[k], false, false));
+        const float cx0 = x + 5 * kw + 4 * gap + 12.0f;
+        P.extra = [cx0] (Graphics& g) { paintCounter (g, { cx0, 319.0f, 62.0f, 28.0f }, "042"); };
+    }
     P.lit.insert ("play");
-    P.extra = [] (Graphics& g) { paintCounter (g, { 218.0f, 321.0f, 54.0f, 26.0f }, "042"); };
     return P;
 }
 
