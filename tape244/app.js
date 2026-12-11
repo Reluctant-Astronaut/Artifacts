@@ -454,7 +454,8 @@ async function openSongs() {
     ul.appendChild(li);
   }
   const status = ac ? `Sound: ${ac.state}, ${ac.sampleRate} Hz · microphone: ${micSource ? 'on' : micError ? 'refused (' + micError + ')' : 'off'} · delay taken out: ${Math.round(latencyGuess() * 1000)} ms · build ${BUILD}` : `Sound: not started · build ${BUILD}`;
-  document.getElementById('songsNote').innerHTML = 'Stems: the four tracks as recorded, all from the start, ready to drop into Cubase. Stereo mix: the song as you hear it.<br><br>' + status;
+  updateRawKey();
+  document.getElementById('songsNote').innerHTML = 'Stems: one stereo file per track as you hear it (EQ, FX, pan, fader), all from the start, ready to drop into Cubase. Raw stems: the takes as recorded, dry. Stereo mix: the song as you hear it.<br><br>' + status;
   songsEl.classList.add('open');
 }
 async function switchSong(s) {
@@ -471,6 +472,8 @@ document.getElementById('deleteSong').onclick = async () => {
   const rest = (await allSongs()).sort((a, b) => b.modified - a.modified);
   if (rest.length) await switchSong(rest[0]); else { const s = newSong(); song = s; await saveMeta(); await switchSong(s); }
 };
+function updateRawKey() { const k = document.getElementById('rawStems'); k.textContent = rawStems() ? 'RAW STEMS: ON' : 'RAW STEMS: OFF'; k.className = rawStems() ? 'red' : ''; }
+document.getElementById('rawStems').onclick = () => { localStorage.setItem('tape244.rawStems', rawStems() ? '0' : '1'); updateRawKey(); };
 document.getElementById('exportStems').onclick = () => exportStems().catch((e) => alert('Export failed: ' + e.message));
 document.getElementById('exportMix').onclick = () => exportMix().catch((e) => alert('Export failed: ' + e.message));
 document.getElementById('timing').onclick = () => timingCheck().catch((e) => alert('Timing check failed: ' + e.message));
@@ -498,31 +501,47 @@ async function share(files) {
   }
   for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
 }
-async function exportStems() {
-  await startAudio();
-  const d = await requestDump([0, 1, 2, 3]);
-  const n = Math.max(...d.tracks.map((t) => t.length));
-  if (!n) { alert('Nothing on the tape yet.'); return; }
-  const files = d.tracks.map((t, i) => {
-    const full = new Int16Array(n); full.set(t);
-    return new File([wav([full], ac.sampleRate)], `${safe(song.name)} - ${i + 1} ${safe(song.names[i] || 'Track')}.wav`, { type: 'audio/wav' });
-  });
-  await share(files);
-}
-async function exportMix() {
-  await startAudio();
-  const d = await requestDump([0, 1, 2, 3]);
-  const n = Math.max(...d.tracks.map((t) => t.length));
-  if (!n) { alert('Nothing on the tape yet.'); return; }
+// printing: the song through the whole machine, offline (the stereo mix, or one track alone for a stem with its EQ and FX)
+async function printOffline(tracks, only) {
+  const n = Math.max(...tracks.map((t) => t.length));
   const sr = ac.sampleRate, rate = 0.88 + 0.24 * song.master.pitch;
-  const len = Math.ceil(n / rate) + sr * 3;
+  const len = Math.ceil(n / rate) + sr * 3;   // (three seconds for the echoes and the plate to ring out)
   const off = new OfflineAudioContext(2, len, sr);
   await off.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
   const nd = new AudioWorkletNode(off, 'tape-machine', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
-    processorOptions: { offline: true, play: true, song: { tracks: d.tracks, params: song.params, master: song.master, side: song.side, bRegions: [] } } });
+    processorOptions: { offline: true, play: true, only, song: { tracks, params: song.params, master: song.master, side: song.side, bRegions: [] } } });
   nd.connect(off.destination);
   const b = await off.startRendering();
-  await share([new File([wav([b.getChannelData(0), b.getChannelData(1)], sr)], `${safe(song.name)} - mix.wav`, { type: 'audio/wav' })]);
+  return [b.getChannelData(0), b.getChannelData(1)];
+}
+const rawStems = () => localStorage.getItem('tape244.rawStems') === '1';
+async function exportStems() {
+  await wakeAudio();
+  const d = await requestDump([0, 1, 2, 3]);
+  const n = Math.max(...d.tracks.map((t) => t.length));
+  if (!n) { alert('Nothing on the tape yet.'); return; }
+  const files = [];
+  const name = (i, tag) => `${safe(song.name)} - ${i + 1} ${safe(song.names[i] || 'Track')}${tag}.wav`;
+  if (rawStems()) {   // the takes as recorded: mono, dry, at the tape's own speed
+    d.tracks.forEach((t, i) => { if (!t.length) return; const full = new Int16Array(n); full.set(t); files.push(new File([wav([full], ac.sampleRate)], name(i, ' raw'), { type: 'audio/wav' })); });
+  } else {            // each track as you hear it: its EQ, Drive, Comp, Echo, its part of the plate, its pan and fader, the pitch
+    for (let i = 0; i < 4; ++i) {
+      if (!d.tracks[i].length) continue;
+      flash = { text: `PRINTING TRACK ${i + 1}`, until: performance.now() + 60000 };
+      files.push(new File([wav(await printOffline(d.tracks, i), ac.sampleRate)], name(i, ''), { type: 'audio/wav' }));
+    }
+    flash = null;
+  }
+  await share(files);
+}
+async function exportMix() {
+  await wakeAudio();
+  const d = await requestDump([0, 1, 2, 3]);
+  if (!Math.max(...d.tracks.map((t) => t.length))) { alert('Nothing on the tape yet.'); return; }
+  flash = { text: 'PRINTING THE MIX', until: performance.now() + 60000 };
+  const mix = await printOffline(d.tracks, -1);
+  flash = null;
+  await share([new File([wav(mix, ac.sampleRate)], `${safe(song.name)} - mix.wav`, { type: 'audio/wav' })]);
 }
 
 // ---- the timing check: clap along with clicks in the headphones. That is what an overdub is (you play along with
