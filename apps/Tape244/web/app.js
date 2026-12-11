@@ -525,39 +525,48 @@ async function exportMix() {
   await share([new File([wav([b.getChannelData(0), b.getChannelData(1)], sr)], `${safe(song.name)} - mix.wav`, { type: 'audio/wav' })]);
 }
 
-// ---- the timing check: clicks out of the speaker, heard by the microphone; the time between is the phone's own delay
+// ---- the timing check: clap along with clicks in the headphones. That is what an overdub is (you play along with
+// what you hear), so the time between each click and the clap that answers it is the delay the takes are moved by.
 async function timingCheck() {
-  await startAudio();
-  if (!confirm('Timing check: unplug the headphones, put the phone on the table, and keep quiet for three seconds.')) return;
+  await wakeAudio();
+  if (!confirm('Timing check: put your headphones on. You will hear 12 clicks: clap along with them, in time, from the fourth click on.')) return;
   if (!(await openMic())) return;
   if (!ac.audioWorklet._tapLoaded) { await ac.audioWorklet.addModule('tap-recorder.js?v=' + BUILD); ac.audioWorklet._tapLoaded = true; }
   const rec = new AudioWorkletNode(ac, 'tap-recorder', { numberOfInputs: 1, numberOfOutputs: 0 });
   micSource.connect(rec);
   const chunks = [];
   rec.port.onmessage = (e) => chunks.push(e.data);
-  const sr = ac.sampleRate, t0 = ac.currentTime + 0.4, clicks = [0, 0.5, 1.0, 1.5, 2.0];
-  const buf = ac.createBuffer(1, Math.round(sr * 0.003), sr);
-  buf.getChannelData(0).forEach((_, i, a) => { a[i] = (i % 2 ? -1 : 1) * 0.9 * (1 - i / a.length); });
-  for (const c of clicks) { const s = ac.createBufferSource(); s.buffer = buf; s.connect(ac.destination); s.start(t0 + c); }
-  await new Promise((r) => setTimeout(r, 3200));
+  const sr = ac.sampleRate, beat = 0.6, n = 12, t0 = ac.currentTime + 0.5;
+  // a woodblock-ish click: a short burst at 1.5 kHz, the downbeats higher
+  const mk = (hz) => { const b = ac.createBuffer(1, Math.round(sr * 0.03), sr), d = b.getChannelData(0); for (let i = 0; i < d.length; ++i) d[i] = Math.sin(2 * Math.PI * hz * i / sr) * Math.exp(-i / (sr * 0.006)) * 0.8; return b; };
+  const hi = mk(2000), lo = mk(1500);
+  for (let k = 0; k < n; ++k) { const s = ac.createBufferSource(); s.buffer = k % 4 === 0 ? hi : lo; s.connect(ac.destination); s.start(t0 + k * beat); }
+  flash = { text: 'CLAP ALONG FROM THE FOURTH CLICK', until: performance.now() + (0.5 + n * beat) * 1000 };
+  await new Promise((r) => setTimeout(r, (0.5 + n * beat + 0.6) * 1000));
   micSource.disconnect(rec); rec.port.onmessage = null;
-  // find each click in what the microphone heard
-  const delays = [];
-  for (const c of clicks) {
-    const at = Math.round((t0 + c) * sr);
-    let best = 0, bestAt = -1;
-    for (const ch of chunks) for (let i = 0; i < ch.data.length; ++i) {
-      const f = ch.frame + i; if (f < at || f > at + sr * 0.4) continue;
-      const a = Math.abs(ch.data[i]); if (a > best) { best = a; bestAt = f; }
-    }
-    if (best > 0.02) delays.push((bestAt - at) / sr);
+  // the microphone's signal, from the first click on, as one array
+  const start = Math.round(t0 * sr), len = Math.round((n * beat + 0.5) * sr), x = new Float32Array(len);
+  for (const ch of chunks) for (let i = 0; i < ch.data.length; ++i) { const f = ch.frame + i - start; if (f >= 0 && f < len) x[f] = ch.data[i]; }
+  // for each click from the fourth: where the clap begins (the first rise above a third of that clap's peak), near the click
+  const offs = [];
+  for (let k = 3; k < n; ++k) {
+    const c = Math.round(k * beat * sr), a = Math.max(0, c - Math.round(0.2 * sr)), b = Math.min(len, c + Math.round(0.4 * sr));
+    let peak = 0, at = -1; for (let i = a; i < b; ++i) { const v = Math.abs(x[i]); if (v > peak) { peak = v; at = i; } }
+    let floor = 0; for (let i = a; i < a + Math.round(0.05 * sr); ++i) floor += Math.abs(x[i]); floor /= 0.05 * sr;
+    if (peak < Math.max(0.01, floor * 6)) continue;          // no clap heard for this click
+    const th = floor + (peak - floor) / 3;
+    let on = at; while (on > a && Math.abs(x[on - 1]) > th * 0.5) --on;
+    for (let i = a; i < at; ++i) if (Math.abs(x[i]) > th) { on = i; break; }
+    offs.push((on - c) / sr);
   }
-  if (delays.length < 3) { alert('The microphone did not hear the clicks. Turn the volume up and try again.'); return; }
-  delays.sort((a, b) => a - b);
-  const d = delays[Math.floor(delays.length / 2)];
-  localStorage.setItem('tape244.latency', String(d));
-  send({ type: 'latency', seconds: d });
-  alert(`Done: the phone's own delay is ${Math.round(d * 1000)} ms. New takes will line up with the tape.`);
+  if (offs.length < 4) { alert(`I heard ${offs.length} claps. Clap a little louder, close to the phone, and try again.`); return; }
+  offs.sort((p, q) => p - q);
+  const d = offs[Math.floor(offs.length / 2)];
+  if (d < -0.05 || d > 0.5) { alert(`That came out at ${Math.round(d * 1000)} ms, which cannot be right. Try once more, clapping with the clicks.`); return; }
+  const use = Math.max(0, d);
+  localStorage.setItem('tape244.latency', String(use));
+  send({ type: 'latency', seconds: use });
+  alert(`Done: your takes will be moved ${Math.round(use * 1000)} ms earlier, so they land with the tape.`);
 }
 
 // (for the tests)
