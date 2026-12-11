@@ -348,27 +348,28 @@ static Page page2()
     const float ks = 60.0f;
     P.knobs.push_back ({ "Low",    { 108.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" }, "low" });
     P.knobs.push_back ({ "High",   { 220.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" }, "high" });
-    P.knobs.push_back ({ "Mid",    { 108.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
-    P.knobs.push_back ({ "Freq",   { 220.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
+    P.knobs.push_back ({ "Mid",    { 108.0f, 232.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
+    P.knobs.push_back ({ "Freq",   { 220.0f, 232.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
     P.knobs.push_back ({ "Drive",  { 334.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
     P.knobs.push_back ({ "Comp",   { 424.0f, 134.0f }, ks, 0.3f,  "brass", {}, "comp" });
     P.knobs.push_back ({ "Reverb", { 514.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
-    P.knobs.push_back ({ "Echo",   { 379.0f, 250.0f }, ks, 0.3f,  "brass", {}, "echo" });
-    P.knobs.push_back ({ "Time",   { 469.0f, 250.0f }, ks, 0.4f,  "cream", {}, "time" });
+    P.knobs.push_back ({ "Echo",   { 379.0f, 232.0f }, ks, 0.3f,  "brass", {}, "echo" });
+    P.knobs.push_back ({ "Time",   { 469.0f, 232.0f }, ks, 0.4f,  "cream", {}, "time" });
     P.knobs.push_back ({ "Pan",    { 636.0f, 134.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
-    P.rings.push_back ({ 60.0f, 205.0f, 208.0f, 100.0f });    // Mid and its Freq work together
-    P.rings.push_back ({ 331.0f, 205.0f, 186.0f, 100.0f });   // Echo and its Time
+    P.rings.push_back ({ 60.0f, 190.0f, 208.0f, 98.0f });    // Mid and its Freq work together
+    P.rings.push_back ({ 331.0f, 190.0f, 186.0f, 98.0f });   // Echo and its Time
     P.faders.push_back ({ { 738.0f, 100.0f }, 258.0f, 0.78f, true, "", "fader" });
-    // the full transport, centred along the bottom, with the counter
+    // the full transport, centred along the bottom, larger; the counter under Pan with RTZ below it
     {
         const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
-        const float kw = 50.0f, gap = 6.0f, cw = 62.0f, total = 5 * kw + 4 * gap + 12.0f + cw;
+        const float kw = 66.0f, gap = 8.0f, total = 5 * kw + 4 * gap;
         const float x = (836.0f - total) * 0.5f;
         for (int k = 0; k < 5; ++k)
-            L.keys.push_back (mk (ids[k], { x + (float) k * (kw + gap), 314.0f, kw, 38.0f }, "", ids[k], false, false));
-        const float cx0 = x + 5 * kw + 4 * gap + 12.0f;
-        P.counter = { cx0, 319.0f, 62.0f, 28.0f };
-        P.extra = [cx0] (Graphics& g) { paintCounter (g, { cx0, 319.0f, 62.0f, 28.0f }, "042"); };
+            L.keys.push_back (mk (ids[k], { x + (float) k * (kw + gap), 302.0f, kw, 50.0f }, "", ids[k], false, false));
+        P.counter = { 605.0f, 204.0f, 62.0f, 28.0f };
+        P.words.push_back ({ { 636.0f, 193.0f }, "COUNTER" });
+        L.keys.push_back (mk ("rtz", { 602.0f, 244.0f, 68.0f, 28.0f }, "RTZ", "", false, true));
+        P.extra = [] (Graphics& g) { paintCounter (g, { 605.0f, 204.0f, 62.0f, 28.0f }, "042"); };
     }
     P.lit.insert ("play");
     return P;
