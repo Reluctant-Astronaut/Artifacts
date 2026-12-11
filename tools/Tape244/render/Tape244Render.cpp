@@ -268,6 +268,7 @@ struct Page
     std::vector<std::tuple<Point<float>, float, String, float>> tapes;
     std::function<void (Graphics&)> extra;                // drawn over the keys (cassette, counter)
     Rectangle<float> counter, cassette;                   // where they sit (for the web app)
+    std::vector<Rectangle<float>> rings;                  // printed rings round controls that work together
 };
 
 static KeyDef mk (const String& id, Rectangle<float> r, const String& label, const String& icon, bool big, bool cream)
@@ -340,21 +341,24 @@ static Page page2()
     P.lit.insert ("t2");
     P.tapes.push_back ({ { 612.0f, 34.0f }, 84.0f, "Vox", -1.5f });
     // the strip in three sections, as on the plug-ins
-    // EQ (Low, High over Mid and its Freq), then Out: the four brass knobs in a row, Time under Echo, Pan under Reverb
+    // EQ (Low, High; Mid with its Freq, ringed), FX (the brass: Drive, Comp, Reverb; Echo with its Time, ringed), Output (Pan, fader)
     L.brackets.push_back ({ "EQ", Rectangle<int> (52, 82, 224, 10) });
-    L.brackets.push_back ({ "Out", Rectangle<int> (296, 82, 490, 10) });
+    L.brackets.push_back ({ "FX", Rectangle<int> (292, 82, 264, 10) });
+    L.brackets.push_back ({ "Output", Rectangle<int> (576, 82, 210, 10) });
     const float ks = 60.0f;
     P.knobs.push_back ({ "Low",    { 108.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" }, "low" });
     P.knobs.push_back ({ "High",   { 220.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" }, "high" });
     P.knobs.push_back ({ "Mid",    { 108.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
     P.knobs.push_back ({ "Freq",   { 220.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
-    P.knobs.push_back ({ "Drive",  { 344.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
-    P.knobs.push_back ({ "Comp",   { 442.0f, 134.0f }, ks, 0.3f,  "brass", {}, "comp" });
-    P.knobs.push_back ({ "Echo",   { 540.0f, 134.0f }, ks, 0.3f,  "brass", {}, "echo" });
-    P.knobs.push_back ({ "Reverb", { 638.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
-    P.knobs.push_back ({ "Time",   { 540.0f, 250.0f }, ks, 0.4f,  "cream", {}, "time" });
-    P.knobs.push_back ({ "Pan",    { 638.0f, 250.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
-    P.faders.push_back ({ { 742.0f, 100.0f }, 258.0f, 0.78f, true, "", "fader" });
+    P.knobs.push_back ({ "Drive",  { 334.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
+    P.knobs.push_back ({ "Comp",   { 424.0f, 134.0f }, ks, 0.3f,  "brass", {}, "comp" });
+    P.knobs.push_back ({ "Reverb", { 514.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
+    P.knobs.push_back ({ "Echo",   { 379.0f, 250.0f }, ks, 0.3f,  "brass", {}, "echo" });
+    P.knobs.push_back ({ "Time",   { 469.0f, 250.0f }, ks, 0.4f,  "cream", {}, "time" });
+    P.knobs.push_back ({ "Pan",    { 636.0f, 134.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
+    P.rings.push_back ({ 60.0f, 205.0f, 208.0f, 100.0f });    // Mid and its Freq work together
+    P.rings.push_back ({ 331.0f, 205.0f, 186.0f, 100.0f });   // Echo and its Time
+    P.faders.push_back ({ { 738.0f, 100.0f }, 258.0f, 0.78f, true, "", "fader" });
     // the full transport, centred along the bottom, with the counter
     {
         const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
@@ -395,6 +399,11 @@ static Image renderBackground (Page& P, float scale)
             for (auto& b : L.brackets) drawSectionBracket (pg, b.r, b.title, false);
             printKnobs (pg, P.knobs);
             for (auto& f : P.faders) printFaderScale (pg, f, f.scale);
+            for (auto& r : P.rings)   // a fine printed ring round a pair that works together
+            {
+                pg.drawRoundedRectangle (r, 16.0f, 1.2f);
+                pg.fillEllipse (Rectangle<float> (3.0f, 3.0f).withCentre ({ r.getCentreX(), r.getY() }));
+            }
             pg.setFont (KintsugiFonts::serif (10.0f).withExtraKerningFactor (0.16f));
             for (auto& [p, w] : P.words) pg.drawText (w, Rectangle<float> (120.0f, 12.0f).withCentre (p), Justification::centred);
             const auto m = L.maker;
