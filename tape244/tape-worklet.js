@@ -242,7 +242,7 @@ class TapeMachine extends AudioWorkletProcessor {
     this.recEnv = 0; this.take = null; this.undo = [];
     this.lastWp = 0; this.lastX = 0;
     this.wowPh = 0; this.flPh = 0; this.flNoise = 0;
-    this.speed = 0; this.lp = [0, 0];
+    this.speed = 0; this.lp = [0, 0]; this.windT = 0;
     this.inPeak = 0; this.mPeak = [0, 0];
     this.tick = 0; this.offline = !!o.offline;
     this.endAt = o.endAt || 0;
@@ -285,6 +285,7 @@ class TapeMachine extends AudioWorkletProcessor {
         break;
       case 'rew': if (this.recording) this.endTake(); this.playing = false; this.wind = -1; this.windTo = -1; break;
       case 'ffw': if (this.recording) this.endTake(); this.playing = false; this.wind = 1; this.windTo = -1; break;
+      case 'windstop': this.wind = 0; this.windTo = -1; if (m.play) this.playing = true; break;   // (REW or FWD let go)
       case 'rtz': if (this.recording) this.endTake(); this.playing = false; this.wind = -1; this.windTo = 0; break;
       case 'flip': this.flip(); break;
       case 'undo': this.doUndo(); break;
@@ -366,15 +367,18 @@ class TapeMachine extends AudioWorkletProcessor {
     for (let i = 0; i < n; ++i) {
       // the transport: winding (16x, silent), playing (varispeed, with wow and flutter), or stopped
       let target = 0;
-      if (this.wind !== 0) target = this.wind * 16;
-      else if (this.playing) {
+      if (this.wind !== 0) {   // winding: starts at 3x, so a short press finds a spot, and gathers speed to 20x as it is held
+        this.windT += 1 / sr;
+        target = this.wind * Math.min(20, 3 + 9 * this.windT);
+      } else this.windT = 0;
+      if (this.wind === 0 && this.playing) {
         this.wowPh += 2 * Math.PI * 0.55 / sr; this.flPh += 2 * Math.PI * 6.3 / sr;
         if (this.wowPh > 6.2832) this.wowPh -= 6.2832; if (this.flPh > 6.2832) this.flPh -= 6.2832;
         this.flNoise += 0.0005 * ((Math.random() - 0.5) - this.flNoise);
         target = rate * (1 + 0.0011 * Math.sin(this.wowPh) + 0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise);
       }
       // the capstan takes a moment to come up to speed and to stop
-      this.speed += (target - this.speed) * (this.wind !== 0 ? 0.0004 : 0.004);
+      this.speed += (target - this.speed) * (this.wind !== 0 ? 0.0015 : 0.004);
       if (!this.playing && this.wind === 0 && Math.abs(this.speed) < 1e-4) this.speed = 0;
 
       let l = 0, r = 0, send = 0;
