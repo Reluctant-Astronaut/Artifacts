@@ -100,7 +100,7 @@ static void paintTape (Graphics& g, Point<float> c, float w, const String& name,
     for (int i = 6; i >= 0; --i) p.lineTo (b.getX() + (r.nextFloat() - 0.5f) * 2.2f, b.getY() + b.getHeight() * (float) i / 6.0f);
     p.closeSubPath();
     g.setColour (Colours::black.withAlpha (0.25f)); g.fillPath (p, AffineTransform::translation (0.6f, 1.2f));
-    g.setGradientFill (ColourGradient (Colour (0xffecd99c), b.getX(), b.getY(), Colour (0xffd2b46e), b.getRight(), b.getBottom(), false));
+    g.setGradientFill (ColourGradient (Colour (0xfff3ecd8), b.getX(), b.getY(), Colour (0xffdfd4b4), b.getRight(), b.getBottom(), false));
     g.fillPath (p);
     for (int i = 0; i < 40; ++i)   // the crepe of the paper
     {
@@ -302,11 +302,11 @@ static Page page1()
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
-    P.cassette = { rx, 84.0f, 250.0f, 112.0f }; P.counter = { rx + 2.0f, 316.0f, 58.0f, 28.0f };
+    P.cassette = { rx + 39.5f, 84.0f, 171.0f, 112.0f }; P.counter = { 679.0f, 276.0f, 56.0f, 26.0f };
     P.extra = [=] (Graphics& g)
     {
-        paintCassette (g, { rx, 84.0f, 250.0f, 112.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
-        paintCounter (g, { rx + 2.0f, 316.0f, 58.0f, 28.0f }, "042");
+        paintCassette (g, { rx + 39.5f, 84.0f, 171.0f, 112.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
+        paintCounter (g, { 679.0f, 276.0f, 56.0f, 26.0f }, "042");
     };
     L.keys.push_back (mk ("rtz", { 676.0f, 314.0f, 62.0f, 30.0f }, "RTZ", "", false, true));
     const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
@@ -319,7 +319,7 @@ static Page page1()
     L.keys.push_back (mk ("undo", { rx, 274.0f, 62.0f, 30.0f }, "UNDO", "", false, false));
     P.knobs.push_back ({ "Pitch", { 585.0f, 300.0f }, 42.0f, 0.5f, "cream", {}, "pitch" });
     P.knobs.push_back ({ "Plate", { 637.0f, 300.0f }, 42.0f, 0.42f, "brass", {}, "plate" });
-    L.keys.push_back (mk ("songs", { 676.0f, 274.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
+    L.keys.push_back (mk ("songs", { rx, 314.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
     P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
     P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
     return P;
