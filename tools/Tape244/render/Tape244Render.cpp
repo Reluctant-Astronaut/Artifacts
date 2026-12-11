@@ -100,7 +100,7 @@ static void paintTape (Graphics& g, Point<float> c, float w, const String& name,
     for (int i = 6; i >= 0; --i) p.lineTo (b.getX() + (r.nextFloat() - 0.5f) * 2.2f, b.getY() + b.getHeight() * (float) i / 6.0f);
     p.closeSubPath();
     g.setColour (Colours::black.withAlpha (0.25f)); g.fillPath (p, AffineTransform::translation (0.6f, 1.2f));
-    g.setGradientFill (ColourGradient (Colour (0xffe9ddbc), b.getX(), b.getY(), Colour (0xffd5c69e), b.getRight(), b.getBottom(), false));
+    g.setGradientFill (ColourGradient (Colour (0xffecd99c), b.getX(), b.getY(), Colour (0xffd2b46e), b.getRight(), b.getBottom(), false));
     g.fillPath (p);
     for (int i = 0; i < 40; ++i)   // the crepe of the paper
     {
@@ -293,7 +293,7 @@ static Page page1()
         const float x0 = 58.0f + (float) i * 104.0f, cx = x0 + 50.0f;
         L.brackets.push_back ({ String (i + 1), Rectangle<int> ((int) x0 + 4, 82, 92, 10) });
         P.knobs.push_back ({ "Gain", { cx, 122.0f }, 50.0f, gains[i], "cream", {}, "gain" + String (i) });
-        L.keys.push_back (mk ("eq" + String (i), { x0 + 14.0f, 166.0f, 72.0f, 26.0f }, "EQ / FX", "", false, true));
+        L.keys.push_back (mk ("eq" + String (i), { x0 + 14.0f, 166.0f, 72.0f, 26.0f }, "EQ / FX", "", false, true)); L.keys.back().aged = true;
         P.tapes.push_back ({ { cx, 208.0f }, 70.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
         L.keys.push_back (mk ("rec" + String (i), { x0 + 4.0f, 240.0f, 40.0f, 50.0f }, "REC", "", false, false));
         L.keys.push_back (mk ("mute" + String (i), { x0 + 4.0f, 298.0f, 40.0f, 34.0f }, "MUTE", "", false, true));
@@ -302,25 +302,24 @@ static Page page1()
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
-    P.cassette = { rx, 86.0f, 172.0f, 100.0f }; P.counter = { 678.0f, 100.0f, 66.0f, 30.0f };
+    P.cassette = { rx, 84.0f, 250.0f, 112.0f }; P.counter = { rx + 2.0f, 316.0f, 58.0f, 28.0f };
     P.extra = [=] (Graphics& g)
     {
-        paintCassette (g, { rx, 86.0f, 172.0f, 100.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
-        paintCounter (g, { 678.0f, 100.0f, 66.0f, 30.0f }, "042");
+        paintCassette (g, { rx, 84.0f, 250.0f, 112.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
+        paintCounter (g, { rx + 2.0f, 316.0f, 58.0f, 28.0f }, "042");
     };
-    P.words.push_back ({ { 711.0f, 88.0f }, "COUNTER" });
-    L.keys.push_back (mk ("rtz", { 675.0f, 146.0f, 72.0f, 30.0f }, "RTZ", "", false, true));
+    L.keys.push_back (mk ("rtz", { 676.0f, 314.0f, 62.0f, 30.0f }, "RTZ", "", false, true));
     const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
     const char* icons[] = { "rew", "ffw", "stop", "play", "rec" };
     const char* labs[] = { "REW", "FWD", "STOP", "PLAY", "REC" };
-    const float tw = 259.0f, kw = (tw - 4 * 6.0f) / 5.0f;
+    const float tw = 250.0f, kw = (tw - 4 * 6.0f) / 5.0f;
     for (int k = 0; k < 5; ++k)
-        L.keys.push_back (mk (ids[k], { rx + (float) k * (kw + 6.0f), 200.0f, kw, 62.0f }, labs[k], icons[k], true, false));
+        L.keys.push_back (mk (ids[k], { rx + (float) k * (kw + 6.0f), 206.0f, kw, 56.0f }, labs[k], icons[k], true, false));
     P.lit.insert ("play");
-    L.keys.push_back (mk ("undo", { rx, 290.0f, 54.0f, 34.0f }, "UNDO", "", false, false));
-    P.knobs.push_back ({ "Pitch", { 581.0f, 302.0f }, 44.0f, 0.5f, "cream", {}, "pitch" });
-    P.knobs.push_back ({ "Plate", { 641.0f, 302.0f }, 44.0f, 0.42f, "brass", {}, "plate" });
-    L.keys.push_back (mk ("songs", { 684.0f, 290.0f, 64.0f, 34.0f }, "SONGS", "", false, true));
+    L.keys.push_back (mk ("undo", { rx, 274.0f, 62.0f, 30.0f }, "UNDO", "", false, false));
+    P.knobs.push_back ({ "Pitch", { 585.0f, 300.0f }, 42.0f, 0.5f, "cream", {}, "pitch" });
+    P.knobs.push_back ({ "Plate", { 637.0f, 300.0f }, 42.0f, 0.42f, "brass", {}, "plate" });
+    L.keys.push_back (mk ("songs", { 676.0f, 274.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
     P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
     P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
     return P;

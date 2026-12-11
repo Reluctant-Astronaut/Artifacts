@@ -14,7 +14,7 @@ using namespace juce;
 namespace Deck
 {
 // ------------------------------------------------------------------ what is on the panel
-struct KeyDef { String id; int cc; String label; String icon; Rectangle<float> r; bool big = false; bool cream = false; bool brass = false; };   // cream: the colour of the suite's cream knobs; brass: the round brass hero button
+struct KeyDef { String id; int cc; String label; String icon; Rectangle<float> r; bool big = false; bool cream = false; bool brass = false; bool aged = false; };   // aged: cream gone yellow with the years (Tape-244)   // cream: the colour of the suite's cream knobs; brass: the round brass hero button
 struct LampDef { String id; int cc; String colour; Point<float> c; };   // colour: green, red, amber, link
 struct Bracket { String title; Rectangle<int> r; };
 struct Layout
@@ -296,7 +296,7 @@ static void paintKey (Graphics& g, const KeyDef& k, bool lit)
     const float rad = k.big ? 6.0f : 4.5f;
     const auto cap = r.reduced (1.0f).translated (lit ? 0.0f : -0.5f, lit ? 1.6f : 0.0f);
     if (! lit) { g.setColour (Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (cap.translated (1.2f, 2.0f), rad); }
-    const Colour dk = k.cream ? Colour (0xffb3a27b) : Colour (0xff2a0705), lt = k.cream ? Colour (0xfff6efd8) : Colour (0xff8f3126);
+    const Colour dk = k.aged ? Colour (0xffb08a42) : k.cream ? Colour (0xffb3a27b) : Colour (0xff2a0705), lt = k.aged ? Colour (0xfff3dc9a) : k.cream ? Colour (0xfff6efd8) : Colour (0xff8f3126);
     const float glow = lit ? 1.0f : 0.0f;
     if (glow > 0.0f && (cap.getHeight() > 250.0f || cap.getWidth() > cap.getHeight() * 1.4f))
     {
