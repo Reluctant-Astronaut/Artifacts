@@ -57,12 +57,38 @@ function latencyGuess() {
 // the start: with the microphone open the phone plays through the speaker or headphones even with the silent
 // switch on, and opening it later (arming a track) does not interrupt the sound.
 function wakeAudio() {
+  // a machine that has stopped answering (iOS can leave the sound dead after an interruption): built again, here in the touch
+  if (ac && node && ac.state === 'running' && lastStateAt && performance.now() - lastStateAt > 1500) rebuildAudio();
   if (!ac) {
     ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-    ac.onstatechange = () => { if (ac.state !== 'running') flash = { text: 'TAP TO WAKE THE TAPE', until: performance.now() + 2500 }; };
   }
-  if (ac.state !== 'running') ac.resume().catch(() => {});
+  if (ac.state !== 'running') {
+    ac.resume().catch(() => {});
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => { if (ac.state !== 'running') flash = { text: 'TAP TO WAKE THE TAPE', until: performance.now() + 2000 }; }, 900);
+  }
+  checkMic();
   return startAudio();
+}
+let wakeTimer = 0, lastStateAt = 0;
+function rebuildAudio() {
+  try { if (mic) mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  try { ac.close(); } catch (e) {}
+  ac = null; node = null; starting = null; mic = null; micSource = null; lastStateAt = 0;
+  const wasArmed = armed; armed = -1;
+  if (wasArmed >= 0) setTimeout(() => pressKey('rec' + wasArmed), 50);   // (arm it again, with a fresh microphone)
+}
+// the microphone can be taken away (the app in the background, a call, headphones in or out): then it is opened again
+function checkMic() {
+  if (!mic) return;
+  const t = mic.getAudioTracks()[0];
+  if (!t || t.readyState === 'ended') dropMic();
+}
+function dropMic() {
+  try { if (micSource) micSource.disconnect(); } catch (e) {}
+  try { if (mic) mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  micSource = null; mic = null;
+  if (armed >= 0) openMic(true);
 }
 async function startAudio() {
   if (starting) return starting;
@@ -74,13 +100,12 @@ async function startAudio() {
     node.port.onmessage = (e) => onEngine(e.data);
     await loadIntoEngine(song);
     node.port.postMessage({ type: 'latency', seconds: latencyGuess() });
-    openMic(true);   // the microphone from the first touch: no interruption later, when a track is armed
   })();
   return starting;
 }
 function onEngine(m) {
   if (m.type === 'state') {
-    tape = m;
+    tape = m; lastStateAt = performance.now();
     for (let t = 0; t < 4; ++t) meters[t] = Math.max(m.peaks[t], meters[t] * 0.82);
     if (armed >= 0) meters[armed] = Math.max(m.inPeak, meters[armed] * 0.82);
     meters[4] = Math.max(m.master[0], meters[4] * 0.82); meters[5] = Math.max(m.master[1], meters[5] * 0.82);
@@ -114,6 +139,7 @@ async function openMic(quiet) {
       micSource = ac.createMediaStreamSource(mic);
       micSource.connect(node);
       micError = '';
+      mic.getAudioTracks()[0].addEventListener('ended', () => { micSource = null; mic = null; });
       if (ac.state !== 'running') ac.resume().catch(() => {});
       return true;
     } catch (e) { micError = e.name || String(e); return false; } finally { micPending = null; }
@@ -541,6 +567,11 @@ window.__t244 = { get audio() { return ac ? ac.state : 'none'; }, get song() { r
   localStorage.setItem('tape244.song', song.id);
   // keep the screen awake while the machine is open
   const wake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };
-  wake(); document.addEventListener('visibilitychange', () => { wake(); if (document.visibilityState === 'hidden') { send({ type: 'stop' }); saveMeta(); } });
+  wake(); document.addEventListener('visibilitychange', () => {
+    wake();
+    if (document.visibilityState === 'hidden') { send({ type: 'stop' }); saveMeta(); }
+    else if (ac) { ac.resume().catch(() => {}); checkMic(); }
+  });
+  if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => { if (mic) dropMic(); });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

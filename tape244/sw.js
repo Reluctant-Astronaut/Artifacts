@@ -1,6 +1,6 @@
 // Tape-244 works without a connection: everything it is made of is kept on the phone.
 // The page and its code are fetched fresh when there is a connection (so updates arrive), the pictures are kept.
-const CACHE = 'tape244-e9349d3';
+const CACHE = 'tape244-ab77912';
 self.addEventListener('install', (e) => { self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
