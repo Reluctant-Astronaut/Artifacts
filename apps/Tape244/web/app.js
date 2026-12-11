@@ -1,0 +1,512 @@
+// Tape-244: the panel (two pages drawn from the suite's own renders), the songs, and the bridge to the tape machine.
+
+const W = 852, H = 393;               // the design, in points (an iPhone 15 on its side)
+const PLATE = 8;                      // the plate's offset in the screen
+const canvas = document.getElementById('panel');
+const ctx = canvas.getContext('2d');
+let layout, img = {};
+let scale = 1, ox = 0, oy = 0, dpr = 1;
+
+// ------------------------------------------------------------------ the song (what is saved)
+const defaultTrack = () => ({ gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
+const newSong = () => ({ id: 's' + Date.now().toString(36), name: '', side: 'A', bRegions: [], names: ['', '', '', ''],
+  params: [0, 1, 2, 3].map(defaultTrack), master: { plate: 0.5, pitch: 0.5, master: 0.82 }, created: Date.now(), modified: Date.now(), length: 0 });
+let song = newSong();
+let page = 1, current = 0, armed = -1;
+let tape = { pos: 0, playing: false, recording: false, wind: 0, side: 'A', undo: 0, length: 0, peaks: [0, 0, 0, 0], master: [0, 0], inPeak: 0 };
+let meters = [0, 0, 0, 0, 0, 0];      // the four tracks and the master, falling slowly
+let reelAngle = 0, lastPos = 0;
+let flipAnim = 0;                     // the cassette turning over (0..1)
+
+// ------------------------------------------------------------------ storage (IndexedDB)
+let db;
+function openDB() {
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('tape244', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('songs', { keyPath: 'id' }); r.result.createObjectStore('audio'); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+function tx(store, mode, fn) {
+  return new Promise((res, rej) => {
+    const t = db.transaction(store, mode); const s = t.objectStore(store); const out = fn(s);
+    t.oncomplete = () => res(out instanceof IDBRequest ? out.result : undefined); t.onerror = () => rej(t.error);
+  });
+}
+const saveMeta = () => { song.modified = Date.now(); return tx('songs', 'readwrite', (s) => s.put(song)); };
+let metaTimer = 0;
+const saveMetaSoon = () => { clearTimeout(metaTimer); metaTimer = setTimeout(saveMeta, 800); };
+const allSongs = () => tx('songs', 'readonly', (s) => s.getAll());
+const getAudio = (id, t) => tx('audio', 'readonly', (s) => s.get(id + ':' + t));
+const putAudio = (id, t, data) => tx('audio', 'readwrite', (s) => s.put(data, id + ':' + t));
+async function deleteSongData(id) {
+  await tx('songs', 'readwrite', (s) => s.delete(id));
+  await tx('audio', 'readwrite', (s) => { for (let t = 0; t < 4; ++t) s.delete(id + ':' + t); });
+}
+
+// ------------------------------------------------------------------ audio
+let ac = null, node = null, mic = null, micSource = null, starting = null;
+const dumps = new Map(); let dumpId = 0;
+function latencyGuess() {
+  const saved = parseFloat(localStorage.getItem('tape244.latency'));
+  if (saved > 0) return saved;
+  return (ac.baseLatency || 0.005) + (ac.outputLatency || 0.02) + 0.012;
+}
+async function startAudio() {
+  if (starting) return starting;
+  starting = (async () => {
+    ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    await ac.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
+    node = new AudioWorkletNode(ac, 'tape-machine', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    node.connect(ac.destination);
+    node.port.onmessage = (e) => onEngine(e.data);
+    await loadIntoEngine(song);
+    node.port.postMessage({ type: 'latency', seconds: latencyGuess() });
+    if (ac.state !== 'running') await ac.resume();
+  })();
+  return starting;
+}
+function onEngine(m) {
+  if (m.type === 'state') {
+    tape = m;
+    for (let t = 0; t < 4; ++t) meters[t] = Math.max(m.peaks[t], meters[t] * 0.82);
+    if (armed >= 0) meters[armed] = Math.max(m.inPeak, meters[armed] * 0.82);
+    meters[4] = Math.max(m.master[0], meters[4] * 0.82); meters[5] = Math.max(m.master[1], meters[5] * 0.82);
+    if (m.side !== song.side) { song.side = m.side; saveMetaSoon(); }
+    if (Math.abs(m.length - song.length) > 0.5) { song.length = m.length; saveMetaSoon(); }
+  } else if (m.type === 'changed') {
+    requestDump(m.tracks).then(async (d) => {
+      for (let i = 0; i < d.which.length; ++i) await putAudio(song.id, d.which[i], d.tracks[i]);
+      song.bRegions = d.bRegions; song.side = d.side; await saveMeta();
+    });
+  } else if (m.type === 'dump') {
+    const r = dumps.get(m.id); if (r) { dumps.delete(m.id); r(m); }
+  }
+}
+function requestDump(tracks) {
+  return new Promise((res) => { const id = ++dumpId; dumps.set(id, res); node.port.postMessage({ type: 'dump', id, tracks }); });
+}
+async function loadIntoEngine(s) {
+  const tracks = [];
+  for (let t = 0; t < 4; ++t) tracks.push((await getAudio(s.id, t)) || null);
+  node.port.postMessage({ type: 'load', song: { tracks, params: s.params, master: s.master, side: s.side, bRegions: s.bRegions } });
+  node.port.postMessage({ type: 'arm', track: armed });
+}
+const send = (m) => { if (node) node.port.postMessage(m); };
+async function openMic() {
+  if (micSource) return true;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+    micSource = ac.createMediaStreamSource(mic);
+    micSource.connect(node);
+    return true;
+  } catch (e) { alert('Tape-244 needs the microphone to record. Allow it in Settings → Safari → Microphone.'); return false; }
+}
+function setParam(track, name, value) {
+  if (track >= 0) song.params[track][name] = value; else song.master[name] = value;
+  send({ type: 'param', track, name, value });
+  saveMetaSoon();
+}
+
+// ------------------------------------------------------------------ assets
+const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'assets/' + src + '?v=' + BUILD; });
+const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev';
+async function loadAssets() {
+  const lay = await (await fetch('assets/layout.json?v=' + BUILD)).json();
+  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'fadercap.png', 'cassette-A.png', 'cassette-B.png', 'hub.png'];
+  for (const p of ['p1', 'p2']) {
+    const P = lay.pages[p];
+    for (const k of P.keys) want.push(`key-${p}-${k.id}-up.png`, `key-${p}-${k.id}-down.png`);
+    for (const k of P.knobs) want.push(k.strip + '.webp');
+    P.tapes.forEach((_, i) => want.push(`tape-${p}-${i}.png`));
+    if (P.counter) want.push(`drum-strip-${p}.png`, `drum-shade-${p}.png`, `counter-${p}.png`);
+  }
+  await Promise.all([...new Set(want)].map(async (n) => { img[n] = await load(n); }));
+  layout = lay;   // (drawing starts once everything is here)
+  await document.fonts.load('bold 12px "Old Standard"').catch(() => {});
+}
+
+// ------------------------------------------------------------------ what each control is
+const P = () => layout.pages['p' + page];
+const knobParam = (id) => {
+  if (page === 1) {
+    if (id.startsWith('gain')) return [+id.slice(4), 'gain'];
+    if (id === 'pitch' || id === 'plate') return [-1, id];
+  }
+  return [current, id];
+};
+const faderParam = (id) => id === 'master' ? [-1, 'master'] : id === 'fader' ? [current, 'fader'] : [+id.slice(5), 'fader'];
+const getParam = ([t, n]) => t >= 0 ? song.params[t][n] : song.master[n];
+
+function keyLit(id) {
+  if (id.startsWith('rec') && id.length === 4) return armed === +id[3];
+  if (id === 'play') return tape.playing && !tape.recording;
+  if (id === 'rec') return tape.recording;
+  if (id === 'rew') return tape.wind < 0;
+  if (id === 'ffw') return tape.wind > 0;
+  if (id[0] === 't' && id.length === 2) return current === +id[1];
+  return false;
+}
+
+async function pressKey(id) {
+  await startAudio();
+  if (id.startsWith('rec') && id.length === 4) {            // arm a track (one at a time: one microphone)
+    const t = +id[3];
+    if (armed === t) { armed = -1; send({ type: 'arm', track: -1 }); return; }
+    if (!(await openMic())) return;
+    armed = t; send({ type: 'arm', track: t }); return;
+  }
+  if (id.startsWith('eq')) { current = +id.slice(2); page = 2; return; }
+  if (id === 'back') { page = 1; return; }
+  if (id[0] === 't' && id.length === 2) { current = +id[1]; return; }
+  if (id === 'rec') {
+    if (armed < 0) {
+      if (page === 2) { if (!(await openMic())) return; armed = current; send({ type: 'arm', track: current }); }   // (on a track's own page: that track)
+      else { flash = { text: 'ARM A TRACK FIRST', until: performance.now() + 1400 }; return; }
+    }
+    if (!(await openMic())) return;
+    send({ type: 'rec' }); return;
+  }
+  if (id === 'undo') { send({ type: 'undo' }); return; }
+  if (id === 'songs') { openSongs(); return; }
+  if (['play', 'stop', 'rew', 'ffw', 'rtz'].includes(id)) send({ type: id });
+}
+let flash = null;
+
+// ------------------------------------------------------------------ drawing
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+  scale = Math.min(innerWidth / W, innerHeight / H);
+  ox = (innerWidth - W * scale) / 2; oy = (innerHeight - H * scale) / 2;
+}
+const toPlate = (e) => ({ x: (e.clientX - ox) / scale - PLATE, y: (e.clientY - oy) / scale - PLATE });
+
+function drawKnob(k) {
+  const v = getParam(knobParam(k.id));
+  const strip = img[k.strip + '.webp'], frames = 61, fh = strip.height / frames;
+  const f = Math.max(0, Math.min(frames - 1, Math.round(v * (frames - 1))));
+  ctx.drawImage(strip, 0, f * fh, strip.width, fh, k.c[0] - k.size / 2, k.c[1] - k.size / 2, k.size, k.size);
+}
+function faderY(f, v) { const th = layout.thumb; return f.y + th + (1 - v) * (f.h - 2 * th); }
+function drawFader(f) {
+  const v = getParam(faderParam(f.id)), y = faderY(f, v), a = layout.capArea, cap = img['fadercap.png'];
+  ctx.drawImage(cap, f.x + a[0], y + a[1], a[2], a[3]);
+}
+function drawMeter(x, y0, h, level) {
+  const segs = 12, db = 20 * Math.log10(level + 1e-9);
+  const lit = Math.round(segs * Math.max(0, Math.min(1, (db + 36) / 39)));   // -36..+3 dB
+  for (let k = 0; k < segs; ++k) {
+    const y = y0 + h - (k + 1) * (h / segs);
+    ctx.fillStyle = k >= segs - 2 ? (k < lit ? '#ff5a3a' : 'rgba(255,90,58,0.16)') : k >= segs - 5 ? (k < lit ? '#ffb648' : 'rgba(255,182,72,0.14)') : (k < lit ? '#f2d98c' : 'rgba(242,217,140,0.12)');
+    ctx.fillRect(x - 1.5, y + 0.8, 3, h / segs - 1.8);
+  }
+}
+function drawKey(p, k) {
+  const pressed = pointerKey === k.id;
+  const s = img[`key-${p}-${k.id}-${(keyLit(k.id) || pressed) ? 'down' : 'up'}.png`];
+  ctx.drawImage(s, k.r[0] - k.pad, k.r[1] - k.pad, s.width / 3, s.height / 3);
+}
+function drawTape(p, i, t, name, font = 12) {
+  const s = img[`tape-${p}-${i}.png`];
+  ctx.drawImage(s, t.area[0], t.area[1], s.width / 3, s.height / 3);
+  if (!name) return;
+  ctx.save(); ctx.translate(t.c[0], t.c[1]); ctx.rotate(t.tilt * Math.PI / 180);
+  ctx.fillStyle = '#16130f'; ctx.font = `${font}px "Marker Felt", "Noteworthy", "Comic Sans MS", cursive`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(name, 0, 1, t.w - 8);
+  ctx.restore();
+}
+function drawCounter(p, Pg) {
+  const r = Pg.counter, a = Pg.counterArea, itemH = Pg.drumItemH;
+  ctx.drawImage(img[`counter-${p}.png`], a[0], a[1], a[2], a[3]);
+  const secs = Math.max(0, tape.pos), whole = Math.floor(secs) % 1000;
+  const digits = [Math.floor(whole / 100), Math.floor(whole / 10) % 10, whole % 10];
+  const frac = secs - Math.floor(secs);
+  const roll = frac > 0.85 ? (frac - 0.85) / 0.15 : 0;   // the last drum turns over at the end of each second
+  const dw = r[2] / 3, strip = img[`drum-strip-${p}.png`], shade = img[`drum-shade-${p}.png`];
+  for (let i = 0; i < 3; ++i) {
+    const ap = [r[0] + i * dw + 1.5, r[1] + 1.5, dw - 3, r[3] - 3];
+    let pos = digits[i] + 1;
+    const carries = i === 2 || (i === 1 && digits[2] === 9) || (i === 0 && digits[2] === 9 && digits[1] === 9);
+    if (carries) pos += roll;
+    if (pos >= 11) pos -= 10;
+    ctx.save(); ctx.beginPath(); ctx.rect(ap[0], ap[1], ap[2], ap[3]); ctx.clip();
+    const y0 = ap[1] + ap[3] / 2 - (pos * itemH + itemH / 2);
+    ctx.drawImage(strip, ap[0], y0, ap[2], strip.height / 3);
+    if (pos > 10) ctx.drawImage(strip, ap[0], y0 + 10 * itemH, ap[2], strip.height / 3);   // (9 rolling over to 0)
+    ctx.restore();
+    ctx.drawImage(shade, ap[0], ap[1], ap[2], ap[3]);
+  }
+}
+function drawCassette(C) {
+  const a = C.area, sideB = tape.side === 'B';
+  const sx = flipAnim > 0 ? Math.abs(Math.cos(flipAnim * Math.PI)) : 1;   // turning over
+  ctx.save();
+  if (sx < 1) { const cx = a[0] + a[2] / 2; ctx.translate(cx, 0); ctx.scale(Math.max(0.02, sx), 1); ctx.translate(-cx, 0); }
+  ctx.drawImage(img[sideB ? 'cassette-B.png' : 'cassette-A.png'], a[0], a[1], a[2], a[3]);
+  // the tape packs and the reels, in the label's window
+  const rw = C.rw, total = Math.max(60, tape.length + 30), done = Math.min(1, tape.pos / total);
+  const fills = sideB ? [done, 1 - done] : [1 - done, done];
+  ctx.save(); ctx.beginPath(); ctx.roundRect(rw[0], rw[1], rw[2], rw[3], 2.5); ctx.clip();
+  C.hubs.forEach((h, i) => {
+    const R = rw[3] * (0.55 + 0.55 * fills[i]);
+    const g = ctx.createRadialGradient(h[0], h[1], 0, h[0], h[1], R);
+    g.addColorStop(0, '#5a3a22'); g.addColorStop(1, '#2e1d11');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(h[0], h[1], R, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 0.4;
+    for (let rr = R * 0.5; rr < R; rr += 1.6) { ctx.beginPath(); ctx.arc(h[0], h[1], rr, 0, Math.PI * 2); ctx.stroke(); }
+  });
+  ctx.restore();
+  const hub = img['hub.png'], ha = C.hubArea;
+  C.hubs.forEach((h, i) => {
+    ctx.save(); ctx.translate(h[0], h[1]); ctx.rotate(reelAngle * (i === 0 ? 1 : 1) + i * 0.5);
+    ctx.drawImage(hub, ha[0], ha[1], ha[2], ha[3]); ctx.restore();
+  });
+  // the song, in pen on the label's line
+  if (song.name) {
+    ctx.save(); ctx.translate(C.lab[0] + 7, C.ly - 1); ctx.rotate(-0.025);
+    ctx.fillStyle = '#1d2c58'; ctx.font = '10px "Noteworthy", "Marker Felt", "Comic Sans MS", cursive'; ctx.textBaseline = 'bottom';
+    ctx.fillText(song.name, 0, 0, C.lab[2] - 14); ctx.restore();
+  }
+  // the glass
+  ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(rw[0], rw[1], rw[2], rw[3] * 0.35);
+  const w = C.win, g = ctx.createLinearGradient(w[0], w[1], w[0] + w[2] * 0.45, w[1] + w[3]);
+  g.addColorStop(0, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(w[0], w[1], w[2], w[3], 3); ctx.fill();
+  ctx.restore();
+}
+
+function draw(now) {
+  // the reels turn with the tape
+  const dp = tape.pos - lastPos; lastPos = tape.pos;
+  reelAngle += dp * 2.4;
+  if (flipAnim > 0) { flipAnim += 0.06; if (flipAnim >= 1) flipAnim = 0; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#0c0f0d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (!layout) { requestAnimationFrame(draw); return; }
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, ox * dpr, oy * dpr);
+  const p = 'p' + page, Pg = P();
+  ctx.drawImage(img[`bg-${p}.jpg`], 0, 0, W, H);
+  ctx.save(); ctx.translate(PLATE, PLATE);
+  for (const f of Pg.faders) drawFader(f);
+  for (const k of Pg.knobs) drawKnob(k);
+  for (const k of Pg.keys) drawKey(p, k);
+  if (page === 1) {
+    Pg.tapes.forEach((t, i) => drawTape(p, i, t, song.names[i]));
+    Pg.faders.forEach((f, i) => { if (f.id !== 'master') drawMeter(f.x + 16, f.y + layout.thumb, f.h - 2 * layout.thumb, meters[i]); });
+    const m = Pg.faders.find((f) => f.id === 'master');
+    drawMeter(m.x + 14, m.y + layout.thumb, m.h - 2 * layout.thumb, meters[4]); drawMeter(m.x + 19, m.y + layout.thumb, m.h - 2 * layout.thumb, meters[5]);
+    drawCassette(Pg.cassette);
+  } else {
+    drawTape(p, 0, Pg.tapes[0], song.names[current] || `Track ${current + 1}`, 13);
+    const f = Pg.faders[0]; drawMeter(f.x + 16, f.y + layout.thumb, f.h - 2 * layout.thumb, meters[current]);
+  }
+  if (Pg.counter) drawCounter(p, Pg);
+  ctx.restore();
+  if (flash && now < flash.until) {
+    ctx.fillStyle = 'rgba(10,12,10,0.75)'; ctx.beginPath(); ctx.roundRect(W / 2 - 110, H / 2 - 18, 220, 36, 8); ctx.fill();
+    ctx.fillStyle = '#e9e1c3'; ctx.font = 'bold 13px "Old Standard", Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(flash.text, W / 2, H / 2 + 1); ctx.textAlign = 'start';
+  }
+  if (innerHeight > innerWidth) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = 'rgba(10,12,10,0.92)'; ctx.fillRect(0, 0, innerWidth, innerHeight);
+    ctx.fillStyle = '#e9e1c3'; ctx.font = 'bold 17px "Old Standard", Georgia, serif'; ctx.textAlign = 'center';
+    ctx.fillText('TURN THE PHONE ON ITS SIDE', innerWidth / 2, innerHeight / 2); ctx.textAlign = 'start';
+  }
+  requestAnimationFrame(draw);
+}
+
+// ------------------------------------------------------------------ touch
+let drag = null, pointerKey = null;
+let cassetteTap = 0, cassetteTimer = 0;
+const inRect = (pt, r, m = 0) => pt.x >= r[0] - m && pt.x <= r[0] + r[2] + m && pt.y >= r[1] - m && pt.y <= r[1] + r[3] + m;
+canvas.addEventListener('pointerdown', async (e) => {
+  e.preventDefault();
+  if (!layout) return;
+  const pt = toPlate(e), Pg = P();
+  startAudio();
+  for (const k of Pg.keys) if (inRect(pt, k.r, 4)) {
+    pointerKey = k.id; setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160);
+    pressKey(k.id); return;
+  }
+  for (const k of Pg.knobs) if (Math.hypot(pt.x - k.c[0], pt.y - k.c[1]) < k.size * 0.62) {
+    drag = { kind: 'knob', param: knobParam(k.id), y: e.clientY, v: getParam(knobParam(k.id)), id: e.pointerId };
+    canvas.setPointerCapture(e.pointerId); return;
+  }
+  for (const f of Pg.faders) if (Math.abs(pt.x - f.x) < 24 && pt.y > f.y - 10 && pt.y < f.y + f.h + 10) {
+    drag = { kind: 'fader', param: faderParam(f.id), y: e.clientY, v: getParam(faderParam(f.id)), len: f.h - 2 * layout.thumb, id: e.pointerId };
+    canvas.setPointerCapture(e.pointerId); return;
+  }
+  if (page === 1) {
+    const C = Pg.cassette;
+    if (inRect(pt, C.win)) {   // one tap: write the song's name; two: turn the cassette over
+      const now = performance.now();
+      if (now - cassetteTap < 320) {
+        clearTimeout(cassetteTimer); cassetteTap = 0;
+        flipAnim = 0.001; send({ type: 'flip' });
+      } else {
+        cassetteTap = now;
+        cassetteTimer = setTimeout(() => {
+          const n = prompt('The song, on the cassette:', song.name || '');
+          if (n !== null) { song.name = n.trim(); saveMetaSoon(); }
+        }, 330);
+      }
+      return;
+    }
+    for (let i = 0; i < Pg.tapes.length; ++i) if (inRect(pt, Pg.tapes[i].area)) { renameTrack(i); return; }
+  } else if (inRect(pt, Pg.tapes[0].area)) renameTrack(current);
+});
+function renameTrack(i) {
+  const n = prompt(`Track ${i + 1}:`, song.names[i] || '');
+  if (n !== null) { song.names[i] = n.trim().slice(0, 14); saveMetaSoon(); }
+}
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dy = (drag.y - e.clientY) / scale;
+  const v = Math.max(0, Math.min(1, drag.v + dy / (drag.kind === 'knob' ? 170 : drag.len)));
+  setParam(drag.param[0], drag.param[1], v);
+});
+const endDrag = (e) => { if (drag && e.pointerId === drag.id) drag = null; };
+canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+
+// ------------------------------------------------------------------ songs
+const songsEl = document.getElementById('songs');
+async function openSongs() {
+  await saveMeta();
+  const list = (await allSongs()).sort((a, b) => b.modified - a.modified);
+  const ul = document.getElementById('songList'); ul.innerHTML = '';
+  for (const s of list) {
+    const li = document.createElement('li'); if (s.id === song.id) li.className = 'current';
+    const d = new Date(s.modified);
+    li.innerHTML = `<span>${(s.name || 'Untitled').replace(/[<&]/g, '')}</span><small>${Math.round(s.length || 0)} s · ${d.toLocaleDateString()}</small>`;
+    li.onclick = () => switchSong(s);
+    ul.appendChild(li);
+  }
+  document.getElementById('songsNote').textContent = 'Stems: the four tracks as recorded, all from the start, ready to drop into Cubase. Stereo mix: the song as you hear it.';
+  songsEl.classList.add('open');
+}
+async function switchSong(s) {
+  send({ type: 'stop' });
+  song = s; armed = -1; localStorage.setItem('tape244.song', s.id);
+  if (node) await loadIntoEngine(song);
+  songsEl.classList.remove('open');
+}
+document.getElementById('closeSongs').onclick = () => songsEl.classList.remove('open');
+document.getElementById('newSong').onclick = async () => { await saveMeta(); const s = newSong(); song = s; await saveMeta(); await switchSong(s); };
+document.getElementById('deleteSong').onclick = async () => {
+  if (!confirm(`Delete "${song.name || 'Untitled'}" for good?`)) return;
+  await deleteSongData(song.id);
+  const rest = (await allSongs()).sort((a, b) => b.modified - a.modified);
+  if (rest.length) await switchSong(rest[0]); else { const s = newSong(); song = s; await saveMeta(); await switchSong(s); }
+};
+document.getElementById('exportStems').onclick = () => exportStems().catch((e) => alert('Export failed: ' + e.message));
+document.getElementById('exportMix').onclick = () => exportMix().catch((e) => alert('Export failed: ' + e.message));
+document.getElementById('timing').onclick = () => timingCheck().catch((e) => alert('Timing check failed: ' + e.message));
+
+// ---- WAV files and the share sheet
+function wav(channels, sr) {
+  const n = channels[0].length, nc = channels.length, buf = new ArrayBuffer(44 + n * nc * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; ++i) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * nc * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, nc, true); v.setUint32(24, sr, true); v.setUint32(28, sr * nc * 2, true);
+  v.setUint16(32, nc * 2, true); v.setUint16(34, 16, true); str(36, 'data'); v.setUint32(40, n * nc * 2, true);
+  let o = 44;
+  for (let i = 0; i < n; ++i)
+    for (let c = 0; c < nc; ++c) {
+      const ch = channels[c];
+      const x = ch instanceof Int16Array ? ch[i] : Math.max(-32767, Math.min(32767, Math.round(ch[i] * 32767)));
+      v.setInt16(o, x, true); o += 2;
+    }
+  return new Blob([buf], { type: 'audio/wav' });
+}
+const safe = (s) => (s || 'Untitled').replace(/[^\w\- ]+/g, '').trim() || 'Untitled';
+async function share(files) {
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, title: song.name || 'Tape-244' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
+}
+async function exportStems() {
+  await startAudio();
+  const d = await requestDump([0, 1, 2, 3]);
+  const n = Math.max(...d.tracks.map((t) => t.length));
+  if (!n) { alert('Nothing on the tape yet.'); return; }
+  const files = d.tracks.map((t, i) => {
+    const full = new Int16Array(n); full.set(t);
+    return new File([wav([full], ac.sampleRate)], `${safe(song.name)} - ${i + 1} ${safe(song.names[i] || 'Track')}.wav`, { type: 'audio/wav' });
+  });
+  await share(files);
+}
+async function exportMix() {
+  await startAudio();
+  const d = await requestDump([0, 1, 2, 3]);
+  const n = Math.max(...d.tracks.map((t) => t.length));
+  if (!n) { alert('Nothing on the tape yet.'); return; }
+  const sr = ac.sampleRate, rate = 0.88 + 0.24 * song.master.pitch;
+  const len = Math.ceil(n / rate) + sr * 3;
+  const off = new OfflineAudioContext(2, len, sr);
+  await off.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
+  const nd = new AudioWorkletNode(off, 'tape-machine', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+    processorOptions: { offline: true, play: true, song: { tracks: d.tracks, params: song.params, master: song.master, side: song.side, bRegions: [] } } });
+  nd.connect(off.destination);
+  const b = await off.startRendering();
+  await share([new File([wav([b.getChannelData(0), b.getChannelData(1)], sr)], `${safe(song.name)} - mix.wav`, { type: 'audio/wav' })]);
+}
+
+// ---- the timing check: clicks out of the speaker, heard by the microphone; the time between is the phone's own delay
+async function timingCheck() {
+  await startAudio();
+  if (!confirm('Timing check: unplug the headphones, put the phone on the table, and keep quiet for three seconds.')) return;
+  if (!(await openMic())) return;
+  if (!ac.audioWorklet._tapLoaded) { await ac.audioWorklet.addModule('tap-recorder.js?v=' + BUILD); ac.audioWorklet._tapLoaded = true; }
+  const rec = new AudioWorkletNode(ac, 'tap-recorder', { numberOfInputs: 1, numberOfOutputs: 0 });
+  micSource.connect(rec);
+  const chunks = [];
+  rec.port.onmessage = (e) => chunks.push(e.data);
+  const sr = ac.sampleRate, t0 = ac.currentTime + 0.4, clicks = [0, 0.5, 1.0, 1.5, 2.0];
+  const buf = ac.createBuffer(1, Math.round(sr * 0.003), sr);
+  buf.getChannelData(0).forEach((_, i, a) => { a[i] = (i % 2 ? -1 : 1) * 0.9 * (1 - i / a.length); });
+  for (const c of clicks) { const s = ac.createBufferSource(); s.buffer = buf; s.connect(ac.destination); s.start(t0 + c); }
+  await new Promise((r) => setTimeout(r, 3200));
+  micSource.disconnect(rec); rec.port.onmessage = null;
+  // find each click in what the microphone heard
+  const delays = [];
+  for (const c of clicks) {
+    const at = Math.round((t0 + c) * sr);
+    let best = 0, bestAt = -1;
+    for (const ch of chunks) for (let i = 0; i < ch.data.length; ++i) {
+      const f = ch.frame + i; if (f < at || f > at + sr * 0.4) continue;
+      const a = Math.abs(ch.data[i]); if (a > best) { best = a; bestAt = f; }
+    }
+    if (best > 0.02) delays.push((bestAt - at) / sr);
+  }
+  if (delays.length < 3) { alert('The microphone did not hear the clicks. Turn the volume up and try again.'); return; }
+  delays.sort((a, b) => a - b);
+  const d = delays[Math.floor(delays.length / 2)];
+  localStorage.setItem('tape244.latency', String(d));
+  send({ type: 'latency', seconds: d });
+  alert(`Done: the phone's own delay is ${Math.round(d * 1000)} ms. New takes will line up with the tape.`);
+}
+
+// (for the tests)
+window.__t244 = { get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
+
+// ------------------------------------------------------------------ start
+(async () => {
+  resize(); addEventListener('resize', resize);
+  requestAnimationFrame(draw);
+  db = await openDB();
+  await loadAssets();
+  const id = localStorage.getItem('tape244.song');
+  const songs = await allSongs();
+  const s = songs.find((x) => x.id === id) || songs.sort((a, b) => b.modified - a.modified)[0];
+  if (s) song = Object.assign(newSong(), s); else await saveMeta();
+  localStorage.setItem('tape244.song', song.id);
+  // keep the screen awake while the machine is open
+  const wake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };
+  wake(); document.addEventListener('visibilitychange', () => { wake(); if (document.visibilityState === 'hidden') { send({ type: 'stop' }); saveMeta(); } });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();

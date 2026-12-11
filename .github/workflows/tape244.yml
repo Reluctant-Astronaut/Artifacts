@@ -1,0 +1,41 @@
+# Tape-244, the iPhone four-track: published as a web app on GitHub Pages (…/artifacts/tape244/)
+name: Tape-244
+on:
+  push:
+    branches: [main]
+    paths: ['apps/Tape244/**', '.github/workflows/tape244.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: { group: tape244, cancel-in-progress: true }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: The tape machine's own tests
+        run: node apps/Tape244/tests/engine-test.mjs apps/Tape244/web/tape-worklet.js
+      - name: Publish to the gh-pages branch
+        run: |
+          set -e
+          STAMP="${GITHUB_SHA::7}"
+          git config user.name "github-actions"; git config user.email "github-actions@users.noreply.github.com"
+          git fetch origin gh-pages --depth 1
+          git worktree add /tmp/pages origin/gh-pages
+          rm -rf /tmp/pages/tape244 && mkdir -p /tmp/pages/tape244
+          cp -R apps/Tape244/web/. /tmp/pages/tape244/
+          sed -i "s/BUILD_STAMP/$STAMP/g" /tmp/pages/tape244/index.html /tmp/pages/tape244/sw.js
+          touch /tmp/pages/.nojekyll
+          cat > /tmp/pages/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Reluctant Astronaut</title>
+          <body style="background:#2f4636;color:#e9e1c3;font-family:Georgia,serif;text-align:center;padding:12vh 6vw">
+          <h1 style="letter-spacing:.2em;font-size:22px">RELUCTANT ASTRONAUT</h1>
+          <p><a style="color:#ffd08a" href="tape244/">TAPE-244</a> &middot; a four-track cassette recorder for the iPhone</p>
+          HTML
+          cd /tmp/pages
+          git add -A
+          git commit -m "Tape-244 $STAMP" || echo "nothing new"
+          git push origin HEAD:gh-pages

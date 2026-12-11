@@ -2,7 +2,8 @@
 //
 // It builds on Deck RA-1's renderer (which compiles the suite editor in), so the plate, its print and wear, the screws,
 // the brackets, the keys, the lamps, the drums, the knobs and the faders are the very same code as on the plug-ins and Deck.
-//   Tape244Render <dir>   writes Tape244-page1.png (the tape) and Tape244-page2.png (one track, all of it)
+//   Tape244Render mock <dir>     writes Tape244-page1.png (the tape) and Tape244-page2.png (one track, all of it)
+//   Tape244Render assets <dir>   what the web app is drawn from: backgrounds, sprites, layout.json, icons
 #define main deckRenderMain
 #include "../../Deck/render/DeckRender.cpp"
 #undef main
@@ -15,8 +16,8 @@ using Deck::Layout;
 
 static KintsugiLookAndFeel& lnf() { static KintsugiLookAndFeel lf; return lf; }
 
-struct KnobDef { String name; Point<float> c; float size; float value; String kind; StringArray marks; };
-struct FaderDef { Point<float> top; float height; float value; bool scale; String name; };
+struct KnobDef { String name; Point<float> c; float size; float value; String kind; StringArray marks; String id; };
+struct FaderDef { Point<float> top; float height; float value; bool scale; String name; String id; };
 
 // a knob as the plug-ins draw it, at its place on the plate
 static void paintKnob (Graphics& g, const KnobDef& k)
@@ -118,9 +119,38 @@ static void paintTape (Graphics& g, Point<float> c, float w, const String& name,
 // the cassette in its window: a brass-framed window (as round Duality's words) and an old C-60 in it: a smoky shell
 // with five screws, a yellowed label with 70s stripes and the song in pen, the reels through the label's window,
 // and below, the head opening with the brown tape running across it
-static void paintCassette (Graphics& g, Rectangle<float> win, const String& title, bool sideB, float leftFill, float rightFill)
+struct CassetteGeom { Rectangle<float> sh, lab, rw; float ly, bh, hub; Point<float> hubs[2]; };
+static CassetteGeom cassetteGeom (Rectangle<float> win)
+{
+    CassetteGeom c;
+    c.sh = win.reduced (7.0f, 6.0f);
+    c.bh = c.sh.getHeight() * 0.2f;
+    c.lab = Rectangle<float> (c.sh.getX() + 8.0f, c.sh.getY() + 4.0f, c.sh.getWidth() - 16.0f, c.sh.getHeight() - c.bh - 9.0f);
+    c.ly = c.lab.getY() + 33.0f;
+    c.rw = Rectangle<float> (c.lab.getX() + c.lab.getWidth() * 0.18f, c.ly + 4.0f, c.lab.getWidth() * 0.64f, c.lab.getBottom() - c.ly - 7.0f);
+    c.hubs[0] = { c.rw.getX() + c.rw.getWidth() * 0.22f, c.rw.getCentreY() };
+    c.hubs[1] = { c.rw.getRight() - c.rw.getWidth() * 0.22f, c.rw.getCentreY() };
+    c.hub = c.rw.getHeight() * 0.36f;
+    return c;
+}
+// the reel's hub alone (white, six teeth), centred on (0, 0), turned by angle
+static void paintHub (Graphics& g, Point<float> c, float hub, float angle)
+{
+    g.setColour (Colour (0xffeee8da)); g.fillEllipse (Rectangle<float> (hub * 2, hub * 2).withCentre (c));
+    g.setColour (Colour (0xff1a1612)); g.fillEllipse (Rectangle<float> (hub * 1.15f, hub * 1.15f).withCentre (c));
+    for (int t = 0; t < 6; ++t)
+    {
+        const float a = (float) t * MathConstants<float>::pi / 3.0f + angle;
+        g.setColour (Colour (0xffeee8da));
+        g.drawLine (Line<float> (c.getPointOnCircumference (hub * 0.3f, a), c.getPointOnCircumference (hub * 0.6f, a)), 1.2f);
+    }
+}
+// parts: 1 the still cassette (frame, shell, label, the window behind the reels), 2 what moves (tape packs, hubs, the song, the glass)
+static void paintCassette (Graphics& g, Rectangle<float> win, const String& title, bool sideB, float leftFill, float rightFill, int parts = 3)
 {
     Random r (77);
+    const auto geo = cassetteGeom (win);
+    if (parts & 1) {
     Repair::plaque (g, win.expanded (7.0f), "", 41);
     g.setColour (Colour (0xff0b0b0a)); g.fillRoundedRectangle (win, 3.0f);
     const auto sh = win.reduced (7.0f, 6.0f);
@@ -185,18 +215,14 @@ static void paintCassette (Graphics& g, Rectangle<float> win, const String& titl
     // ruled line and the song in pen, a little slanted
     const float ly = lab.getY() + 33.0f;
     g.setColour (Colour (0xff7d8fb0).withAlpha (0.6f)); g.fillRect (lab.getX() + 5.0f, ly, lab.getWidth() - 10.0f, 0.6f);
-    {
-        Graphics::ScopedSaveState s2 (g);
-        g.addTransform (AffineTransform::rotation (-0.025f, lab.getX() + 8.0f, ly));
-        g.setColour (Colour (0xff1d2c58));
-        g.setFont (Font (FontOptions ("DejaVu Sans", 9.5f, Font::italic)));
-        g.drawText (title, Rectangle<float> (lab.getX() + 7.0f, ly - 11.5f, lab.getWidth() - 12.0f, 12.0f), Justification::centredLeft);
-    }
     // the window through the label onto the reels
     const auto rw = Rectangle<float> (lab.getX() + lab.getWidth() * 0.18f, ly + 4.0f, lab.getWidth() * 0.64f, lab.getBottom() - ly - 7.0f);
     g.setColour (Colour (0xff1a1612)); g.fillRoundedRectangle (rw.expanded (1.4f), 3.0f);
     g.setGradientFill (ColourGradient (Colour (0xff2e2721), rw.getX(), rw.getY(), Colour (0xff120f0c), rw.getX(), rw.getBottom(), false));
     g.fillRoundedRectangle (rw, 2.5f);
+    }
+    if (! (parts & 2)) return;
+    const auto rw = geo.rw; const float ly = geo.ly; const auto lab = geo.lab;
     for (int side = 0; side < 2; ++side)
     {
         const Point<float> c (side == 0 ? rw.getX() + rw.getWidth() * 0.22f : rw.getRight() - rw.getWidth() * 0.22f, rw.getCentreY());
@@ -209,15 +235,7 @@ static void paintCassette (Graphics& g, Rectangle<float> win, const String& titl
             g.setColour (Colours::white.withAlpha (0.05f));
             for (float rr = packed * 0.5f; rr < packed; rr += 1.6f) g.drawEllipse (Rectangle<float> (rr * 2, rr * 2).withCentre (c), 0.4f);
         }
-        const float hub = rw.getHeight() * 0.36f;
-        g.setColour (Colour (0xffeee8da)); g.fillEllipse (Rectangle<float> (hub * 2, hub * 2).withCentre (c));
-        g.setColour (Colour (0xff1a1612)); g.fillEllipse (Rectangle<float> (hub * 1.15f, hub * 1.15f).withCentre (c));
-        for (int t = 0; t < 6; ++t)
-        {
-            const float a = (float) t * MathConstants<float>::pi / 3.0f + (float) side * 0.5f;
-            g.setColour (Colour (0xffeee8da));
-            g.drawLine (Line<float> (c.getPointOnCircumference (hub * 0.3f, a), c.getPointOnCircumference (hub * 0.6f, a)), 1.2f);
-        }
+        paintHub (g, c, geo.hub, (float) side * 0.5f);
     }
     // the window's own glass and a sheen across the whole cassette
     g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect (rw.withHeight (rw.getHeight() * 0.35f));
@@ -249,6 +267,7 @@ struct Page
     std::set<String> lit;
     std::vector<std::tuple<Point<float>, float, String, float>> tapes;
     std::function<void (Graphics&)> extra;                // drawn over the keys (cassette, counter)
+    Rectangle<float> counter, cassette;                   // where they sit (for the web app)
 };
 
 static KeyDef mk (const String& id, Rectangle<float> r, const String& label, const String& icon, bool big, bool cream)
@@ -272,15 +291,16 @@ static Page page1()
     {
         const float x0 = 58.0f + (float) i * 104.0f, cx = x0 + 50.0f;
         L.brackets.push_back ({ String (i + 1), Rectangle<int> ((int) x0 + 4, 82, 92, 10) });
-        P.knobs.push_back ({ "Gain", { cx, 122.0f }, 50.0f, gains[i], "cream", {} });
+        P.knobs.push_back ({ "Gain", { cx, 122.0f }, 50.0f, gains[i], "cream", {}, "gain" + String (i) });
         L.keys.push_back (mk ("eq" + String (i), { x0 + 14.0f, 166.0f, 72.0f, 26.0f }, "EQ / FX", "", false, true));
         P.tapes.push_back ({ { cx, 208.0f }, 70.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
         L.keys.push_back (mk ("rec" + String (i), { x0 + 6.0f, 250.0f, 34.0f, 64.0f }, "REC", "", false, false));
         if (i == 2) P.lit.insert ("rec2");
-        P.faders.push_back ({ { x0 + 70.0f, 222.0f }, 142.0f, fad[i], false, "" });
+        P.faders.push_back ({ { x0 + 70.0f, 222.0f }, 142.0f, fad[i], false, "", "fader" + String (i) });
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
+    P.cassette = { rx, 86.0f, 172.0f, 100.0f }; P.counter = { 678.0f, 100.0f, 66.0f, 30.0f };
     P.extra = [=] (Graphics& g)
     {
         paintCassette (g, { rx, 86.0f, 172.0f, 100.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
@@ -296,10 +316,10 @@ static Page page1()
         L.keys.push_back (mk (ids[k], { rx + (float) k * (kw + 6.0f), 200.0f, kw, 62.0f }, labs[k], icons[k], true, false));
     P.lit.insert ("play");
     L.keys.push_back (mk ("undo", { rx, 290.0f, 54.0f, 34.0f }, "UNDO", "", false, false));
-    P.knobs.push_back ({ "Pitch", { 581.0f, 302.0f }, 44.0f, 0.5f, "cream", {} });
-    P.knobs.push_back ({ "Plate", { 641.0f, 302.0f }, 44.0f, 0.42f, "brass", {} });
+    P.knobs.push_back ({ "Pitch", { 581.0f, 302.0f }, 44.0f, 0.5f, "cream", {}, "pitch" });
+    P.knobs.push_back ({ "Plate", { 641.0f, 302.0f }, 44.0f, 0.42f, "brass", {}, "plate" });
     L.keys.push_back (mk ("songs", { 684.0f, 290.0f, 64.0f, 34.0f }, "SONGS", "", false, true));
-    P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "" });
+    P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
     P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
     return P;
 }
@@ -324,16 +344,16 @@ static Page page2()
     L.brackets.push_back ({ "EQ", Rectangle<int> (274, 82, 230, 10) });
     L.brackets.push_back ({ "Out", Rectangle<int> (524, 82, 262, 10) });
     const float ks = 64.0f;
-    P.knobs.push_back ({ "Gain",   { 104.0f, 134.0f }, ks, 0.62f, "cream", {} });
-    P.knobs.push_back ({ "Drive",  { 208.0f, 134.0f }, ks, 0.35f, "brass", {} });
-    P.knobs.push_back ({ "Comp",   { 156.0f, 250.0f }, ks, 0.3f,  "cream", {} });
-    P.knobs.push_back ({ "High",   { 330.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" } });
-    P.knobs.push_back ({ "Low",    { 448.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" } });
-    P.knobs.push_back ({ "Mid",    { 330.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" } });
-    P.knobs.push_back ({ "Freq",   { 448.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" } });
-    P.knobs.push_back ({ "Reverb", { 590.0f, 134.0f }, ks, 0.3f,  "brass", {} });
-    P.knobs.push_back ({ "Pan",    { 590.0f, 250.0f }, ks, 0.5f,  "cream", { "L", "R" } });
-    P.faders.push_back ({ { 730.0f, 100.0f }, 258.0f, 0.78f, true, "" });
+    P.knobs.push_back ({ "Gain",   { 104.0f, 134.0f }, ks, 0.62f, "cream", {}, "gain" });
+    P.knobs.push_back ({ "Drive",  { 208.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
+    P.knobs.push_back ({ "Comp",   { 156.0f, 250.0f }, ks, 0.3f,  "cream", {}, "comp" });
+    P.knobs.push_back ({ "High",   { 330.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" }, "high" });
+    P.knobs.push_back ({ "Low",    { 448.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" }, "low" });
+    P.knobs.push_back ({ "Mid",    { 330.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
+    P.knobs.push_back ({ "Freq",   { 448.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
+    P.knobs.push_back ({ "Reverb", { 590.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
+    P.knobs.push_back ({ "Pan",    { 590.0f, 250.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
+    P.faders.push_back ({ { 730.0f, 100.0f }, 258.0f, 0.78f, true, "", "fader" });
     // the full transport, centred along the bottom, with the counter
     {
         const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
@@ -342,6 +362,7 @@ static Page page2()
         for (int k = 0; k < 5; ++k)
             L.keys.push_back (mk (ids[k], { x + (float) k * (kw + gap), 314.0f, kw, 38.0f }, "", ids[k], false, false));
         const float cx0 = x + 5 * kw + 4 * gap + 12.0f;
+        P.counter = { cx0, 319.0f, 62.0f, 28.0f };
         P.extra = [cx0] (Graphics& g) { paintCounter (g, { cx0, 319.0f, 62.0f, 28.0f }, "042"); };
     }
     P.lit.insert ("play");
@@ -349,7 +370,7 @@ static Page page2()
 }
 
 // the plate with this page's print: like Deck's background, with Tape-244's title and the knobs' scales
-static Image renderPage (Page& P, float scale)
+static Image renderBackground (Page& P, float scale)
 {
     auto& L = P.L;
     const int W = (int) L.plate.getWidth(), H = (int) L.plate.getHeight();
@@ -423,7 +444,27 @@ static Image renderPage (Page& P, float scale)
             g.drawRoundedRectangle (k.r.expanded (2.3f).translated (0.4f, 0.6f), k.big ? 7.5f : 6.0f, 0.6f);
         }
     }
-    Image img = roundedEdge (L, plate, scale);
+    // the fader slots (their caps ride above, drawn live)
+    {
+        Graphics g (plate);
+        g.addTransform (AffineTransform::scale (scale));
+        for (auto f : P.faders)   // (the slot with the cap at the bottom for its upper half, at the top for its lower half)
+            for (int half = 0; half < 2; ++half)
+            {
+                Graphics::ScopedSaveState ss (g);
+                const float mid = f.top.y + f.height * 0.5f;
+                g.reduceClipRegion (Rectangle<float> (f.top.x - 9.0f, half == 0 ? f.top.y - 40.0f : mid, 18.0f, f.height * 0.5f + 40.0f).toNearestInt());
+                f.value = half == 0 ? 0.0f : 1.0f; paintFader (g, f);
+            }
+    }
+    return roundedEdge (L, plate, scale);
+}
+
+// the mock-up: the background and everything that moves, in one picture
+static Image renderPage (Page& P, float scale)
+{
+    auto& L = P.L;
+    Image img = renderBackground (P, scale);
     Graphics g (img);
     g.addTransform (AffineTransform::scale (scale));
     g.addTransform (AffineTransform::translation (L.plate.getX(), L.plate.getY()));
@@ -443,11 +484,173 @@ static Image renderPage (Page& P, float scale)
 }
 } // namespace Tape
 
+namespace Tape
+{
+// the Home Screen icon: a corner of the plate in its case, TAPE over 244 in the suite's print, the red record key below
+static Image renderIcon (int size)
+{
+    const float scale = (float) size / 180.0f;
+    Layout L; L.screenW = 180; L.screenH = 180; L.plate = { 12.0f, 12.0f, 156.0f, 156.0f };
+    Random rng (2027);
+    Image plate = buildPlateBase (156, 156, scale, rng, false, false);
+    {
+        Graphics g (plate);
+        Image print (Image::ARGB, plate.getWidth(), plate.getHeight(), true);
+        {
+            Graphics pg (print);
+            pg.addTransform (AffineTransform::scale (scale));
+            pg.setColour (Palette::cream);
+            pg.setFont (KintsugiFonts::serif (40.0f).withExtraKerningFactor (0.10f));
+            pg.drawText ("TAPE", Rectangle<float> (0.0f, 22.0f, 156.0f, 44.0f), Justification::centred);
+            pg.fillRect (34.0f, 72.0f, 88.0f, 1.5f);
+            pg.setFont (KintsugiFonts::serif (19.0f).withExtraKerningFactor (0.30f));
+            pg.drawText ("244", Rectangle<float> (0.0f, 78.0f, 156.0f, 24.0f), Justification::centred);
+        }
+        wearPrint (print, 78, 0.8f);
+        g.drawImageAt (print, 0, 0);
+        g.addTransform (AffineTransform::scale (scale));
+        KeyDef rec = mk ("rec", { 54.0f, 112.0f, 48.0f, 30.0f }, "", "rec", false, false);
+        g.setColour (Colours::black.withAlpha (0.55f));
+        g.fillRoundedRectangle (rec.r.expanded (1.8f), 5.5f);
+        paintKey (g, rec, false);
+        Repair::screw (g, { 20.0f, 20.0f }, 0.4f); Repair::screw (g, { 136.0f, 20.0f }, 0.7f);
+        Repair::screw (g, { 20.0f, 136.0f }, 2.1f); Repair::screw (g, { 136.0f, 136.0f }, 1.3f);
+    }
+    Image icon = buildHousingImage (4, 180, 180, L.plate, scale, false);
+    Graphics g (icon);
+    g.drawImageAt (plate, (int) std::round (12 * scale), (int) std::round (12 * scale));
+    return icon.rescaled (size, size, Graphics::highResamplingQuality);
+}
+
+static String num (float v) { return String (v, 2); }
+static String rectJ (Rectangle<float> r) { return "[" + num (r.getX()) + "," + num (r.getY()) + "," + num (r.getWidth()) + "," + num (r.getHeight()) + "]"; }
+
+// everything the web app is drawn from: backgrounds, sprites, and where each thing sits (layout.json)
+static void writeAssets (const File& out)
+{
+    const float scale = 3.0f;
+    out.createDirectory();
+    String json = "{\"thumb\":" + String (::Layout::faderThumb) + ",\"pages\":{";
+    std::set<String> knobStrips;
+    int pn = 0;
+    for (auto P : { page1(), page2() })
+    {
+        ++pn;
+        auto& L = P.L;
+        const String pg = "p" + String (pn);
+        savePNG (renderBackground (P, scale), out.getChildFile ("bg-" + pg + ".png"));
+        json << (pn > 1 ? "," : "") << "\"" << pg << "\":{\"screen\":[" << L.screenW << "," << L.screenH << "],\"plate\":" << rectJ (L.plate) << ",\"keys\":[";
+        for (size_t i = 0; i < L.keys.size(); ++i)
+        {
+            auto& k = L.keys[i];
+            const float pad = keyPad (k);
+            for (int lit = 0; lit < 2; ++lit)
+                savePNG (sprite (k.r.expanded (pad), scale, [&] (Graphics& g) { paintKey (g, k, lit == 1); }),
+                         out.getChildFile ("key-" + pg + "-" + k.id + (lit ? "-down" : "-up") + ".png"));
+            json << (i ? "," : "") << "{\"id\":\"" << k.id << "\",\"r\":" << rectJ (k.r) << ",\"pad\":" << num (pad) << "}";
+        }
+        json << "],\"knobs\":[";
+        for (size_t i = 0; i < P.knobs.size(); ++i)
+        {
+            auto& k = P.knobs[i];
+            const String strip = "knob-" + k.kind + "-" + String ((int) k.size);
+            if (knobStrips.insert (strip).second)
+            {
+                const int frames = 61;
+                auto st = sprite ({ 0.0f, 0.0f, k.size, k.size * frames }, scale, [&] (Graphics& g)
+                {
+                    for (int f = 0; f < frames; ++f)
+                    {
+                        KnobDef kk = k; kk.value = (float) f / (float) (frames - 1); kk.c = { k.size * 0.5f, k.size * ((float) f + 0.5f) };
+                        paintKnob (g, kk);
+                    }
+                });
+                savePNG (st, out.getChildFile (strip + ".png"));
+            }
+            json << (i ? "," : "") << "{\"id\":\"" << k.id << "\",\"c\":[" << num (k.c.x) << "," << num (k.c.y) << "],\"size\":" << num (k.size)
+                 << ",\"strip\":\"" << strip << "\"}";
+        }
+        json << "],\"faders\":[";
+        for (size_t i = 0; i < P.faders.size(); ++i)
+        {
+            auto& f = P.faders[i];
+            json << (i ? "," : "") << "{\"id\":\"" << f.id << "\",\"x\":" << num (f.top.x) << ",\"y\":" << num (f.top.y) << ",\"h\":" << num (f.height) << "}";
+        }
+        json << "],\"tapes\":[";
+        int seed = 3;
+        for (size_t i = 0; i < P.tapes.size(); ++i)
+        {
+            auto& [c, w, name, tilt] = P.tapes[i];
+            const auto area = Rectangle<float> (w + 14.0f, 34.0f).withCentre (c);
+            const int sd = seed++;
+            savePNG (sprite (area, scale, [&] (Graphics& g) { paintTape (g, c, w, "", tilt, sd); }), out.getChildFile ("tape-" + pg + "-" + String ((int) i) + ".png"));
+            json << (i ? "," : "") << "{\"c\":[" << num (c.x) << "," << num (c.y) << "],\"w\":" << num (w) << ",\"tilt\":" << num (tilt) << ",\"area\":" << rectJ (area) << "}";
+        }
+        json << "]";
+        if (P.counter.getWidth() > 0)
+        {
+            const auto r = P.counter;
+            const auto ap = Rectangle<float> (r.getWidth() / 3.0f - 3.0f, r.getHeight() - 3.0f);
+            const float itemH = ap.getHeight() * 0.95f;
+            Rectangle<float> strip (0.0f, 0.0f, ap.getWidth(), itemH * 11.0f);
+            savePNG (sprite (strip, scale, [&] (Graphics& g)
+            {
+                g.setColour (Colour (0xffe9dcb8)); g.fillRect (strip);
+                for (int i = 0; i < 11; ++i)
+                {
+                    g.setColour (Colour (0xff1c1812));
+                    g.setFont (KintsugiFonts::serif (ap.getHeight() * 0.78f, true));
+                    g.drawText (drumItems[i], Rectangle<float> (0.0f, (float) i * itemH, ap.getWidth(), itemH), Justification::centred);
+                }
+            }), out.getChildFile ("drum-strip-" + pg + ".png"));
+            savePNG (sprite (ap, scale, [&] (Graphics& g) { paintDrumShade (g, ap); }), out.getChildFile ("drum-shade-" + pg + ".png"));
+            // the counter's well
+            savePNG (sprite (r.expanded (6.0f), scale, [&] (Graphics& g)
+            {
+                g.setColour (Colours::black.withAlpha (0.4f)); g.fillRoundedRectangle (r.expanded (3.0f).translated (0.6f, 1.2f), 4.0f);
+                g.setColour (Colour (0xff0b0b0a)); g.fillRoundedRectangle (r.expanded (3.0f), 4.0f);
+            }), out.getChildFile ("counter-" + pg + ".png"));
+            json << ",\"counter\":" << rectJ (r) << ",\"counterArea\":" << rectJ (r.expanded (6.0f)) << ",\"drumItemH\":" << num (itemH);
+        }
+        if (P.cassette.getWidth() > 0)
+        {
+            const auto win = P.cassette;
+            const auto area = win.expanded (10.0f);
+            for (int side = 0; side < 2; ++side)
+                savePNG (sprite (area, scale, [&] (Graphics& g) { paintCassette (g, win, "", side == 1, 0, 0, 1); }), out.getChildFile (String ("cassette-") + (side ? "B" : "A") + ".png"));
+            const auto geo = cassetteGeom (win);
+            const auto ha = Rectangle<float> (geo.hub * 2.0f + 4.0f, geo.hub * 2.0f + 4.0f).withCentre ({ 0.0f, 0.0f });
+            savePNG (sprite (ha, scale, [&] (Graphics& g) { paintHub (g, { 0.0f, 0.0f }, geo.hub, 0.0f); }), out.getChildFile ("hub.png"));
+            json << ",\"cassette\":{\"win\":" << rectJ (win) << ",\"area\":" << rectJ (area) << ",\"rw\":" << rectJ (geo.rw) << ",\"lab\":" << rectJ (geo.lab)
+                 << ",\"ly\":" << num (geo.ly) << ",\"hub\":" << num (geo.hub) << ",\"hubArea\":" << rectJ (ha)
+                 << ",\"hubs\":[[" << num (geo.hubs[0].x) << "," << num (geo.hubs[0].y) << "],[" << num (geo.hubs[1].x) << "," << num (geo.hubs[1].y) << "]]}";
+        }
+        json << "}";
+    }
+    json << "}}";
+    // the fader cap on its own, centred on (0, 0)
+    {
+        const Rectangle<float> capArea (-30.0f, -34.0f, 66.0f, 80.0f);
+        savePNG (sprite (capArea, scale, [&] (Graphics& g)
+        {
+            juce::Slider f; f.setSliderStyle (juce::Slider::LinearVertical); f.getProperties().set ("fader", true);
+            lnf().drawLinearSlider (g, -30, 0, 60, 0, 0.0f, 0.0f, 0.0f, juce::Slider::LinearVertical, f);
+        }), out.getChildFile ("fadercap.png"));
+        json = json.dropLastCharacters (1) + ",\"capArea\":" + rectJ (capArea) + "}";
+    }
+    savePNG (renderIcon (180), out.getChildFile ("icon-180.png"));
+    savePNG (renderIcon (512), out.getChildFile ("icon-512.png"));
+    out.getChildFile ("layout.json").replaceWithText (json);
+}
+} // namespace Tape
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
-    const juce::File out (argc > 1 ? juce::String (argv[1]) : juce::File::getCurrentWorkingDirectory().getFullPathName());
+    const juce::String mode = argc > 1 ? juce::String (argv[1]) : "mock";
+    const juce::File out (argc > 2 ? juce::String (argv[2]) : juce::File::getCurrentWorkingDirectory().getFullPathName());
     out.createDirectory();
+    if (mode == "assets") { Tape::writeAssets (out); std::cout << "written" << std::endl; return 0; }
     const float scale = 3.0f;
     auto p1 = Tape::page1(); auto p2 = Tape::page2();
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p1, scale), scale), out.getChildFile ("Tape244-page1.png"));

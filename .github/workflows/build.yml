@@ -1,6 +1,10 @@
 name: Build Artifacts
 
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['apps/Tape244/**', 'tools/Tape244/**', '.github/workflows/tape244.yml']   # (Tape-244 publishes itself)
+  workflow_dispatch:
 
 jobs:
   mac:
