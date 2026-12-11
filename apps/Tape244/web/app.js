@@ -339,6 +339,15 @@ function draw(now) {
 }
 
 // ------------------------------------------------------------------ touch
+// a double tap puts a knob or fader back where it started: faders and Gain at 0 dB, EQ and Pan in the middle,
+// Drive, Comp and Reverb off, Pitch at normal speed
+const home = { gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
+let lastTap = { key: '', t: 0 };
+function doubleTapped(key) {
+  const now = performance.now(), hit = lastTap.key === key && now - lastTap.t < 320;
+  lastTap = hit ? { key: '', t: 0 } : { key, t: now };
+  return hit;
+}
 let drag = null, pointerKey = null;
 let cassetteTap = 0, cassetteTimer = 0;
 const inRect = (pt, r, m = 0) => pt.x >= r[0] - m && pt.x <= r[0] + r[2] + m && pt.y >= r[1] - m && pt.y <= r[1] + r[3] + m;
@@ -352,10 +361,14 @@ canvas.addEventListener('pointerdown', async (e) => {
     pressKey(k.id); return;
   }
   for (const k of Pg.knobs) if (Math.hypot(pt.x - k.c[0], pt.y - k.c[1]) < k.size * 0.62) {
+    const pr = knobParam(k.id);
+    if (doubleTapped('k' + page + k.id)) { setParam(pr[0], pr[1], home[pr[1]]); return; }
     drag = { kind: 'knob', param: knobParam(k.id), y: e.clientY, v: getParam(knobParam(k.id)), id: e.pointerId };
     canvas.setPointerCapture(e.pointerId); return;
   }
   for (const f of Pg.faders) if (Math.abs(pt.x - f.x) < 24 && pt.y > f.y - 10 && pt.y < f.y + f.h + 10) {
+    const pr = faderParam(f.id);
+    if (doubleTapped('f' + page + f.id)) { setParam(pr[0], pr[1], home[pr[1]]); return; }
     drag = { kind: 'fader', param: faderParam(f.id), y: e.clientY, v: getParam(faderParam(f.id)), len: f.h - 2 * layout.thumb, id: e.pointerId };
     canvas.setPointerCapture(e.pointerId); return;
   }

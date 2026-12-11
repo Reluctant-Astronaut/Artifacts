@@ -31,6 +31,8 @@ async def main():
         await pg.mouse.move(*P(108, 122)); await pg.mouse.down(); await pg.mouse.move(*P(108, 82), steps=6); await pg.mouse.up()
         await pg.wait_for_timeout(300)
         print('gain1', await pg.evaluate('__t244.song.params[0].gain'))
+        await tap(108, 122); await pg.wait_for_timeout(100); await tap(108, 122); await pg.wait_for_timeout(200)
+        print('gain1 after double tap', await pg.evaluate('__t244.song.params[0].gain'))
         # page 2 for track 3
         await tap(280 + 36, 166 + 13); await pg.wait_for_timeout(700)
         await pg.screenshot(path=os.path.join(out, 'ui-p2.png'))
