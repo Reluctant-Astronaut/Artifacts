@@ -340,21 +340,20 @@ static Page page2()
     P.lit.insert ("t2");
     P.tapes.push_back ({ { 612.0f, 34.0f }, 84.0f, "Vox", -1.5f });
     // the strip in three sections, as on the plug-ins
-    L.brackets.push_back ({ "Input", Rectangle<int> (50, 82, 110, 10) });
-    L.brackets.push_back ({ "EQ", Rectangle<int> (172, 82, 200, 10) });
-    L.brackets.push_back ({ "Out", Rectangle<int> (386, 82, 400, 10) });
+    // EQ (Low, High over Mid and its Freq), then Out: the four brass knobs in a row, Time under Echo, Pan under Reverb
+    L.brackets.push_back ({ "EQ", Rectangle<int> (52, 82, 224, 10) });
+    L.brackets.push_back ({ "Out", Rectangle<int> (296, 82, 490, 10) });
     const float ks = 60.0f;
-    P.knobs.push_back ({ "Gain",   { 105.0f, 134.0f }, ks, 0.5f,  "cream", {}, "gain" });
-    P.knobs.push_back ({ "High",   { 218.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" }, "high" });
-    P.knobs.push_back ({ "Low",    { 326.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" }, "low" });
-    P.knobs.push_back ({ "Mid",    { 218.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
-    P.knobs.push_back ({ "Freq",   { 326.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
-    P.knobs.push_back ({ "Drive",  { 432.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
-    P.knobs.push_back ({ "Comp",   { 432.0f, 250.0f }, ks, 0.3f,  "cream", {}, "comp" });
-    P.knobs.push_back ({ "Echo",   { 530.0f, 134.0f }, ks, 0.3f,  "brass", {}, "echo" });
-    P.knobs.push_back ({ "Time",   { 530.0f, 250.0f }, ks, 0.4f,  "cream", {}, "time" });
-    P.knobs.push_back ({ "Reverb", { 628.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
-    P.knobs.push_back ({ "Pan",    { 628.0f, 250.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
+    P.knobs.push_back ({ "Low",    { 108.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" }, "low" });
+    P.knobs.push_back ({ "High",   { 220.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" }, "high" });
+    P.knobs.push_back ({ "Mid",    { 108.0f, 250.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
+    P.knobs.push_back ({ "Freq",   { 220.0f, 250.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
+    P.knobs.push_back ({ "Drive",  { 344.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
+    P.knobs.push_back ({ "Comp",   { 442.0f, 134.0f }, ks, 0.3f,  "brass", {}, "comp" });
+    P.knobs.push_back ({ "Echo",   { 540.0f, 134.0f }, ks, 0.3f,  "brass", {}, "echo" });
+    P.knobs.push_back ({ "Reverb", { 638.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
+    P.knobs.push_back ({ "Time",   { 540.0f, 250.0f }, ks, 0.4f,  "cream", {}, "time" });
+    P.knobs.push_back ({ "Pan",    { 638.0f, 250.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
     P.faders.push_back ({ { 742.0f, 100.0f }, 258.0f, 0.78f, true, "", "fader" });
     // the full transport, centred along the bottom, with the counter
     {
