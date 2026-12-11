@@ -33,6 +33,14 @@ async def main():
         p1 = await pg.evaluate('__t244.tape.pos'); await pg.mouse.up(); await pg.wait_for_timeout(800)
         p2 = await pg.evaluate('__t244.tape.pos'); await pg.wait_for_timeout(500); p3 = await pg.evaluate('__t244.tape.pos')
         print('hold REW: %.1f -> %.1f s while held, %.1f -> %.1f s after letting go' % (p0, p1, p2, p3))
+        # print the stems (with EQ and FX) and the raw ones
+        await tap(684 + 32, 290 + 17); await pg.wait_for_timeout(500)
+        got = []
+        pg.on('download', lambda d: got.append(d.suggested_filename))
+        await pg.click('#exportStems'); await pg.wait_for_timeout(6000)
+        await pg.click('#rawStems'); await pg.click('#exportStems'); await pg.wait_for_timeout(2000)
+        await pg.click('#rawStems'); await pg.click('#closeSongs')
+        print('stems:', got)
         # drag track 1's gain knob up, the master fader down
         await pg.mouse.move(*P(108, 122)); await pg.mouse.down(); await pg.mouse.move(*P(108, 82), steps=6); await pg.mouse.up()
         await pg.wait_for_timeout(300)

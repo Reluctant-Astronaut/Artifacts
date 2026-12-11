@@ -246,6 +246,7 @@ class TapeMachine extends AudioWorkletProcessor {
     this.inPeak = 0; this.mPeak = [0, 0];
     this.tick = 0; this.offline = !!o.offline;
     this.endAt = o.endAt || 0;
+    this.only = o.only === undefined ? -1 : o.only;   // (printing one stem: only that track is played)
     for (let i = 0; i < TRACKS; ++i) this.ch[i].set(this.params[i]);
     if (o.song) this.load(o.song);
     if (o.play) { this.pos = 0; this.playing = true; }
@@ -385,6 +386,7 @@ class TapeMachine extends AudioWorkletProcessor {
       const audible = this.wind === 0 && this.speed > 0.05;
       if (audible) {
         for (let t = 0; t < TRACKS; ++t) {
+          if (this.only >= 0 && t !== this.only) continue;
           let x = this.tracks[t].read(this.pos);
           if (t === armed && this.recEnv > 0) x *= 1 - this.recEnv;   // the track being recorded is not played back
           const y0 = this.ch[t].process(x), y = y0 + this.ch[t].echo(y0);
