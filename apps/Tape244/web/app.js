@@ -8,7 +8,7 @@ let layout, img = {};
 let scale = 1, ox = 0, oy = 0, dpr = 1;
 
 // ------------------------------------------------------------------ the song (what is saved)
-const defaultTrack = () => ({ echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
+const defaultTrack = () => ({ mute: 0, echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
 const newSong = () => ({ id: 's' + Date.now().toString(36), name: '', side: 'A', bRegions: [], names: ['', '', '', ''],
   params: [0, 1, 2, 3].map(defaultTrack), master: { plate: 0.5, pitch: 0.5, master: 0.82 }, created: Date.now(), modified: Date.now(), length: 0 });
 let song = newSong();
@@ -191,6 +191,7 @@ function keyLit(id) {
   if (id === 'rew') return tape.wind < 0;
   if (id === 'ffw') return tape.wind > 0;
   if (id[0] === 't' && id.length === 2) return current === +id[1];
+  if (id.startsWith('mute')) return song.params[+id.slice(4)].mute > 0;
   return false;
 }
 
@@ -203,6 +204,7 @@ async function pressKey(id) {
     armed = t; send({ type: 'arm', track: t }); return;
   }
   if (id.startsWith('eq')) { current = +id.slice(2); page = 2; return; }
+  if (id.startsWith('mute')) { const t = +id.slice(4); setParam(t, 'mute', song.params[t].mute > 0 ? 0 : 1); return; }
   if (id === 'back') { page = 1; return; }
   if (id[0] === 't' && id.length === 2) { current = +id[1]; return; }
   if (id === 'rec') {

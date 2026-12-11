@@ -295,7 +295,8 @@ static Page page1()
         P.knobs.push_back ({ "Gain", { cx, 122.0f }, 50.0f, gains[i], "cream", {}, "gain" + String (i) });
         L.keys.push_back (mk ("eq" + String (i), { x0 + 14.0f, 166.0f, 72.0f, 26.0f }, "EQ / FX", "", false, true));
         P.tapes.push_back ({ { cx, 208.0f }, 70.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
-        L.keys.push_back (mk ("rec" + String (i), { x0 + 6.0f, 250.0f, 34.0f, 64.0f }, "REC", "", false, false));
+        L.keys.push_back (mk ("rec" + String (i), { x0 + 4.0f, 240.0f, 40.0f, 50.0f }, "REC", "", false, false));
+        L.keys.push_back (mk ("mute" + String (i), { x0 + 4.0f, 298.0f, 40.0f, 34.0f }, "MUTE", "", false, true));
         if (i == 2) P.lit.insert ("rec2");
         P.faders.push_back ({ { x0 + 70.0f, 222.0f }, 142.0f, fad[i], false, "", "fader" + String (i) });
     }

@@ -96,7 +96,7 @@ class Channel {
     this.lo = new Biquad(); this.mid = new Biquad(); this.hi = new Biquad();
     this.tapeLp = 0; this.dc = 0; this.dcx = 0; this.dlp = 0; this.ein = 0; this.eout = 0; this.lv = 1; this.tb = 0; this.dlpK = 1; this.lvK = 0.0001;
     this.env = 0; this.p = {}; this.key = '';
-    this.panL = 1; this.panR = 1; this.gain = 1;
+    this.panL = 1; this.panR = 1; this.gain = 1; this.g = 1;
     this.peak = 0;
     this.eb = new Float32Array(Math.ceil(sr * 1.0) + 8); this.ew = 0; this.et = sr * 0.3; this.elp = 0; this.ehp = 0; this.ehx = 0;
   }
@@ -111,7 +111,7 @@ class Channel {
     }
     const th = p.pan * Math.PI / 2;
     this.panL = Math.cos(th) * Math.SQRT2; this.panR = Math.sin(th) * Math.SQRT2;
-    this.gain = faderGain(p.fader);
+    this.gain = p.mute ? 0 : faderGain(p.fader);
     // the one knob: from a gentle 2:1 to a 20:1 squash, faster as it is turned, the level made up
     const a = p.comp;
     this.thr = -8 - 34 * a; this.ratio = 2 + 18 * a * a;
@@ -152,7 +152,8 @@ class Channel {
       if (red > 0) x *= Math.pow(10, -red / 20);
       x *= this.makeup;
     }
-    x *= this.gain;
+    this.g += (this.gain - this.g) * 0.003;
+    x *= this.g;
     const a = Math.abs(x); if (a > this.peak) this.peak = a;
     return x;
   }
@@ -221,7 +222,7 @@ class Plate {
   }
 }
 
-const defaultTrack = () => ({ echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
+const defaultTrack = () => ({ mute: 0, echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
 const defaultMaster = () => ({ plate: 0.5, pitch: 0.5, master: 0.82 });
 
 // ------------------------------------------------------------------ the machine
@@ -395,14 +396,15 @@ class TapeMachine extends AudioWorkletProcessor {
       const al = Math.abs(l), ar = Math.abs(r);
       if (al > this.mPeak[0]) this.mPeak[0] = al; if (ar > this.mPeak[1]) this.mPeak[1] = ar;
 
-      // recording: the input to tape, through the gain and a soft tape saturation, the phone's delay taken out
+      // recording: the input to tape, through the gain only, the phone's delay taken out
       const x = inp ? inp[i] * ig : 0;
       if (armed >= 0) { const a = Math.abs(x); if (a > this.inPeak) this.inPeak = a; }
       const recTarget = this.recording && audible ? 1 : 0;
       if (recTarget > 0 && this.recEnv === 0) { this.lastWp = this.pos - this.latency * this.speed - this.speed; this.lastX = 0; }
       this.recEnv += (recTarget - this.recEnv) * 0.012; if (recTarget === 0 && this.recEnv < 0.001) this.recEnv = 0;
       if (this.recEnv > 0 && armed >= 0) {
-        const xs = Math.tanh(x * 1.15) / 1.15;
+        // nothing is printed but the gain: the signal goes to tape clean, with only a soft knee above -1 dBFS so it never clips
+        const ax = Math.abs(x), xs = ax <= 0.89 ? x : Math.sign(x) * (0.89 + 0.11 * Math.tanh((ax - 0.89) / 0.11));
         const wp = this.pos - this.latency * this.speed;
         const from = Math.floor(this.lastWp) + 1, to = Math.floor(wp);
         for (let idx = Math.max(0, from); idx <= to; ++idx) {

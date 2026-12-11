@@ -21,7 +21,7 @@ async def main():
         async def tap(x, y): await pg.mouse.click(*P(x, y))
         # name the song (single tap on the cassette), arm track 3, record two seconds, play
         await tap(570, 130); await pg.wait_for_timeout(900)
-        await tap(272 + 17, 250 + 32); await pg.wait_for_timeout(600)   # REC on track 3
+        await tap(272 + 17, 240 + 25); await pg.wait_for_timeout(600)   # REC on track 3
         await tap(488 + 4 * 52 + 20, 230)                                   # transport REC
         await pg.wait_for_timeout(2200)
         await pg.screenshot(path=os.path.join(out, 'ui-recording.png'))
@@ -30,6 +30,8 @@ async def main():
         # drag track 1's gain knob up, the master fader down
         await pg.mouse.move(*P(108, 122)); await pg.mouse.down(); await pg.mouse.move(*P(108, 82), steps=6); await pg.mouse.up()
         await pg.wait_for_timeout(300)
+        await tap(64 + 17, 298 + 17); await pg.wait_for_timeout(200)
+        print('mute1', await pg.evaluate('__t244.song.params[0].mute'))
         print('gain1', await pg.evaluate('__t244.song.params[0].gain'))
         await tap(108, 122); await pg.wait_for_timeout(100); await tap(108, 122); await pg.wait_for_timeout(200)
         print('gain1 after double tap', await pg.evaluate('__t244.song.params[0].gain'))

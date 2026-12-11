@@ -378,7 +378,7 @@ static void paintKey (Graphics& g, const KeyDef& k, bool lit)
     else
     {
         const bool tall = ! k.big && cap.getHeight() > 75.0f && cap.getWidth() > 110.0f;   // the iPad's Track & Arrange keys
-        const float size = k.big ? 20.0f : tall ? (k.label.length() > 6 ? 13.5f : 15.5f) : (k.label.length() > 6 ? 11.5f : 13.0f);
+        const float size = k.big ? 20.0f : tall ? (k.label.length() > 6 ? 13.5f : 15.5f) : (cap.getWidth() < 46.0f && k.label.length() > 3) ? 10.0f : (k.label.length() > 6 ? 11.5f : 13.0f);   // (a narrow key with a word: Tape-244's MUTE)
         text (k.label, cap.reduced (3.0f, 0.0f), size, k.big ? 0.22f : 0.08f);
     }
 }
