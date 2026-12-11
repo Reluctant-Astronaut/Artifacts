@@ -1,0 +1,410 @@
+// Tape-244: the tape machine, running in the audio thread.
+//
+// Four mono tracks on one tape (16-bit, in chunks so a song only takes the room it uses), one transport with
+// varispeed, wow and flutter, recording with the phone's own delay taken out, punch in and out with short fades,
+// undo, and side B. Each track plays through its channel (tape tone, drive, EQ, compressor, pan, fader, plate send),
+// the plate (a Dattorro plate, voiced like the EMT of Duality) comes back on the master, and the master gets
+// a gentle tape saturation.
+
+const CHUNK = 1 << 16;                 // samples in one chunk of tape
+const TRACKS = 4;
+const MAX_SECONDS = 15 * 60;          // a long side
+
+// ------------------------------------------------------------------ the tape itself
+class Track {
+  constructor() { this.chunks = []; this.len = 0; }
+  get(i) {
+    if (i < 0) return 0;
+    const c = this.chunks[i >> 16];
+    return c ? c[i & (CHUNK - 1)] : 0;
+  }
+  set(i, v) {
+    const ci = i >> 16;
+    let c = this.chunks[ci];
+    if (!c) c = this.chunks[ci] = new Int16Array(CHUNK);
+    c[i & (CHUNK - 1)] = v;
+    if (i >= this.len) this.len = i + 1;
+  }
+  load(int16) {
+    this.chunks = []; this.len = int16 ? int16.length : 0;
+    if (!int16) return;
+    for (let o = 0, ci = 0; o < int16.length; o += CHUNK, ++ci) {
+      const c = new Int16Array(CHUNK);
+      c.set(int16.subarray(o, Math.min(o + CHUNK, int16.length)));
+      this.chunks[ci] = c;
+    }
+  }
+  dump() {
+    const out = new Int16Array(this.len);
+    for (let ci = 0; ci * CHUNK < this.len; ++ci) {
+      const c = this.chunks[ci];
+      if (c) out.set(c.subarray(0, Math.min(CHUNK, this.len - ci * CHUNK)), ci * CHUNK);
+    }
+    return out;
+  }
+  // 4-point Hermite read at a fractional position
+  read(p) {
+    const i = Math.floor(p), f = p - i;
+    const y0 = this.get(i - 1), y1 = this.get(i), y2 = this.get(i + 1), y3 = this.get(i + 2);
+    const c1 = 0.5 * (y2 - y0), c2 = y0 - 2.5 * y1 + 2 * y2 - 0.5 * y3, c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+    return (((c3 * f + c2) * f + c1) * f + y1) / 32768;
+  }
+  reverse(a, b) {   // in place, samples a..b-1
+    for (let i = a, j = b - 1; i < j; ++i, --j) { const t = this.get(i); this.set(i, this.get(j)); this.set(j, t); }
+  }
+}
+
+// ------------------------------------------------------------------ small DSP parts
+class Biquad {
+  constructor() { this.b0 = 1; this.b1 = 0; this.b2 = 0; this.a1 = 0; this.a2 = 0; this.z1 = 0; this.z2 = 0; }
+  process(x) { const y = this.b0 * x + this.z1; this.z1 = this.b1 * x - this.a1 * y + this.z2; this.z2 = this.b2 * x - this.a2 * y; return y; }
+  shelf(high, f, dB, q, sr) {
+    const A = Math.pow(10, dB / 40), w = 2 * Math.PI * Math.min(f, sr * 0.45) / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * q), sA = 2 * Math.sqrt(A) * al;
+    const s = high ? -1 : 1, a0 = (A + 1) + s * (A - 1) * cw + sA;
+    this.b0 = A * ((A + 1) - s * (A - 1) * cw + sA) / a0;
+    this.b1 = s * 2 * A * ((A - 1) - s * (A + 1) * cw) / a0;
+    this.b2 = A * ((A + 1) - s * (A - 1) * cw - sA) / a0;
+    this.a1 = -s * 2 * ((A - 1) + s * (A + 1) * cw) / a0;
+    this.a2 = ((A + 1) + s * (A - 1) * cw - sA) / a0;
+  }
+  bell(f, dB, q, sr) {
+    const A = Math.pow(10, dB / 40), w = 2 * Math.PI * Math.min(f, sr * 0.45) / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al / A;
+    this.b0 = (1 + al * A) / a0; this.b1 = -2 * cw / a0; this.b2 = (1 - al * A) / a0; this.a1 = -2 * cw / a0; this.a2 = (1 - al / A) / a0;
+  }
+  highpass(f, sr) {
+    const w = 2 * Math.PI * f / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * 0.707), a0 = 1 + al;
+    this.b0 = (1 + cw) / 2 / a0; this.b1 = -(1 + cw) / a0; this.b2 = this.b0; this.a1 = -2 * cw / a0; this.a2 = (1 - al) / a0;
+  }
+}
+
+// the faders' scale: +6 at the top, 0 at 0.82, -6, -12, -24, then down to nothing
+function faderGain(v) {
+  const pts = [[0, -90], [0.04, -48], [0.28, -24], [0.46, -12], [0.64, -6], [0.82, 0], [1, 6]];
+  if (v <= 0.002) return 0;
+  for (let i = 1; i < pts.length; ++i)
+    if (v <= pts[i][0]) {
+      const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+      return Math.pow(10, (y0 + (y1 - y0) * (v - x0) / (x1 - x0)) / 20);
+    }
+  return Math.pow(10, 6 / 20);
+}
+
+// one track's channel: tape tone, drive, EQ, the one-knob compressor
+class Channel {
+  constructor(sr) {
+    this.sr = sr;
+    this.lo = new Biquad(); this.mid = new Biquad(); this.hi = new Biquad();
+    this.tapeLp = 0; this.dc = 0; this.dcx = 0;
+    this.env = 0; this.p = {}; this.key = '';
+    this.panL = 1; this.panR = 1; this.gain = 1;
+    this.peak = 0;
+  }
+  set(p) {
+    this.p = p;
+    const key = [p.low, p.mid, p.freq, p.high].join();
+    if (key !== this.key) {
+      this.key = key;
+      this.lo.shelf(false, 80, (p.low - 0.5) * 30, 0.8, this.sr);                       // ±15 dB at 80 Hz
+      this.mid.bell(200 * Math.pow(30, p.freq), (p.mid - 0.5) * 30, 0.9, this.sr);      // ±15 dB, 200 Hz to 6 kHz
+      this.hi.shelf(true, 12000, (p.high - 0.5) * 30, 0.6, this.sr);                    // ±15 dB at 12 kHz
+    }
+    const th = p.pan * Math.PI / 2;
+    this.panL = Math.cos(th) * Math.SQRT2; this.panR = Math.sin(th) * Math.SQRT2;
+    this.gain = faderGain(p.fader);
+    const a = p.comp;
+    this.thr = -6 - 28 * a; this.ratio = 1.5 + 4.5 * a;
+    this.makeup = a > 0.001 ? Math.pow(10, (-this.thr * (1 - 1 / this.ratio) * 0.45) / 20) : 1;
+    const g = 1 + 7 * p.drive * p.drive;
+    this.dg = g; this.dmk = 1 + 0.35 * p.drive;
+  }
+  process(x) {
+    // the tape's own tone: the top softened a little
+    this.tapeLp += 0.78 * (x - this.tapeLp); x = this.tapeLp;
+    // drive: saturation, with a touch of even harmonics; level kept
+    const d = this.p.drive;
+    if (d > 0.001) {
+      let y = Math.tanh(this.dg * x) / this.dg;
+      y += 0.12 * d * y * y;
+      // (the even harmonics' DC taken out)
+      const hp = y - this.dcx + 0.9995 * this.dc; this.dcx = y; this.dc = hp;
+      x = hp * this.dmk;
+    }
+    x = this.hi.process(this.mid.process(this.lo.process(x)));
+    // the compressor: peak detector, 5 ms attack, 140 ms release, gain made up
+    if (this.p.comp > 0.001) {
+      const lvl = Math.abs(x);
+      const k = lvl > this.env ? 0.004 : 0.00015;
+      this.env += (lvl - this.env) * (k * 48000 / this.sr);
+      const db = 20 * Math.log10(this.env + 1e-9);
+      const over = db - this.thr;
+      if (over > 0) x *= Math.pow(10, -over * (1 - 1 / this.ratio) / 20);
+      x *= this.makeup;
+    }
+    x *= this.gain;
+    const a = Math.abs(x); if (a > this.peak) this.peak = a;
+    return x;
+  }
+}
+
+// the plate: Dattorro's plate reverb, a little darker, its low end cut (as Duality's EMT)
+class Delay {
+  constructor(n) { this.buf = new Float32Array(n + 4); this.n = n; this.w = 0; }
+  push(x) { this.buf[this.w] = x; this.w = (this.w + 1) % this.buf.length; }
+  tap(d) { let i = this.w - 1 - d; while (i < 0) i += this.buf.length; return this.buf[i]; }
+  tapF(d) { const i = Math.floor(d), f = d - i; return this.tap(i) * (1 - f) + this.tap(i + 1) * f; }
+}
+class Plate {
+  constructor(sr) {
+    const s = sr / 29761, L = (n) => Math.max(1, Math.round(n * s));
+    this.s = s;
+    this.pre = new Delay(L(400));
+    this.inAp = [L(142), L(107), L(379), L(277)].map((n) => new Delay(n));
+    this.inK = [0.75, 0.75, 0.625, 0.625];
+    this.apA = new Delay(L(672) + 40); this.dA1 = new Delay(L(4453)); this.apA2 = new Delay(L(1800)); this.dA2 = new Delay(L(3720));
+    this.apB = new Delay(L(908) + 40); this.dB1 = new Delay(L(4217)); this.apB2 = new Delay(L(2656)); this.dB2 = new Delay(L(3163));
+    this.n = { a: L(672), b: L(908), a2: L(1800), b2: L(2656), dA1: L(4453), dA2: L(3720), dB1: L(4217), dB2: L(3163) };
+    this.t = (n) => L(n);
+    this.bw = 0; this.dampA = 0; this.dampB = 0; this.hp = new Biquad(); this.hp.highpass(160, sr);
+    this.decay = 0.62; this.damp = 0.38; this.phase = 0; this.sr = sr;
+  }
+  allpass(d, n, k, x) { const v = d.tap(n - 1); const u = x + k * v; d.push(u); return v - k * u; }
+  process(x) {
+    x = this.hp.process(x);
+    this.pre.push(x); x = this.pre.tap(this.t(180));   // ~6 ms
+    this.bw += 0.7 * (x - this.bw); x = this.bw;
+    for (let i = 0; i < 4; ++i) x = this.allpass(this.inAp[i], this.inAp[i].n, this.inK[i], x);
+    this.phase += 2 * Math.PI * 0.9 / this.sr; if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
+    const ex = 8 * this.s, mA = this.n.a + ex * (1 + Math.sin(this.phase)), mB = this.n.b + ex * (1 + Math.cos(this.phase));
+    // left half of the tank
+    let a = x + this.dB2.tap(this.n.dB2 - 1) * this.decay;
+    { const v = this.apA.tapF(mA - 1); const u = a - 0.7 * v; this.apA.push(u); a = v + 0.7 * u; }
+    this.dA1.push(a); a = this.dA1.tap(this.n.dA1 - 1);
+    this.dampA += (1 - this.damp) * (a - this.dampA); a = this.dampA * this.decay;
+    a = this.allpass(this.apA2, this.n.a2, 0.5, a); this.dA2.push(a);
+    // right half
+    let b = x + this.dA2.tap(this.n.dA2 - 1) * this.decay;
+    { const v = this.apB.tapF(mB - 1); const u = b - 0.7 * v; this.apB.push(u); b = v + 0.7 * u; }
+    this.dB1.push(b); b = this.dB1.tap(this.n.dB1 - 1);
+    this.dampB += (1 - this.damp) * (b - this.dampB); b = this.dampB * this.decay;
+    b = this.allpass(this.apB2, this.n.b2, 0.5, b); this.dB2.push(b);
+    const t = this.t;
+    const L = this.dB1.tap(t(266)) + this.dB1.tap(t(2974)) - this.apB2.tap(t(1913)) + this.dB2.tap(t(1996)) - this.dA1.tap(t(1990)) - this.apA2.tap(t(187)) - this.dA2.tap(t(1066));
+    const R = this.dA1.tap(t(353)) + this.dA1.tap(t(3627)) - this.apA2.tap(t(1228)) + this.dA2.tap(t(2673)) - this.dB1.tap(t(2111)) - this.apB2.tap(t(335)) - this.dB2.tap(t(121));
+    return [L * 0.6, R * 0.6];
+  }
+}
+
+const defaultTrack = () => ({ gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
+const defaultMaster = () => ({ plate: 0.5, pitch: 0.5, master: 0.82 });
+
+// ------------------------------------------------------------------ the machine
+class TapeMachine extends AudioWorkletProcessor {
+  constructor(options) {
+    super();
+    const o = (options && options.processorOptions) || {};
+    this.sr = sampleRate;
+    this.tracks = Array.from({ length: TRACKS }, () => new Track());
+    this.ch = Array.from({ length: TRACKS }, () => new Channel(this.sr));
+    this.params = Array.from({ length: TRACKS }, defaultTrack);
+    this.master = defaultMaster();
+    this.plate = new Plate(this.sr);
+    this.pos = 0; this.playing = false; this.recording = false; this.wind = 0; this.windTo = -1;
+    this.armed = -1; this.side = 'A'; this.bRegions = [];
+    this.latency = Math.round(0.03 * this.sr);
+    this.recEnv = 0; this.take = null; this.undo = [];
+    this.lastWp = 0; this.lastX = 0;
+    this.wowPh = 0; this.flPh = 0; this.flNoise = 0;
+    this.speed = 0; this.lp = [0, 0];
+    this.inPeak = 0; this.mPeak = [0, 0];
+    this.tick = 0; this.offline = !!o.offline;
+    this.endAt = o.endAt || 0;
+    for (let i = 0; i < TRACKS; ++i) this.ch[i].set(this.params[i]);
+    if (o.song) this.load(o.song);
+    if (o.play) { this.pos = 0; this.playing = true; }
+    this.port.onmessage = (e) => this.onMessage(e.data);
+  }
+
+  load(song) {
+    for (let i = 0; i < TRACKS; ++i) {
+      this.tracks[i].load(song.tracks && song.tracks[i] ? song.tracks[i] : null);
+      if (song.params && song.params[i]) this.params[i] = Object.assign(defaultTrack(), song.params[i]);
+      this.ch[i].set(this.params[i]);
+    }
+    this.master = Object.assign(defaultMaster(), song.master || {});
+    this.side = song.side || 'A'; this.bRegions = song.bRegions || [];
+    this.pos = 0; this.playing = false; this.recording = false; this.wind = 0; this.undo = []; this.take = null;
+  }
+
+  songLength() { let n = 0; for (const t of this.tracks) n = Math.max(n, t.len); return n; }
+
+  onMessage(m) {
+    switch (m.type) {
+      case 'load': this.load(m.song); break;
+      case 'param':
+        if (m.track >= 0) { this.params[m.track][m.name] = m.value; this.ch[m.track].set(this.params[m.track]); }
+        else this.master[m.name] = m.value;
+        break;
+      case 'arm': this.armed = m.track; if (this.recording && this.armed < 0) this.endTake(); break;
+      case 'latency': this.latency = Math.max(0, Math.round(m.seconds * this.sr)); break;
+      case 'play':
+        if (this.recording) this.endTake();      // PLAY while recording: punch out
+        this.wind = 0; this.windTo = -1; this.playing = true; break;
+      case 'stop': if (this.recording) this.endTake(); this.playing = false; this.wind = 0; this.windTo = -1; break;
+      case 'rec':
+        if (this.armed < 0) break;
+        this.wind = 0; this.windTo = -1;
+        if (!this.recording) { this.playing = true; this.startTake(); }   // punch in (or record from a stop)
+        break;
+      case 'rew': if (this.recording) this.endTake(); this.playing = false; this.wind = -1; this.windTo = -1; break;
+      case 'ffw': if (this.recording) this.endTake(); this.playing = false; this.wind = 1; this.windTo = -1; break;
+      case 'rtz': if (this.recording) this.endTake(); this.playing = false; this.wind = -1; this.windTo = 0; break;
+      case 'flip': this.flip(); break;
+      case 'undo': this.doUndo(); break;
+      case 'dump': {
+        const tracks = m.tracks.map((i) => this.tracks[i].dump());
+        this.port.postMessage({ type: 'dump', id: m.id, tracks: tracks, which: m.tracks, side: this.side, bRegions: this.bRegions }, tracks.map((t) => t.buffer));
+        break;
+      }
+    }
+  }
+
+  // ---- takes and undo
+  startTake() {
+    this.recording = true;
+    const t = this.armed;
+    this.take = { type: 'take', track: t, saved: new Map(), prevLen: this.tracks[t].len, start: -1, end: -1 };
+  }
+  endTake() {
+    this.recording = false;
+    const tk = this.take; this.take = null;
+    if (!tk || tk.start < 0) return;
+    if (this.side === 'B') { tk.bRegion = { track: tk.track, start: tk.start, end: tk.end + 1 }; this.bRegions.push(tk.bRegion); }
+    this.undo.push(tk); if (this.undo.length > 12) this.undo.shift();
+    this.port.postMessage({ type: 'changed', tracks: [tk.track] });
+  }
+  writeSample(t, idx, v) {
+    const tr = this.tracks[t], ci = idx >> 16;
+    if (this.take && !this.take.saved.has(ci)) { const c = tr.chunks[ci]; this.take.saved.set(ci, c ? c.slice() : null); }
+    tr.set(idx, v);
+    if (this.take) { if (this.take.start < 0 || idx < this.take.start) this.take.start = idx; if (idx > this.take.end) this.take.end = idx; }
+  }
+  doUndo() {
+    if (this.recording) this.endTake();
+    const e = this.undo.pop();
+    if (!e) return;
+    if (e.type === 'take') {
+      const tr = this.tracks[e.track];
+      for (const [ci, c] of e.saved) { if (c) tr.chunks[ci] = c; else delete tr.chunks[ci]; }
+      tr.len = e.prevLen;
+      if (e.bRegion) this.bRegions = this.bRegions.filter((r) => r !== e.bRegion);
+      this.port.postMessage({ type: 'changed', tracks: [e.track] });
+    } else if (e.type === 'flip') {
+      if (e.to === 'A') {   // back to B: what was reversed plays forwards again
+        for (const r of e.regions) this.tracks[r.track].reverse(r.start, r.end);
+        this.bRegions = e.regions; this.side = 'B';
+        this.port.postMessage({ type: 'changed', tracks: [...new Set(e.regions.map((r) => r.track))] });
+      } else this.side = 'A';
+    }
+  }
+  // the flip: on B everything plays forwards as before; what you record on B is reversed when you turn back to A
+  flip() {
+    if (this.recording) this.endTake();
+    if (this.side === 'A') { this.side = 'B'; this.undo.push({ type: 'flip', to: 'B' }); return; }
+    // merge each track's B regions, then reverse each
+    const merged = [];
+    for (let t = 0; t < TRACKS; ++t) {
+      const rs = this.bRegions.filter((r) => r.track === t).sort((x, y) => x.start - y.start);
+      for (const r of rs) {
+        const last = merged.length && merged[merged.length - 1].track === t ? merged[merged.length - 1] : null;
+        if (last && r.start <= last.end) last.end = Math.max(last.end, r.end); else merged.push({ track: t, start: r.start, end: r.end });
+      }
+    }
+    for (const r of merged) this.tracks[r.track].reverse(r.start, r.end);
+    this.undo.push({ type: 'flip', to: 'A', regions: merged });
+    this.bRegions = []; this.side = 'A';
+    if (merged.length) this.port.postMessage({ type: 'changed', tracks: [...new Set(merged.map((r) => r.track))] });
+  }
+
+  process(inputs, outputs) {
+    const out = outputs[0], L = out[0], R = out[1] || out[0];
+    const inp = inputs[0] && inputs[0][0];
+    const n = L.length, sr = this.sr, maxPos = MAX_SECONDS * sr;
+    const rate = 0.88 + 0.24 * this.master.pitch;
+    const plateRet = this.master.plate * this.master.plate * 1.4;
+    const mGain = faderGain(this.master.master);
+    const inGain = (t) => Math.pow(10, (-18 + 36 * this.params[t].gain) / 20);   // ±18 dB, 0 dB at 12 o'clock
+    const armed = this.armed, ig = armed >= 0 ? inGain(armed) : 1;
+    const sends = this.params.map((p) => p.reverb * p.reverb);   // (post-fader: the channel's output already has its fader)
+    for (let i = 0; i < n; ++i) {
+      // the transport: winding (16x, silent), playing (varispeed, with wow and flutter), or stopped
+      let target = 0;
+      if (this.wind !== 0) target = this.wind * 16;
+      else if (this.playing) {
+        this.wowPh += 2 * Math.PI * 0.55 / sr; this.flPh += 2 * Math.PI * 6.3 / sr;
+        if (this.wowPh > 6.2832) this.wowPh -= 6.2832; if (this.flPh > 6.2832) this.flPh -= 6.2832;
+        this.flNoise += 0.0005 * ((Math.random() - 0.5) - this.flNoise);
+        target = rate * (1 + 0.0011 * Math.sin(this.wowPh) + 0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise);
+      }
+      // the capstan takes a moment to come up to speed and to stop
+      this.speed += (target - this.speed) * (this.wind !== 0 ? 0.0004 : 0.004);
+      if (!this.playing && this.wind === 0 && Math.abs(this.speed) < 1e-4) this.speed = 0;
+
+      let l = 0, r = 0, send = 0;
+      const audible = this.wind === 0 && this.speed > 0.05;
+      if (audible) {
+        for (let t = 0; t < TRACKS; ++t) {
+          let x = this.tracks[t].read(this.pos);
+          if (t === armed && this.recEnv > 0) x *= 1 - this.recEnv;   // the track being recorded is not played back
+          const y = this.ch[t].process(x);
+          l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
+        }
+      } else for (let t = 0; t < TRACKS; ++t) this.ch[t].process(0);
+      // the plate on the master
+      const [pl, pr] = this.plate.process(send);
+      l += pl * plateRet; r += pr * plateRet;
+      // master: a gentle tape saturation, then the master fader
+      l = Math.tanh(l * 0.85) / 0.85 * mGain; r = Math.tanh(r * 0.85) / 0.85 * mGain;
+      L[i] = l; if (R !== L) R[i] = r;
+      const al = Math.abs(l), ar = Math.abs(r);
+      if (al > this.mPeak[0]) this.mPeak[0] = al; if (ar > this.mPeak[1]) this.mPeak[1] = ar;
+
+      // recording: the input to tape, through the gain and a soft tape saturation, the phone's delay taken out
+      const x = inp ? inp[i] * ig : 0;
+      if (armed >= 0) { const a = Math.abs(x); if (a > this.inPeak) this.inPeak = a; }
+      const recTarget = this.recording && audible ? 1 : 0;
+      if (recTarget > 0 && this.recEnv === 0) { this.lastWp = this.pos - this.latency * this.speed - this.speed; this.lastX = 0; }
+      this.recEnv += (recTarget - this.recEnv) * 0.012; if (recTarget === 0 && this.recEnv < 0.001) this.recEnv = 0;
+      if (this.recEnv > 0 && armed >= 0) {
+        const xs = Math.tanh(x * 1.15) / 1.15;
+        const wp = this.pos - this.latency * this.speed;
+        const from = Math.floor(this.lastWp) + 1, to = Math.floor(wp);
+        for (let idx = Math.max(0, from); idx <= to; ++idx) {
+          const f = (idx - this.lastWp) / Math.max(1e-6, wp - this.lastWp);
+          const v = this.lastX + (xs - this.lastX) * f;
+          const old = this.tracks[armed].get(idx) / 32768;
+          const w = old * (1 - this.recEnv) + v * this.recEnv;
+          this.writeSample(armed, idx, Math.max(-32767, Math.min(32767, Math.round(w * 32767))));
+        }
+        if (wp > this.lastWp) { this.lastWp = wp; this.lastX = xs; }
+      }
+
+      this.pos += this.speed;
+      if (this.pos < 0) { this.pos = 0; this.wind = 0; this.speed = 0; this.windTo = -1; }
+      if (this.windTo >= 0 && this.pos <= this.windTo) { this.pos = this.windTo; this.wind = 0; this.speed = 0; this.windTo = -1; }
+      if (this.wind > 0 && this.pos > Math.max(this.songLength(), sr)) { this.wind = 0; }
+      if (this.pos > maxPos) { this.pos = maxPos; if (this.recording) this.endTake(); this.playing = false; this.wind = 0; }
+    }
+    if (this.offline) return true;
+    if (++this.tick % 6 === 0) {   // ~30 times a second
+      this.port.postMessage({
+        type: 'state', pos: this.pos / sr, playing: this.playing, recording: this.recording, wind: this.wind,
+        side: this.side, undo: this.undo.length, length: this.songLength() / sr,
+        inPeak: this.inPeak, peaks: this.ch.map((c) => c.peak), master: this.mPeak.slice(), speed: this.speed,
+      });
+      this.inPeak = 0; this.mPeak = [0, 0]; for (const c of this.ch) c.peak = 0;
+    }
+    return true;
+  }
+}
+
+registerProcessor('tape-machine', TapeMachine);

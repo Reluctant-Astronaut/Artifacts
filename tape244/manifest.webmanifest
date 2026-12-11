@@ -1,0 +1,15 @@
+{
+  "name": "Tape-244",
+  "short_name": "Tape-244",
+  "description": "A four-track cassette recorder by Reluctant Astronaut",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0c0f0d",
+  "theme_color": "#1c2a21",
+  "icons": [
+    { "src": "assets/icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

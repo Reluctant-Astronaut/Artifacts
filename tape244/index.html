@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tape-244">
+<meta name="theme-color" content="#1c2a21">
+<meta name="build" content="acaaf93">
+<title>Tape-244</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icon-180.png">
+<link rel="icon" href="assets/icon-180.png">
+<style>
+  @font-face { font-family: "Old Standard"; src: url("assets/OldStandard-Bold.ttf"); font-weight: bold; }
+  @font-face { font-family: "Old Standard"; src: url("assets/OldStandard-Regular.ttf"); font-weight: normal; }
+  html, body { margin: 0; height: 100%; background: #0c0f0d; overflow: hidden; overscroll-behavior: none;
+               -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  /* the songs drawer: a cream card on the green plate */
+  #songs { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(5, 8, 6, 0.55); }
+  #songs.open { display: flex; }
+  #songs .card { width: min(560px, 86vw); max-height: 84vh; overflow: auto; background: #2f4636; border: 1px solid #0b0f0c; border-radius: 10px;
+                 box-shadow: 0 10px 40px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.06); padding: 14px 18px 16px; color: #e9e1c3;
+                 font-family: "Old Standard", Georgia, serif; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  #songs h2 { margin: 2px 0 10px; font-size: 16px; letter-spacing: 0.22em; text-align: center; font-weight: bold; }
+  #songs .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+  #songs button { font-family: inherit; font-weight: bold; font-size: 13px; letter-spacing: 0.12em; color: #2a2218; background: linear-gradient(#f6efd8, #b3a27b);
+                  border: 1px solid #120d08; border-radius: 6px; padding: 9px 12px; box-shadow: 0 2px 0 rgba(0,0,0,0.5); }
+  #songs button.red { color: #eae1c4; background: linear-gradient(#8f3126, #2a0705); }
+  #songs button:active { transform: translateY(1px); box-shadow: none; }
+  #songs ul { list-style: none; margin: 6px 0; padding: 0; }
+  #songs li { display: flex; justify-content: space-between; align-items: center; padding: 9px 10px; margin: 4px 0; border-radius: 6px;
+              background: rgba(0,0,0,0.18); font-size: 15px; }
+  #songs li.current { background: rgba(255, 176, 80, 0.22); }
+  #songs li small { opacity: 0.7; font-size: 11px; letter-spacing: 0.05em; }
+  #songs .note { font-size: 12px; opacity: 0.8; line-height: 1.4; margin: 6px 2px; }
+</style>
+</head>
+<body>
+<canvas id="panel"></canvas>
+<div id="songs"><div class="card">
+  <h2>SONGS</h2>
+  <ul id="songList"></ul>
+  <div class="row"><button id="newSong">NEW CASSETTE</button></div>
+  <div class="row"><button id="exportStems">STEMS FOR CUBASE</button><button id="exportMix">STEREO MIX</button></div>
+  <div class="row"><button id="timing">TIMING CHECK</button><button id="deleteSong" class="red">DELETE THIS SONG</button><button id="closeSongs" style="margin-left:auto">CLOSE</button></div>
+  <div class="note" id="songsNote"></div>
+</div></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
