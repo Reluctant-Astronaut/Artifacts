@@ -52,17 +52,29 @@ function latencyGuess() {
   if (saved > 0) return saved;
   return (ac.baseLatency || 0.005) + (ac.outputLatency || 0.02) + 0.012;
 }
+// iPhone: Safari only lets sound start inside the touch itself, so the context is made and woken right there,
+// synchronously; the rest (the tape machine, the song, the microphone) follows. The microphone is opened from
+// the start: with the microphone open the phone plays through the speaker or headphones even with the silent
+// switch on, and opening it later (arming a track) does not interrupt the sound.
+function wakeAudio() {
+  if (!ac) {
+    ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    ac.onstatechange = () => { if (ac.state !== 'running') flash = { text: 'TAP TO WAKE THE TAPE', until: performance.now() + 2500 }; };
+  }
+  if (ac.state !== 'running') ac.resume().catch(() => {});
+  return startAudio();
+}
 async function startAudio() {
   if (starting) return starting;
+  if (!ac) return wakeAudio();
   starting = (async () => {
-    ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
     await ac.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
     node = new AudioWorkletNode(ac, 'tape-machine', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
     node.connect(ac.destination);
     node.port.onmessage = (e) => onEngine(e.data);
     await loadIntoEngine(song);
     node.port.postMessage({ type: 'latency', seconds: latencyGuess() });
-    if (ac.state !== 'running') await ac.resume();
+    openMic(true);   // the microphone from the first touch: no interruption later, when a track is armed
   })();
   return starting;
 }
@@ -93,15 +105,22 @@ async function loadIntoEngine(s) {
   node.port.postMessage({ type: 'arm', track: armed });
 }
 const send = (m) => { if (node) node.port.postMessage(m); };
-async function openMic() {
+let micPending = null, micError = '';
+async function openMic(quiet) {
   if (micSource) return true;
-  try {
-    if (navigator.audioSession) navigator.audioSession.type = 'play-and-record';
-    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
-    micSource = ac.createMediaStreamSource(mic);
-    micSource.connect(node);
-    return true;
-  } catch (e) { alert('Tape-244 needs the microphone to record. Allow it in Settings → Safari → Microphone.'); return false; }
+  if (!micPending) micPending = (async () => {
+    try {
+      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      micSource = ac.createMediaStreamSource(mic);
+      micSource.connect(node);
+      micError = '';
+      if (ac.state !== 'running') ac.resume().catch(() => {});
+      return true;
+    } catch (e) { micError = e.name || String(e); return false; } finally { micPending = null; }
+  })();
+  const ok = await micPending;
+  if (!ok && !quiet) alert('Tape-244 needs the microphone to record. Allow it for this app (Settings → Apps → Safari → Microphone), then try again.');
+  return ok;
 }
 function setParam(track, name, value) {
   if (track >= 0) song.params[track][name] = value; else song.master[name] = value;
@@ -150,7 +169,7 @@ function keyLit(id) {
 }
 
 async function pressKey(id) {
-  await startAudio();
+  await wakeAudio();
   if (id.startsWith('rec') && id.length === 4) {            // arm a track (one at a time: one microphone)
     const t = +id[3];
     if (armed === t) { armed = -1; send({ type: 'arm', track: -1 }); return; }
@@ -327,7 +346,7 @@ canvas.addEventListener('pointerdown', async (e) => {
   e.preventDefault();
   if (!layout) return;
   const pt = toPlate(e), Pg = P();
-  startAudio();
+  wakeAudio();
   for (const k of Pg.keys) if (inRect(pt, k.r, 4)) {
     pointerKey = k.id; setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160);
     pressKey(k.id); return;
@@ -385,7 +404,8 @@ async function openSongs() {
     li.onclick = () => switchSong(s);
     ul.appendChild(li);
   }
-  document.getElementById('songsNote').textContent = 'Stems: the four tracks as recorded, all from the start, ready to drop into Cubase. Stereo mix: the song as you hear it.';
+  const status = ac ? `Sound: ${ac.state}, ${ac.sampleRate} Hz · microphone: ${micSource ? 'on' : micError ? 'refused (' + micError + ')' : 'off'} · delay taken out: ${Math.round(latencyGuess() * 1000)} ms · build ${BUILD}` : `Sound: not started · build ${BUILD}`;
+  document.getElementById('songsNote').innerHTML = 'Stems: the four tracks as recorded, all from the start, ready to drop into Cubase. Stereo mix: the song as you hear it.<br><br>' + status;
   songsEl.classList.add('open');
 }
 async function switchSong(s) {
@@ -492,7 +512,7 @@ async function timingCheck() {
 }
 
 // (for the tests)
-window.__t244 = { get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
+window.__t244 = { get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
 
 // ------------------------------------------------------------------ start
 (async () => {

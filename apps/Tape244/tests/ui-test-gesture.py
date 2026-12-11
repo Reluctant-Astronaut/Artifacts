@@ -1,0 +1,46 @@
+# Opens Tape-244 in Chrome at iPhone 15 size, takes pictures of both pages, and plays and records a little.
+import asyncio, sys, subprocess, time, os
+from playwright.async_api import async_playwright
+web, out = sys.argv[1], sys.argv[2]
+srv = subprocess.Popen([sys.executable, '-m', 'http.server', '8765', '-d', web], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+time.sleep(1)
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'])
+        ctx = await b.new_context(viewport={'width': 852, 'height': 393}, device_scale_factor=3, has_touch=True)
+        await ctx.grant_permissions(['microphone'])
+        pg = await ctx.new_page()
+        logs = []
+        pg.on('console', lambda m: logs.append(m.type + ': ' + m.text))
+        pg.on('pageerror', lambda e: logs.append('ERROR: ' + str(e)))
+        pg.on('dialog', lambda d: asyncio.ensure_future(d.accept('Sketch 07 - Tolia') if d.type == 'prompt' else d.accept()))
+        await pg.goto('http://localhost:8765/index.html')
+        await pg.wait_for_timeout(2500)
+        print('before touch', await pg.evaluate('__t244.audio'))
+        await pg.mouse.click(400, 380); await pg.wait_for_timeout(800)
+        print('after one touch', await pg.evaluate('__t244.audio'))
+        P = lambda x, y: (x + 8, y + 8)
+        async def tap(x, y): await pg.mouse.click(*P(x, y))
+        # name the song (single tap on the cassette), arm track 3, record two seconds, play
+        await tap(570, 130); await pg.wait_for_timeout(900)
+        await tap(272 + 17, 250 + 32); await pg.wait_for_timeout(600)   # REC on track 3
+        await tap(488 + 4 * 52 + 20, 230)                                   # transport REC
+        await pg.wait_for_timeout(2200)
+        await pg.screenshot(path=os.path.join(out, 'ui-recording.png'))
+        await tap(488 + 2 * 52 + 20, 230); await pg.wait_for_timeout(700)   # STOP
+        st = await pg.evaluate('JSON.stringify({len: __t244.tape.length, side: __t244.tape.side, undo: __t244.tape.undo})'); print('after take', st)
+        # drag track 1's gain knob up, the master fader down
+        await pg.mouse.move(*P(108, 122)); await pg.mouse.down(); await pg.mouse.move(*P(108, 82), steps=6); await pg.mouse.up()
+        await pg.wait_for_timeout(300)
+        print('gain1', await pg.evaluate('__t244.song.params[0].gain'))
+        # page 2 for track 3
+        await tap(280 + 36, 166 + 13); await pg.wait_for_timeout(700)
+        await pg.screenshot(path=os.path.join(out, 'ui-p2.png'))
+        await tap(262 + 37, 18 + 16); await pg.wait_for_timeout(500)
+        # flip the cassette (double tap)
+        await tap(570, 130); await pg.wait_for_timeout(120); await tap(570, 130); await pg.wait_for_timeout(1200)
+        await pg.screenshot(path=os.path.join(out, 'ui-sideB.png'))
+        print('\n'.join(logs[-30:]))
+        await b.close()
+asyncio.run(main())
+srv.terminate()
