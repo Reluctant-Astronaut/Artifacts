@@ -100,7 +100,7 @@ static void paintTape (Graphics& g, Point<float> c, float w, const String& name,
     for (int i = 6; i >= 0; --i) p.lineTo (b.getX() + (r.nextFloat() - 0.5f) * 2.2f, b.getY() + b.getHeight() * (float) i / 6.0f);
     p.closeSubPath();
     g.setColour (Colours::black.withAlpha (0.25f)); g.fillPath (p, AffineTransform::translation (0.6f, 1.2f));
-    g.setGradientFill (ColourGradient (Colour (0xfff3ecd8), b.getX(), b.getY(), Colour (0xffdfd4b4), b.getRight(), b.getBottom(), false));
+    g.setGradientFill (ColourGradient (Colour (0xffefe1b6), b.getX(), b.getY(), Colour (0xffd8c48e), b.getRight(), b.getBottom(), false));
     g.fillPath (p);
     for (int i = 0; i < 40; ++i)   // the crepe of the paper
     {
@@ -319,11 +319,11 @@ static Page page1()
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
-    P.cassette = { rx + 9.5f, 46.0f, 231.0f, 150.0f };   // (a true C-60 shape, up past the groove)
+    P.cassette = { rx + 9.5f, 36.0f, 231.0f, 150.0f };   // (a true C-60 shape, up past the groove)
     P.counter = { 679.0f, 276.0f, 56.0f, 26.0f };
     P.extra = [=] (Graphics& g)
     {
-        paintCassette (g, { rx + 9.5f, 46.0f, 231.0f, 150.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
+        paintCassette (g, { rx + 9.5f, 36.0f, 231.0f, 150.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
         paintCounter (g, { 679.0f, 276.0f, 56.0f, 26.0f }, "042");
     };
     L.keys.push_back (mk ("rtz", { 676.0f, 314.0f, 62.0f, 30.0f }, "RTZ", "", false, true));
