@@ -320,7 +320,7 @@ function drawCassette(C) {
   // the song, in pen on the label's line
   if (song.name) {
     ctx.save(); ctx.translate(C.lab[0] + 7, C.ly - 1); ctx.rotate(-0.025);
-    ctx.fillStyle = '#1d2c58'; ctx.font = '10px "Noteworthy", "Marker Felt", "Comic Sans MS", cursive'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#1d2c58'; ctx.font = '12px "Noteworthy", "Marker Felt", "Comic Sans MS", cursive'; ctx.textBaseline = 'bottom';
     ctx.fillText(song.name, 0, 0, C.lab[2] - 14); ctx.restore();
   }
   // the glass
