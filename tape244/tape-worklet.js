@@ -89,12 +89,12 @@ function faderGain(v) {
   return Math.pow(10, 6 / 20);
 }
 
-// one track's channel: tape tone, drive, EQ, the one-knob compressor
+// one track's channel: tape tone, EQ, then the output stage: drive and the one-knob compressor
 class Channel {
   constructor(sr) {
     this.sr = sr;
     this.lo = new Biquad(); this.mid = new Biquad(); this.hi = new Biquad();
-    this.tapeLp = 0; this.dc = 0; this.dcx = 0;
+    this.tapeLp = 0; this.dc = 0; this.dcx = 0; this.dlp = 0; this.ein = 0; this.eout = 0; this.lv = 1; this.tb = 0; this.dlpK = 1; this.lvK = 0.0001;
     this.env = 0; this.p = {}; this.key = '';
     this.panL = 1; this.panR = 1; this.gain = 1;
     this.peak = 0;
@@ -114,22 +114,27 @@ class Channel {
     const a = p.comp;
     this.thr = -6 - 28 * a; this.ratio = 1.5 + 4.5 * a;
     this.makeup = a > 0.001 ? Math.pow(10, (-this.thr * (1 - 1 / this.ratio) * 0.45) / 20) : 1;
-    const g = 1 + 7 * p.drive * p.drive;
-    this.dg = g; this.dmk = 1 + 0.35 * p.drive;
+    this.tb = Math.tanh(0.18 * p.drive);
+    this.dlpK = 1 - Math.exp(-2 * Math.PI * (20000 - 11000 * p.drive) / this.sr);   // darker as it is pushed
+    this.lvK = 1 - Math.exp(-1 / (0.25 * this.sr));
   }
   process(x) {
     // the tape's own tone: the top softened a little
     this.tapeLp += 0.78 * (x - this.tapeLp); x = this.tapeLp;
-    // drive: saturation, with a touch of even harmonics; level kept
+    x = this.hi.process(this.mid.process(this.lo.process(x)));
+    // drive: the signal pushed up to 30 dB into a tape-like saturation (a little lopsided, so even harmonics too,
+    // and darker as it is pushed), then brought back to the loudness it came in with: Drive changes the colour, not the level
     const d = this.p.drive;
     if (d > 0.001) {
-      let y = Math.tanh(this.dg * x) / this.dg;
-      y += 0.12 * d * y * y;
-      // (the even harmonics' DC taken out)
-      const hp = y - this.dcx + 0.9995 * this.dc; this.dcx = y; this.dc = hp;
-      x = hp * this.dmk;
+      const k = Math.pow(10, 30 * d / 20), bias = 0.18 * d;
+      let y = Math.tanh(k * x + bias) - this.tb;
+      const hp = y - this.dcx + 0.9995 * this.dc; this.dcx = y; this.dc = hp; y = hp;   // (the bias's DC out)
+      this.dlp += this.dlpK * (y - this.dlp); y = this.dlp;
+      this.ein += this.lvK * (x * x - this.ein); this.eout += this.lvK * (y * y - this.eout);
+      const want = Math.min(1, Math.sqrt((this.ein + 1e-10) / (this.eout + 1e-10)));
+      this.lv += 0.0005 * (want - this.lv);
+      x = y * this.lv;
     }
-    x = this.hi.process(this.mid.process(this.lo.process(x)));
     // the compressor: peak detector, 5 ms attack, 140 ms release, gain made up
     if (this.p.comp > 0.001) {
       const lvl = Math.abs(x);
@@ -332,7 +337,7 @@ class TapeMachine extends AudioWorkletProcessor {
     const rate = 0.88 + 0.24 * this.master.pitch;
     const plateRet = this.master.plate * this.master.plate * 1.4;
     const mGain = faderGain(this.master.master);
-    const inGain = (t) => Math.pow(10, (-18 + 36 * this.params[t].gain) / 20);   // ±18 dB, 0 dB at 12 o'clock
+    const inGain = (t) => Math.pow(10, (-12 + 48 * this.params[t].gain) / 20);   // -12 to +36 dB; 12 o'clock +12 dB, a good level for the phone's own microphone
     const armed = this.armed, ig = armed >= 0 ? inGain(armed) : 1;
     const sends = this.params.map((p) => p.reverb * p.reverb);   // (post-fader: the channel's output already has its fader)
     for (let i = 0; i < n; ++i) {
