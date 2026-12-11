@@ -30,10 +30,10 @@ std::vector<MicPosition> positionsFor (Kind k)
         { "3  15 cm right", "15 cm to the right of position 1, same height as position 1." + aim, 1.0 },
         { "4  15 cm forward", "15 cm towards the speakers from position 1, same height as position 1." + aim, 1.0 },
         { "5  15 cm back", "15 cm away from the speakers from position 1, same height as position 1." + aim, 1.0 },
-        { "6  10 cm up", "10 cm above position 1." + aim, 1.0 },
-        { "7  10 cm down", "10 cm below position 1." + aim, 1.0 },
-        { "8  15 cm left, 15 cm back", "15 cm left and 15 cm back from position 1 - back at the height of position 1 (not 10 cm down)." + aim, 1.0 },
-        { "9  15 cm right, 15 cm back", "15 cm right and 15 cm back from position 1 - back at the height of position 1." + aim, 1.0 },
+        { "6  15 cm left, 15 cm back", "15 cm left and 15 cm back from position 1 - same height as position 1." + aim, 1.0 },
+        { "7  15 cm right, 15 cm back", "15 cm right and 15 cm back from position 1 - same height as position 1." + aim, 1.0 },
+        { "8  10 cm up", "Back to position 1, then raise the mic 10 cm (the only height changes are these last two)." + aim, 1.0 },
+        { "9  10 cm down", "Position 1, lowered 10 cm (20 cm below position 8)." + aim, 1.0 },
     };
 }
 
