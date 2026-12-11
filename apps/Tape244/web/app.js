@@ -8,7 +8,7 @@ let layout, img = {};
 let scale = 1, ox = 0, oy = 0, dpr = 1;
 
 // ------------------------------------------------------------------ the song (what is saved)
-const defaultTrack = () => ({ gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
+const defaultTrack = () => ({ echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
 const newSong = () => ({ id: 's' + Date.now().toString(36), name: '', side: 'A', bRegions: [], names: ['', '', '', ''],
   params: [0, 1, 2, 3].map(defaultTrack), master: { plate: 0.5, pitch: 0.5, master: 0.82 }, created: Date.now(), modified: Date.now(), length: 0 });
 let song = newSong();
@@ -341,7 +341,7 @@ function draw(now) {
 // ------------------------------------------------------------------ touch
 // a double tap puts a knob or fader back where it started: faders and Gain at 0 dB, EQ and Pan in the middle,
 // Drive, Comp and Reverb off, Pitch at normal speed
-const home = { gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
+const home = { echo: 0, time: 0.4, gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
 let lastTap = { key: '', t: 0 };
 function doubleTapped(key) {
   const now = performance.now(), hit = lastTap.key === key && now - lastTap.t < 320;
@@ -423,7 +423,7 @@ async function openSongs() {
 }
 async function switchSong(s) {
   send({ type: 'stop' });
-  song = s; armed = -1; localStorage.setItem('tape244.song', s.id);
+  song = s; song.params = song.params.map((p) => Object.assign(defaultTrack(), p)); armed = -1; localStorage.setItem('tape244.song', s.id);
   if (node) await loadIntoEngine(song);
   songsEl.classList.remove('open');
 }
@@ -537,6 +537,7 @@ window.__t244 = { get audio() { return ac ? ac.state : 'none'; }, get song() { r
   const songs = await allSongs();
   const s = songs.find((x) => x.id === id) || songs.sort((a, b) => b.modified - a.modified)[0];
   if (s) song = Object.assign(newSong(), s); else await saveMeta();
+  song.params = song.params.map((p) => Object.assign(defaultTrack(), p));
   localStorage.setItem('tape244.song', song.id);
   // keep the screen awake while the machine is open
   const wake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };

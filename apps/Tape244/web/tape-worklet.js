@@ -98,6 +98,7 @@ class Channel {
     this.env = 0; this.p = {}; this.key = '';
     this.panL = 1; this.panR = 1; this.gain = 1;
     this.peak = 0;
+    this.eb = new Float32Array(Math.ceil(sr * 1.0) + 8); this.ew = 0; this.et = sr * 0.3; this.elp = 0; this.ehp = 0; this.ehx = 0;
   }
   set(p) {
     this.p = p;
@@ -111,9 +112,14 @@ class Channel {
     const th = p.pan * Math.PI / 2;
     this.panL = Math.cos(th) * Math.SQRT2; this.panR = Math.sin(th) * Math.SQRT2;
     this.gain = faderGain(p.fader);
+    // the one knob: from a gentle 2:1 to a 20:1 squash, faster as it is turned, the level made up
     const a = p.comp;
-    this.thr = -6 - 28 * a; this.ratio = 1.5 + 4.5 * a;
-    this.makeup = a > 0.001 ? Math.pow(10, (-this.thr * (1 - 1 / this.ratio) * 0.45) / 20) : 1;
+    this.thr = -8 - 34 * a; this.ratio = 2 + 18 * a * a;
+    this.att = 1 - Math.exp(-1 / ((0.006 - 0.005 * a) * this.sr)); this.rel = 1 - Math.exp(-1 / ((0.16 - 0.09 * a) * this.sr));
+    this.makeup = a > 0.001 ? Math.pow(10, (-this.thr * (1 - 1 / this.ratio) * 0.68) / 20) : 1;
+    // the echo: a tape echo, 60 to 900 ms, its repeats darker and softer each time
+    this.echoTime = 0.06 * Math.pow(15, p.time) * this.sr;
+    this.echoLevel = p.echo * p.echo * 1.1; this.echoFb = 0.2 + 0.35 * p.echo;
     this.tb = Math.tanh(0.18 * p.drive);
     this.dlpK = 1 - Math.exp(-2 * Math.PI * (20000 - 11000 * p.drive) / this.sr);   // darker as it is pushed
     this.lvK = 1 - Math.exp(-1 / (0.25 * this.sr));
@@ -138,16 +144,32 @@ class Channel {
     // the compressor: peak detector, 5 ms attack, 140 ms release, gain made up
     if (this.p.comp > 0.001) {
       const lvl = Math.abs(x);
-      const k = lvl > this.env ? 0.004 : 0.00015;
-      this.env += (lvl - this.env) * (k * 48000 / this.sr);
+      this.env += (lvl - this.env) * (lvl > this.env ? this.att : this.rel);
       const db = 20 * Math.log10(this.env + 1e-9);
       const over = db - this.thr;
-      if (over > 0) x *= Math.pow(10, -over * (1 - 1 / this.ratio) / 20);
+      const knee = 6;   // (a soft knee)
+      const red = over <= -knee / 2 ? 0 : over >= knee / 2 ? over * (1 - 1 / this.ratio) : (1 - 1 / this.ratio) * (over + knee / 2) * (over + knee / 2) / (2 * knee);
+      if (red > 0) x *= Math.pow(10, -red / 20);
       x *= this.makeup;
     }
     x *= this.gain;
     const a = Math.abs(x); if (a > this.peak) this.peak = a;
     return x;
+  }
+  // the echo, fed from the channel's output; returns the repeats
+  echo(x) {
+    if (this.echoLevel < 1e-5 && this.eIdle) return 0;
+    this.et += (this.echoTime - this.et) * 0.0004;   // (a time change glides, as on a tape echo)
+    const n = this.eb.length;
+    let rp = this.ew - this.et; while (rp < 0) rp += n;
+    const i = Math.floor(rp), f = rp - i, out = this.eb[i % n] * (1 - f) + this.eb[(i + 1) % n] * f;
+    // the loop: darker and thinner each pass, a little saturated
+    this.elp += 0.35 * (out - this.elp);
+    const hp = this.elp - this.ehx + 0.995 * this.ehp; this.ehx = this.elp; this.ehp = hp;
+    this.eb[this.ew] = Math.tanh(x * this.echoLevel + hp * this.echoFb);
+    this.ew = (this.ew + 1) % n;
+    this.eIdle = this.echoLevel < 1e-5 && Math.abs(out) < 1e-6;
+    return out;
   }
 }
 
@@ -199,7 +221,7 @@ class Plate {
   }
 }
 
-const defaultTrack = () => ({ gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
+const defaultTrack = () => ({ echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
 const defaultMaster = () => ({ plate: 0.5, pitch: 0.5, master: 0.82 });
 
 // ------------------------------------------------------------------ the machine
@@ -360,10 +382,10 @@ class TapeMachine extends AudioWorkletProcessor {
         for (let t = 0; t < TRACKS; ++t) {
           let x = this.tracks[t].read(this.pos);
           if (t === armed && this.recEnv > 0) x *= 1 - this.recEnv;   // the track being recorded is not played back
-          const y = this.ch[t].process(x);
+          const y0 = this.ch[t].process(x), y = y0 + this.ch[t].echo(y0);
           l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
         }
-      } else for (let t = 0; t < TRACKS; ++t) this.ch[t].process(0);
+      } else for (let t = 0; t < TRACKS; ++t) { const y = this.ch[t].echo(this.ch[t].process(0)); l += y * this.ch[t].panL; r += y * this.ch[t].panR; }
       // the plate on the master
       const [pl, pr] = this.plate.process(send);
       l += pl * plateRet; r += pr * plateRet;
