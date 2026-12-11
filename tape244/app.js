@@ -248,13 +248,17 @@ function drawFader(f) {
   ctx.drawImage(cap, f.x + a[0], y + a[1], a[2], a[3]);
 }
 function drawMeter(x, y0, h, level) {
-  const segs = 12, db = 20 * Math.log10(level + 1e-9);
+  const segs = 10, db = 20 * Math.log10(level + 1e-9);
   const lit = Math.round(segs * Math.max(0, Math.min(1, (db + 36) / 39)));   // -36..+3 dB
   for (let k = 0; k < segs; ++k) {
     const y = y0 + h - (k + 1) * (h / segs);
     ctx.fillStyle = k >= segs - 2 ? (k < lit ? '#ff5a3a' : 'rgba(255,90,58,0.16)') : k >= segs - 5 ? (k < lit ? '#ffb648' : 'rgba(255,182,72,0.14)') : (k < lit ? '#f2d98c' : 'rgba(242,217,140,0.12)');
-    ctx.fillRect(x - 1.5, y + 0.8, 3, h / segs - 1.8);
+    ctx.fillRect(x - 1.25, y + 0.8, 2.5, h / segs - 1.8);
   }
+}
+function meterBeside(f, level, dx) {   // clear of the cap, and only the lower two thirds of the travel
+  const top = f.y + layout.thumb, len = f.h - 2 * layout.thumb, h = len * 0.66;
+  drawMeter(f.x + dx, top + len - h, h, level);
 }
 function drawKey(p, k) {
   const pressed = pointerKey === k.id;
@@ -348,13 +352,13 @@ function draw(now) {
   for (const k of Pg.keys) drawKey(p, k);
   if (page === 1) {
     Pg.tapes.forEach((t, i) => drawTape(p, i, t, song.names[i]));
-    Pg.faders.forEach((f, i) => { if (f.id !== 'master') drawMeter(f.x + 16, f.y + layout.thumb, f.h - 2 * layout.thumb, meters[i]); });
+    Pg.faders.forEach((f, i) => { if (f.id !== 'master') meterBeside(f, meters[i], 24); });
     const m = Pg.faders.find((f) => f.id === 'master');
-    drawMeter(m.x + 14, m.y + layout.thumb, m.h - 2 * layout.thumb, meters[4]); drawMeter(m.x + 19, m.y + layout.thumb, m.h - 2 * layout.thumb, meters[5]);
+    meterBeside(m, meters[4], 23); meterBeside(m, meters[5], 28);
     drawCassette(Pg.cassette);
   } else {
     drawTape(p, 0, Pg.tapes[0], song.names[current] || `Track ${current + 1}`, 13);
-    const f = Pg.faders[0]; drawMeter(f.x + 16, f.y + layout.thumb, f.h - 2 * layout.thumb, meters[current]);
+    meterBeside(Pg.faders[0], meters[current], 24);
   }
   if (Pg.counter) drawCounter(p, Pg);
   ctx.restore();
