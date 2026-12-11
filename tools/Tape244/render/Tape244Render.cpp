@@ -120,7 +120,9 @@ static void paintTape (Graphics& g, Point<float> c, float w, const String& name,
 // with five screws, a yellowed label with 70s stripes and the song in pen, the reels through the label's window,
 // and below, the head opening with the brown tape running across it
 struct CassetteGeom { Rectangle<float> sh, lab, rw; float ly, bh, hub; Point<float> hubs[2]; };
-static CassetteGeom cassetteGeom (Rectangle<float> win)
+// the cassette is drawn at one size (a window 112 high) and scaled to its place, so it keeps its proportions at any size
+static constexpr float cassetteRefH = 112.0f;
+static CassetteGeom cassetteGeomRef (Rectangle<float> win)
 {
     CassetteGeom c;
     c.sh = win.reduced (7.0f, 6.0f);
@@ -131,6 +133,17 @@ static CassetteGeom cassetteGeom (Rectangle<float> win)
     c.hubs[0] = { c.rw.getX() + c.rw.getWidth() * 0.22f, c.rw.getCentreY() };
     c.hubs[1] = { c.rw.getRight() - c.rw.getWidth() * 0.22f, c.rw.getCentreY() };
     c.hub = c.rw.getHeight() * 0.36f;
+    return c;
+}
+static CassetteGeom cassetteGeom (Rectangle<float> win)   // (where things are on the plate)
+{
+    const float k = win.getHeight() / cassetteRefH;
+    auto c = cassetteGeomRef ({ 0.0f, 0.0f, win.getWidth() / k, cassetteRefH });
+    const auto T = AffineTransform::scale (k).translated (win.getX(), win.getY());
+    auto R = [&] (Rectangle<float> r) { return r.transformedBy (T); };
+    c.sh = R (c.sh); c.lab = R (c.lab); c.rw = R (c.rw);
+    c.ly = win.getY() + c.ly * k; c.bh *= k; c.hub *= k;
+    for (auto& h : c.hubs) h = h.transformedBy (T);
     return c;
 }
 // the reel's hub alone (white, six teeth), centred on (0, 0), turned by angle
@@ -146,10 +159,14 @@ static void paintHub (Graphics& g, Point<float> c, float hub, float angle)
     }
 }
 // parts: 1 the still cassette (frame, shell, label, the window behind the reels), 2 what moves (tape packs, hubs, the song, the glass)
-static void paintCassette (Graphics& g, Rectangle<float> win, const String& title, bool sideB, float leftFill, float rightFill, int parts = 3)
+static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const String& title, bool sideB, float leftFill, float rightFill, int parts = 3)
 {
     Random r (77);
-    const auto geo = cassetteGeom (win);
+    const float k = winOnPlate.getHeight() / cassetteRefH;
+    Graphics::ScopedSaveState scaled (g);
+    g.addTransform (AffineTransform::scale (k).translated (winOnPlate.getX(), winOnPlate.getY()));
+    const Rectangle<float> win (0.0f, 0.0f, winOnPlate.getWidth() / k, cassetteRefH);
+    const auto geo = cassetteGeomRef (win);
     if (parts & 1) {
     Repair::plaque (g, win.expanded (7.0f), "", 41);
     g.setColour (Colour (0xff0b0b0a)); g.fillRoundedRectangle (win, 3.0f);
@@ -284,7 +301,7 @@ static Page page1()
     L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f;
-    L.maker = { 600.0f, 22.0f, 180.0f, 30.0f };
+    L.maker = { 328.0f, 22.0f, 180.0f, 30.0f };   // (centred on the plate)
     // four tracks
     const char* names[] = { "Gtr 1", "Gtr 2", "Vox", "" };
     const float gains[] = { 0.55f, 0.5f, 0.62f, 0.5f }, pans[] = { 0.3f, 0.7f, 0.5f, 0.5f }, fad[] = { 0.74f, 0.7f, 0.8f, 0.72f };
@@ -302,10 +319,11 @@ static Page page1()
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
-    P.cassette = { rx + 39.5f, 84.0f, 171.0f, 112.0f }; P.counter = { 679.0f, 276.0f, 56.0f, 26.0f };
+    P.cassette = { rx + 9.5f, 46.0f, 231.0f, 150.0f };   // (a true C-60 shape, up past the groove)
+    P.counter = { 679.0f, 276.0f, 56.0f, 26.0f };
     P.extra = [=] (Graphics& g)
     {
-        paintCassette (g, { rx + 39.5f, 84.0f, 171.0f, 112.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
+        paintCassette (g, { rx + 9.5f, 46.0f, 231.0f, 150.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
         paintCounter (g, { 679.0f, 276.0f, 56.0f, 26.0f }, "042");
     };
     L.keys.push_back (mk ("rtz", { 676.0f, 314.0f, 62.0f, 30.0f }, "RTZ", "", false, true));
