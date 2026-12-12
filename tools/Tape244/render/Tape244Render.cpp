@@ -220,6 +220,13 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
         g.setColour (stripes[i].withAlpha (0.92f));
         g.fillRect (lab.getX(), lab.getY() + 3.0f + (float) i * 3.2f, lab.getWidth(), 2.4f);
     }
+    {   // the maker's name, printed on the stripes in a cream box
+        const auto nb = Rectangle<float> (122.0f, 9.0f).withCentre ({ lab.getCentreX(), lab.getY() + 7.8f });
+        g.setColour (Colour (0xfff0e4c2)); g.fillRect (nb);
+        g.setColour (Colour (0xff3a2a1a));
+        g.setFont (KintsugiFonts::serif (5.6f, true).withExtraKerningFactor (0.16f));
+        g.drawText ("RELUCTANT ASTRONAUT", nb.translated (0.0f, 0.3f), Justification::centred);
+    }
     g.setColour (Colour (0xff3a2a1a));
     g.setFont (KintsugiFonts::serif (7.5f, true).withExtraKerningFactor (0.1f));
     g.drawText ("C-60", Rectangle<float> (lab.getRight() - 30.0f, lab.getY() + 13.0f, 26.0f, 9.0f), Justification::centredRight);
@@ -301,7 +308,7 @@ static Page page1()
     L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f;
-    L.maker = { 328.0f, 22.0f, 180.0f, 30.0f };   // (centred on the plate)
+    L.maker = {};   // (the maker's name is on the cassette now)
     // four tracks
     const char* names[] = { "Gtr 1", "Gtr 2", "Vox", "" };
     const float gains[] = { 0.55f, 0.5f, 0.62f, 0.5f }, pans[] = { 0.3f, 0.7f, 0.5f, 0.5f }, fad[] = { 0.74f, 0.7f, 0.8f, 0.72f };
