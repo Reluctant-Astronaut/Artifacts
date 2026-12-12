@@ -71,6 +71,10 @@ class Biquad {
     const A = Math.pow(10, dB / 40), w = 2 * Math.PI * Math.min(f, sr * 0.45) / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al / A;
     this.b0 = (1 + al * A) / a0; this.b1 = -2 * cw / a0; this.b2 = (1 - al * A) / a0; this.a1 = -2 * cw / a0; this.a2 = (1 - al / A) / a0;
   }
+  lowpass(f, q, sr) {
+    const w = 2 * Math.PI * f / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * q), a0 = 1 + al;
+    this.b0 = (1 - cw) / 2 / a0; this.b1 = (1 - cw) / a0; this.b2 = this.b0; this.a1 = -2 * cw / a0; this.a2 = (1 - al) / a0;
+  }
   highpass(f, sr) {
     const w = 2 * Math.PI * f / sr, cw = Math.cos(w), al = Math.sin(w) / (2 * 0.707), a0 = 1 + al;
     this.b0 = (1 + cw) / 2 / a0; this.b1 = -(1 + cw) / a0; this.b2 = this.b0; this.a1 = -2 * cw / a0; this.a2 = (1 - al) / a0;
@@ -94,6 +98,7 @@ class Channel {
   constructor(sr) {
     this.sr = sr;
     this.lo = new Biquad(); this.mid = new Biquad(); this.hi = new Biquad();
+    this.tapeA = new Biquad(); this.tapeA.lowpass(9500, 0.6, sr); this.tapeB = new Biquad(); this.tapeB.bell(90, 1.5, 0.9, sr);
     this.tapeLp = 0; this.dc = 0; this.dcx = 0; this.dlp = 0; this.ein = 0; this.eout = 0; this.lv = 1; this.tb = 0; this.dlpK = 1; this.lvK = 0.0001;
     this.env = 0; this.p = {}; this.key = '';
     this.panL = 1; this.panR = 1; this.gain = 1; this.g = 1;
@@ -105,9 +110,10 @@ class Channel {
     const key = [p.low, p.mid, p.freq, p.high].join();
     if (key !== this.key) {
       this.key = key;
-      this.lo.shelf(false, 80, (p.low - 0.5) * 30, 0.8, this.sr);                       // ±15 dB at 80 Hz
-      this.mid.bell(200 * Math.pow(30, p.freq), (p.mid - 0.5) * 30, 0.9, this.sr);      // ±15 dB, 200 Hz to 6 kHz
-      this.hi.shelf(true, 12000, (p.high - 0.5) * 30, 0.6, this.sr);                    // ±15 dB at 12 kHz
+      // broad, gentle curves (as on an old console), ±18 dB
+      this.lo.shelf(false, 150, (p.low - 0.5) * 36, 0.45, this.sr);                     // a wide low shelf, turning at 150 Hz
+      this.mid.bell(200 * Math.pow(30, p.freq), (p.mid - 0.5) * 36, 0.55, this.sr);     // a broad bell, 200 Hz to 6 kHz
+      this.hi.shelf(true, 5000, (p.high - 0.5) * 36, 0.45, this.sr);                    // a wide high shelf, from 5 kHz up
     }
     const th = p.pan * Math.PI / 2;
     this.panL = Math.cos(th) * Math.SQRT2; this.panR = Math.sin(th) * Math.SQRT2;
@@ -125,8 +131,8 @@ class Channel {
     this.lvK = 1 - Math.exp(-1 / (0.25 * this.sr));
   }
   process(x) {
-    // the tape's own tone: the top softened a little
-    this.tapeLp += 0.78 * (x - this.tapeLp); x = this.tapeLp;
+    // the tape's own tone: the top rolled off from about 9 kHz (12 dB an octave), a little head bump at 90 Hz
+    x = this.tapeB.process(this.tapeA.process(x));
     x = this.hi.process(this.mid.process(this.lo.process(x)));
     // drive: the signal pushed up to 30 dB into a tape-like saturation (a little lopsided, so even harmonics too,
     // and darker as it is pushed), then brought back to the loudness it came in with: Drive changes the colour, not the level
@@ -193,13 +199,14 @@ class Plate {
     this.n = { a: L(672), b: L(908), a2: L(1800), b2: L(2656), dA1: L(4453), dA2: L(3720), dB1: L(4217), dB2: L(3163) };
     this.t = (n) => L(n);
     this.bw = 0; this.dampA = 0; this.dampB = 0; this.hp = new Biquad(); this.hp.highpass(160, sr);
-    this.decay = 0.62; this.damp = 0.38; this.phase = 0; this.sr = sr;
+    this.decay = 0.62; this.damp = 0.6; this.phase = 0; this.sr = sr;
+    this.lp = new Biquad(); this.lp.lowpass(5500, 0.6, sr); this.outL = 0; this.outR = 0;
   }
   allpass(d, n, k, x) { const v = d.tap(n - 1); const u = x + k * v; d.push(u); return v - k * u; }
   process(x) {
-    x = this.hp.process(x);
+    x = this.lp.process(this.hp.process(x));
     this.pre.push(x); x = this.pre.tap(this.t(180));   // ~6 ms
-    this.bw += 0.7 * (x - this.bw); x = this.bw;
+    this.bw += 0.5 * (x - this.bw); x = this.bw;
     for (let i = 0; i < 4; ++i) x = this.allpass(this.inAp[i], this.inAp[i].n, this.inK[i], x);
     this.phase += 2 * Math.PI * 0.9 / this.sr; if (this.phase > 2 * Math.PI) this.phase -= 2 * Math.PI;
     const ex = 8 * this.s, mA = this.n.a + ex * (1 + Math.sin(this.phase)), mB = this.n.b + ex * (1 + Math.cos(this.phase));
@@ -218,7 +225,8 @@ class Plate {
     const t = this.t;
     const L = this.dB1.tap(t(266)) + this.dB1.tap(t(2974)) - this.apB2.tap(t(1913)) + this.dB2.tap(t(1996)) - this.dA1.tap(t(1990)) - this.apA2.tap(t(187)) - this.dA2.tap(t(1066));
     const R = this.dA1.tap(t(353)) + this.dA1.tap(t(3627)) - this.apA2.tap(t(1228)) + this.dA2.tap(t(2673)) - this.dB1.tap(t(2111)) - this.apB2.tap(t(335)) - this.dB2.tap(t(121));
-    return [L * 0.6, R * 0.6];
+    this.outL += 0.45 * (L - this.outL); this.outR += 0.45 * (R - this.outR);   // (the return softened too)
+    return [this.outL * 0.7, this.outR * 0.7];
   }
 }
 
