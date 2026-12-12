@@ -220,10 +220,9 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
         g.setColour (stripes[i].withAlpha (0.92f));
         g.fillRect (lab.getX(), lab.getY() + 3.0f + (float) i * 3.2f, lab.getWidth(), 2.4f);
     }
-    {   // the maker's name, printed on the stripes in a cream box
+    {   // the maker's name, printed straight onto the stripes
         const auto nb = Rectangle<float> (122.0f, 9.0f).withCentre ({ lab.getCentreX(), lab.getY() + 7.8f });
-        g.setColour (Colour (0xfff0e4c2)); g.fillRect (nb);
-        g.setColour (Colour (0xff3a2a1a));
+        g.setColour (Colour (0xff2e1d10));
         g.setFont (KintsugiFonts::serif (5.6f, true).withExtraKerningFactor (0.16f));
         g.drawText ("RELUCTANT ASTRONAUT", nb.translated (0.0f, 0.3f), Justification::centred);
     }
