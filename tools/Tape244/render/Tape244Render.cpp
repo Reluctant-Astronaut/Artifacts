@@ -125,7 +125,7 @@ static constexpr float cassetteRefH = 112.0f;
 static CassetteGeom cassetteGeomRef (Rectangle<float> win)
 {
     CassetteGeom c;
-    c.sh = win.reduced (7.0f, 6.0f);
+    c.sh = win.reduced (3.0f, 2.5f);   // (the cassette fills its place: no frame round it now)
     c.bh = c.sh.getHeight() * 0.2f;
     c.lab = Rectangle<float> (c.sh.getX() + 8.0f, c.sh.getY() + 4.0f, c.sh.getWidth() - 16.0f, c.sh.getHeight() - c.bh - 9.0f);
     c.ly = c.lab.getY() + 33.0f;
@@ -220,6 +220,25 @@ static Path slant (float x0, float y0, float x1, float y1, float w)   // a band 
     const auto n = Point<float> (-(y1 - y0), x1 - x0) / ln.getLength() * (w * 0.5f);
     p.startNewSubPath (Point<float> (x0, y0) + n); p.lineTo (Point<float> (x1, y1) + n); p.lineTo (Point<float> (x1, y1) - n); p.lineTo (Point<float> (x0, y0) - n); p.closeSubPath();
     return p;
+}
+// a coffee ring: a darker rim where it dried, a faint wash inside, a drip or two
+static void coffeeRing (Graphics& g, Point<float> c, float rad, Random& r)
+{
+    Path rim;
+    for (int i = 0; i <= 40; ++i)
+    {
+        const float a = (float) i / 40.0f * MathConstants<float>::twoPi, q = rad * (0.96f + 0.08f * r.nextFloat());
+        const auto p = c.getPointOnCircumference (q, a);
+        if (i == 0) rim.startNewSubPath (p); else rim.lineTo (p);
+    }
+    rim.closeSubPath();
+    g.setColour (Colour (0xff8a5a2a).withAlpha (0.10f)); g.fillPath (rim);
+    for (int k = 0; k < 3; ++k) { g.setColour (Colour (0xff6e4018).withAlpha (0.16f - 0.04f * (float) k)); g.strokePath (rim, PathStrokeType (1.6f - 0.4f * (float) k), AffineTransform::scale (1.0f - 0.02f * (float) k, 1.0f - 0.02f * (float) k, c.x, c.y)); }
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto p = c.getPointOnCircumference (rad * (1.1f + 0.3f * r.nextFloat()), r.nextFloat() * MathConstants<float>::twoPi);
+        g.setColour (Colour (0xff6e4018).withAlpha (0.12f)); g.fillEllipse (Rectangle<float> (1.5f + r.nextFloat() * 3.0f, 1.5f + r.nextFloat() * 2.5f).withCentre (p));
+    }
 }
 static void extraLooks (std::vector<CassetteStyle>& v)
 {
@@ -334,7 +353,7 @@ static void extraLooks (std::vector<CassetteStyle>& v)
       };
       v.push_back (s); }
     // VEGA: a black shell, a cream label with three stripes across its corner, the side big (normal)
-    { auto s = base; s.name = "VEGA"; s.sound = 0; s.wear = 0.25f;
+    { auto s = base; s.name = "VEGA"; s.sound = 3; s.wear = 0.55f;
       s.shellA = Colour (0xff2a2a2a); s.shellB = Colour (0xff0d0d0d); s.trap = Colour (0xff141414); s.labA = Colour (0xfff1ead6); s.labB = Colour (0xffdcd2b8); s.ink = Colour (0xff1f2f63); s.hub = Colour (0xfff3efe6);
       s.surround = Colour (0xff161616);
       s.art = [] (Graphics& g, const CassetteArt& a, Random&)
@@ -351,6 +370,8 @@ static void extraLooks (std::vector<CassetteStyle>& v)
           g.drawText ("VEGA", Rectangle<float> (L.getX() + 1.0f, a.rw.getCentreY() - 4.0f, a.rw.getX() - L.getX() - 5.0f, 8.0f), Justification::centred);
           g.setFont (sansFont (5.0f).withExtraKerningFactor (0.1f));
           g.drawText ("C60", Rectangle<float> (a.rw.getRight() + 5.0f, a.rw.getCentreY() - 4.0f, L.getRight() - a.rw.getRight() - 6.0f, 8.0f), Justification::centred);
+          Random cr (31); coffeeRing (g, { L.getRight() - 30.0f, L.getY() + 14.0f }, 19.0f, cr);   // someone's mug, long ago
+          coffeeRing (g, { L.getRight() - 14.0f, L.getY() + 26.0f }, 12.0f, cr);
       };
       v.push_back (s); }
     // NEBULA HX: a clear silver shell, a perspective grid over a red and a black band (metal)
@@ -458,9 +479,8 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     const Rectangle<float> win (0.0f, 0.0f, winOnPlate.getWidth() / k, cassetteRefH);
     const auto geo = cassetteGeomRef (win);
     if (parts & 1) {
-    Repair::plaque (g, win.expanded (7.0f), "", 41);
-    g.setColour (Colour (0xff0b0b0a)); g.fillRoundedRectangle (win, 3.0f);
-    const auto sh = win.reduced (7.0f, 6.0f);
+    const auto sh = geo.sh;
+    g.setColour (Colours::black.withAlpha (0.28f)); g.fillRoundedRectangle (sh.translated (1.5f, 3.0f).expanded (1.0f), 5.0f);
     // the shell, smoky and a little translucent, its edge catching the light
     g.setColour (Colours::black.withAlpha (0.6f)); g.fillRoundedRectangle (sh.translated (0.8f, 1.6f), 4.0f);
     const auto& st = cassetteStyle (cassetteType);
@@ -606,7 +626,7 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     // the window's own glass and a sheen across the whole cassette
     g.setColour (Colours::white.withAlpha (0.08f)); g.fillRect (rw.withHeight (rw.getHeight() * 0.35f));
     g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.12f), win.getX(), win.getY(), Colours::white.withAlpha (0.0f), win.getX() + win.getWidth() * 0.45f, win.getBottom(), false));
-    g.fillRoundedRectangle (win, 3.0f);
+    g.fillRoundedRectangle (geo.sh, 4.0f);
 }
 
 // a three-drum tape counter in a black well
@@ -640,6 +660,85 @@ struct Page
 static KeyDef mk (const String& id, Rectangle<float> r, const String& label, const String& icon, bool big, bool cream)
 {
     KeyDef k; k.id = id; k.r = r; k.label = label; k.icon = icon; k.big = big; k.cream = cream; return k;
+}
+
+// ---- the cassette rack (page 4): every look standing in an oak rack, spine out, the one in the machine missing
+struct Spine { Colour bg, ink; String text, sub; std::vector<Colour> marks; };
+static Spine spineFor (int t)
+{
+    switch (t)
+    {
+        case 0:  return { Colour (0xffefe3c0), Colour (0xff3a2a1a), "RELUCTANT ASTRONAUT", "I  C-60", { Colour (0xffc4502a), Colour (0xffe08a2e), Colour (0xffd9b344) } };
+        case 1:  return { Colour (0xff1f3a6e), Colour (0xfff2f2ee), "RELUCTANT ASTRONAUT", "II  C-60", { Colour (0xff3c6fb0) } };
+        case 2:  return { Colour (0xff141414), Colour (0xffd8b55a), "RELUCTANT ASTRONAUT", "IV  C-60", { Colour (0xffc9a243) } };
+        case 3:  return { Colour (0xfff6f4ec), Colour (0xff22324f), "LOW NOISE", "C-90", { Colour (0xff2f5fb0), Colour (0xffc23b2e) } };
+        case 4:  return { Colour (0xff62b6cc), Colour (0xff1e2a2e), "KOMET", "SX 60", { Colour (0xffc65a7d) } };
+        case 5:  return { Colour (0xffe8822f), Colour (0xff3b2412), "ORBITA", "C-60", {} };
+        case 6:  return { Colour (0xffe6dfcc), Colour (0xff4f7f38), "POLARIS", "CHROME 60", { Colour (0xff6fb24a) } };
+        case 7:  return { Colour (0xffb94a30), Colour (0xfff0e2c0), "NOVA", "60", { Colour (0xff1a1712) } };
+        case 8:  return { Colour (0xfff1ead6), Colour (0xff1f2f63), "VEGA", "C60", { Colour (0xffefc23a), Colour (0xffd2402e), Colour (0xff2f4f9a) } };
+        case 9:  return { Colour (0xff151515), Colour (0xffe0533c), "NEBULA", "HX 60", { Colour (0xffd8432f) } };
+        default: return { Colour (0xffe7772c), Colour (0xff3a2414), "FERRO", "60", { Colour (0xffe8cf6a) } };
+    }
+}
+// one case, standing: its clear edge, the insert with the maker's name up the spine
+static void paintSpine (Graphics& g, Rectangle<float> r, int t, float wear)
+{
+    const auto sp = spineFor (t);
+    g.setColour (Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (r.translated (1.0f, 2.0f), 2.0f);
+    g.setColour (Colour (0xff1b1c1d)); g.fillRoundedRectangle (r, 2.0f);
+    const auto ins = r.reduced (4.0f, 7.0f);
+    g.setColour (sp.bg); g.fillRect (ins);
+    for (size_t i = 0; i < sp.marks.size(); ++i)   // its stripes across the top of the insert
+    {
+        g.setColour (sp.marks[i]); g.fillRect (ins.getX(), ins.getY() + 6.0f + (float) i * 4.0f, ins.getWidth(), 2.6f);
+    }
+    {   // the name up the spine, the length at the top
+        Graphics::ScopedSaveState s (g);
+        g.addTransform (AffineTransform::rotation (-MathConstants<float>::halfPi, ins.getCentreX(), ins.getCentreY()));
+        const auto rr = Rectangle<float> (ins.getHeight(), ins.getWidth()).withCentre (ins.getCentre());
+        g.setColour (sp.ink);
+        g.setFont (sansFont (sp.text.length() > 10 ? 8.0f : 12.0f, sp.text.length() > 10 ? "Fira Sans" : "Archivo Black").withExtraKerningFactor (0.06f));
+        g.drawText (sp.text, rr.withTrimmedLeft (10.0f).withTrimmedRight (60.0f), Justification::centredLeft);
+        g.setFont (sansFont (9.0f, "Fira Sans").withExtraKerningFactor (0.08f));
+        g.drawText (sp.sub, rr.withTrimmedRight (26.0f).withTrimmedLeft (rr.getWidth() - 90.0f), Justification::centredRight);
+    }
+    // the case's plastic: a sheen down one edge, worn print on the old ones
+    g.setColour (Colours::white.withAlpha (0.10f)); g.fillRect (r.getX() + 2.0f, r.getY() + 3.0f, 1.6f, r.getHeight() - 6.0f);
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.12f), r.getX(), r.getY(), Colours::white.withAlpha (0.0f), r.getRight(), r.getY() + 60.0f, false));
+    g.fillRoundedRectangle (r, 2.0f);
+    if (wear > 0.0f) { g.setColour (Colour (0xfff1e6c6).withAlpha (0.22f * wear)); g.fillRect (ins); }
+}
+static void paintRack (Graphics& g, Rectangle<float> rack, int loaded, int count, int lifted = -1)
+{
+    // oak: warm, with its grain
+    g.setColour (Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (rack.translated (2.0f, 4.0f), 5.0f);
+    g.setGradientFill (ColourGradient (Colour (0xffcf9a5a), rack.getX(), rack.getY(), Colour (0xffa56c34), rack.getRight(), rack.getBottom(), false));
+    g.fillRoundedRectangle (rack, 5.0f);
+    Random r (4242);
+    for (int i = 0; i < 90; ++i)
+    {
+        const float y = rack.getY() + r.nextFloat() * rack.getHeight();
+        Path p; p.startNewSubPath (rack.getX(), y);
+        for (float x = rack.getX(); x <= rack.getRight(); x += 20.0f) p.lineTo (x, y + std::sin (x * 0.02f + (float) i) * 1.6f);
+        g.setColour ((r.nextBool() ? Colour (0xff6e4420) : Colour (0xffe8bd7c)).withAlpha (0.08f + 0.1f * r.nextFloat()));
+        g.strokePath (p, PathStrokeType (0.4f + 0.8f * r.nextFloat()));
+    }
+    g.setColour (Colours::white.withAlpha (0.18f)); g.drawRoundedRectangle (rack.reduced (0.6f), 5.0f, 0.8f);
+    const int slots = 12; const float pad = 14.0f, sw = (rack.getWidth() - 2 * pad) / (float) slots;
+    const auto well = rack.reduced (pad);
+    g.setColour (Colour (0xff20150c)); g.fillRoundedRectangle (well, 3.0f);
+    g.setColour (Colours::black.withAlpha (0.5f)); g.drawRoundedRectangle (well.expanded (0.6f), 3.0f, 1.2f);
+    int t = 0;
+    for (int k = 0; k < slots; ++k)
+    {
+        const auto cell = Rectangle<float> (well.getX() + (float) k * sw, well.getY(), sw, well.getHeight());
+        if (k > 0) { g.setColour (Colour (0xffb5793d)); g.fillRect (cell.getX() - 1.2f, cell.getY(), 2.4f, cell.getHeight()); }   // the oak dividers
+        if (t >= count) continue;
+        if (t == loaded) { ++t; continue; }   // (the one in the machine: its slot stands empty) — but keep the order
+        if (t != lifted) paintSpine (g, cell.reduced (3.0f, 4.0f), t, cassetteStyle (t).wear);
+        ++t;
+    }
 }
 
 static Page page1()
@@ -687,6 +786,7 @@ static Page page1()
     P.knobs.push_back ({ "Pitch", { 585.0f, 300.0f }, 42.0f, 0.5f, "cream", {}, "pitch" });
     P.knobs.push_back ({ "Plate", { 637.0f, 300.0f }, 42.0f, 0.42f, "brass", {}, "plate" });
     L.keys.push_back (mk ("songs", { rx, 314.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
+    L.keys.push_back (mk ("rack", { 272.0f, 20.0f, 86.0f, 30.0f }, "CASSETTES", "", false, true));
     L.keys.push_back (mk ("tuner", { 368.0f, 20.0f, 86.0f, 30.0f }, "TUNER", "", false, true));
     P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
     P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
@@ -845,6 +945,49 @@ static Page page3()
     // the needle's damping and the sound: a small lever-like choice on the right
     P.knobs.push_back ({ "Volume", { 690.0f, 222.0f }, 50.0f, 0.4f, "brass", {}, "tone" });
     P.words.push_back ({ { 690.0f, 146.0f }, "REFERENCE TONE" });
+    return P;
+}
+
+static const Rectangle<float> rackArea (128.0f, 80.0f, 580.0f, 274.0f);
+static Page page4 (int lifted)
+{
+    Page P;
+    auto& L = P.L;
+    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
+    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
+    L.grooveY = 66.0f; L.maker = {};
+    L.keys.push_back (mk ("back", { 724.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
+    P.words.push_back ({ { 418.0f, 36.0f }, "PICK A CASSETTE" });
+    const int loaded = 0;
+    P.extra = [loaded, lifted] (Graphics& g)
+    {
+        paintRack (g, rackArea, loaded, cassetteCount(), lifted);
+        if (lifted < 0) return;
+        // taken out: the rack dims, the cassette lies big in front of it, what it sounds like beside it
+        g.setColour (Colour (0xff0c100d).withAlpha (0.72f)); g.fillRect (Rectangle<float> (0.0f, 70.0f, 836.0f, 307.0f));
+        cassetteType = lifted;
+        const Rectangle<float> win (300.0f, 76.0f, 340.0f, 340.0f * 150.0f / 231.0f);
+        paintCassette (g, win, "", false, 0.7f, 0.35f);
+        cassetteType = 0;
+        const auto& st = cassetteStyle (lifted);
+        g.setColour (Palette::cream);
+        g.setFont (KintsugiFonts::serif (22.0f, true).withExtraKerningFactor (0.1f));
+        g.drawText (st.name, Rectangle<float> (40.0f, 120.0f, 250.0f, 28.0f), Justification::centredLeft);
+        g.setFont (KintsugiFonts::serif (11.0f).withExtraKerningFactor (0.12f));
+        const char* lines[] = { "COFFEE-STAINED. MUFFLED,", "IT WOBBLES AND DROPS OUT NOW", "AND THEN. LO-FI." };
+        for (int i = 0; i < 3; ++i) g.drawText (lines[i], Rectangle<float> (40.0f, 156.0f + (float) i * 16.0f, 250.0f, 14.0f), Justification::centredLeft);
+        for (auto k : { mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true), mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false) })
+        {
+            g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (k.r.expanded (1.8f), 5.5f);
+            paintKey (g, k, false);
+        }
+    };
+    if (lifted >= 0)
+    {
+        L.keys.push_back (mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true));
+        L.keys.push_back (mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false));
+    }
     return P;
 }
 
@@ -1189,6 +1332,8 @@ int main (int argc, char** argv)
         Tape::cassetteType = 0;
         Deck::savePNG (sheet, out.getChildFile ("Tape244-cassettes.png"));
     }
+    { auto p4 = Tape::page4 (-1); Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p4, scale), scale), out.getChildFile ("Tape244-rack.png")); }
+    { auto p4 = Tape::page4 (8);  Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p4, scale), scale), out.getChildFile ("Tape244-rack-vega.png")); }
     auto p3 = Tape::page3();
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p3, scale), scale), out.getChildFile ("Tape244-page3.png"));
     return 0;
