@@ -473,7 +473,8 @@ const tuner = Object.assign({ inst: 0, ref: 0.5, tone: 0.4 }, (() => { try { ret
 const saveTuner = () => localStorage.setItem('tape244.tuner', JSON.stringify(tuner));
 const refHz = () => Math.round(432 + 16 * tuner.ref);         // 432..448, 440 in the middle
 const midiHz = (m) => refHz() * Math.pow(2, (m - 69) / 12);
-const toneLevel = () => 0.5 * tuner.tone * tuner.tone;
+const toneLevel = () => 0.32 * tuner.tone * tuner.tone;   // (the overtones make it louder than the level says)
+const toneOctave = () => tuner.inst === 1 ? 2 : 1;          // the bass's reference tones sound an octave up
 let analyser = null, analysedSrc = null, inTuner = false, lastDetect = 0;
 let reading = null;        // { f, m, string, note, cents, at }
 let hist = [], needle = -50, tone = null;
@@ -552,9 +553,11 @@ function toggleTone(i) {
   restMic();
   const m = INSTRUMENTS[tuner.inst].strings[i];
   const osc = ac.createOscillator(), gain = ac.createGain();
-  const real = new Float32Array([0, 0, 0, 0, 0, 0, 0]), imag = new Float32Array([0, 1, 0.42, 0.22, 0.12, 0.06, 0.03]);
+  // rich in overtones, so the note is heard even where a phone's speaker cannot play its fundamental; the bass's
+  // strings an octave up (E1 at 41 Hz is below what the speaker can make at all)
+  const imag = new Float32Array([0, 1, 0.8, 0.6, 0.45, 0.32, 0.22, 0.15, 0.1, 0.06]), real = new Float32Array(imag.length);
   osc.setPeriodicWave(ac.createPeriodicWave(real, imag));
-  osc.frequency.value = midiHz(m);
+  osc.frequency.value = midiHz(m) * toneOctave();
   gain.gain.value = 0; gain.gain.setTargetAtTime(toneLevel(), ac.currentTime, 0.02);
   osc.connect(gain).connect(ac.destination); osc.start();
   tone = { i, osc, gain, timer: setTimeout(stopTone, 20000) };
@@ -582,7 +585,7 @@ function drawTuner(Pg, now) {
   ctx.fillStyle = '#1d1a16'; ctx.textBaseline = 'middle';
   if (tone) {   // the reference tone's note, while it sounds
     const m = INSTRUMENTS[tuner.inst].strings[tone.i];
-    drawNote(NOTE[((m % 12) + 12) % 12], Math.floor(m / 12) - 1, cx, bottom, `REFERENCE ${midiHz(m).toFixed(1)} HZ`);
+    drawNote(NOTE[((m % 12) + 12) % 12], Math.floor(m / 12) - 1, cx, bottom, toneOctave() > 1 ? `REFERENCE, AN OCTAVE UP  ·  ${(midiHz(m) * 2).toFixed(1)} HZ` : `REFERENCE  ·  ${midiHz(m).toFixed(1)} HZ`);
   } else if (r) {
     drawNote(NOTE[((r.note % 12) + 12) % 12], Math.floor(r.note / 12) - 1, cx, bottom, `${r.f.toFixed(1)} HZ` + (refHz() !== 440 ? `  ·  A = ${refHz()}` : ''));
   } else {
