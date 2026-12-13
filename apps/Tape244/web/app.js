@@ -9,7 +9,7 @@ let scale = 1, ox = 0, oy = 0, dpr = 1;
 
 // ------------------------------------------------------------------ the song (what is saved)
 const defaultTrack = () => ({ mute: 0, echo: 0, time: 0.4, gain: 0.5, drive: 0.15, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0.2, pan: 0.5, fader: 0.82 });
-const newSong = () => ({ id: 's' + Date.now().toString(36), name: '', side: 'A', bRegions: [], names: ['', '', '', ''],
+const newSong = () => ({ id: 's' + Date.now().toString(36), name: '', cassette: 0, side: 'A', bRegions: [], names: ['', '', '', ''],
   params: [0, 1, 2, 3].map(defaultTrack), master: { plate: 0.5, pitch: 0.5, master: 0.82 }, created: Date.now(), modified: Date.now(), length: 0 });
 let song = newSong();
 let page = 1, current = 0, armed = -1;
@@ -126,7 +126,7 @@ function requestDump(tracks) {
 async function loadIntoEngine(s) {
   const tracks = [];
   for (let t = 0; t < 4; ++t) tracks.push((await getAudio(s.id, t)) || null);
-  node.port.postMessage({ type: 'load', song: { tracks, params: s.params, master: s.master, side: s.side, bRegions: s.bRegions } });
+  node.port.postMessage({ type: 'load', song: { tracks, params: s.params, master: s.master, side: s.side, bRegions: s.bRegions, cassette: s.cassette || 0 } });
   node.port.postMessage({ type: 'arm', track: armed });
 }
 const send = (m) => { if (node) node.port.postMessage(m); };
@@ -160,7 +160,8 @@ const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onloa
 const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev';
 async function loadAssets() {
   const lay = await (await fetch('assets/layout.json?v=' + BUILD)).json();
-  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'fadercap.png', 'cassette-A.png', 'cassette-B.png', 'hub.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png'];
+  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png'];
+  lay.pages.p1.cassette.looks.forEach((_, t) => want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`));
   for (const n of new Set(INSTRUMENTS.flatMap((i) => i.strings))) want.push(`skey-${noteName(n)}-up.png`, `skey-${noteName(n)}-down.png`);
   for (const p of ['p1', 'p2', 'p3']) {
     const P = lay.pages[p];
@@ -171,6 +172,11 @@ async function loadAssets() {
   }
   await Promise.all([...new Set(want)].map(async (n) => { img[n] = await load(n); }));
   layout = lay;   // (drawing starts once everything is here)
+  // the rack's pictures follow quietly, after the machine is up
+  const later = ['bg-p4.jpg', 'rack.webp', 'key-p4-back-up.png', 'key-p4-back-down.png'];
+  lay.pages.p4.rack.cells.forEach((_, t) => later.push(`spine-${t}.webp`, `cassette-big-${t}.webp`));
+  for (const k of lay.pages.p4.rack.keys) later.push(`key-p4-${k.id}-up.png`, `key-p4-${k.id}-down.png`);
+  Promise.all(later.map(async (n) => { img[n] = await load(n); })).then(() => { rackReady = true; }).catch(() => {});
   await document.fonts.load('bold 12px "Old Standard"').catch(() => {});
 }
 
@@ -209,7 +215,8 @@ async function pressKey(id) {
   }
   if (id.startsWith('eq')) { current = +id.slice(2); page = 2; return; }
   if (id.startsWith('mute')) { const t = +id.slice(4); setParam(t, 'mute', song.params[t].mute > 0 ? 0 : 1); return; }
-  if (id === 'back') { if (page === 3) leaveTuner(); page = 1; return; }
+  if (id === 'back') { if (page === 3) leaveTuner(); lifted = -1; page = 1; return; }
+  if (id === 'rack') { if (!rackReady) { flash = { text: 'THE RACK IS STILL LOADING', until: performance.now() + 1200 }; return; } lifted = -1; page = 4; return; }
   if (id === 'tuner') { page = 3; enterTuner(); return; }
   if (id[0] === 'i' && id.length === 2) { stopTone(); tuner.inst = +id[1]; saveTuner(); reading = null; return; }
   if (id[0] === 't' && id.length === 2) { current = +id[1]; return; }
@@ -304,11 +311,11 @@ function drawCounter(p, Pg) {
   }
 }
 function drawCassette(C) {
-  const a = C.area, sideB = tape.side === 'B';
+  const a = C.area, sideB = tape.side === 'B', look = song.cassette || 0, colours = C.looks[look] || C.looks[0];
   const sx = flipAnim > 0 ? Math.abs(Math.cos(flipAnim * Math.PI)) : 1;   // turning over
   ctx.save();
   if (sx < 1) { const cx = a[0] + a[2] / 2; ctx.translate(cx, 0); ctx.scale(Math.max(0.02, sx), 1); ctx.translate(-cx, 0); }
-  ctx.drawImage(img[sideB ? 'cassette-B.png' : 'cassette-A.png'], a[0], a[1], a[2], a[3]);
+  ctx.drawImage(img[`cassette-${look}-${sideB ? 'B' : 'A'}.webp`], a[0], a[1], a[2], a[3]);
   // the tape packs and the reels, in the label's window
   const rw = C.rw, total = Math.max(60, tape.length + 30), done = Math.min(1, tape.pos / total);
   const fills = sideB ? [done, 1 - done] : [1 - done, done];
@@ -316,13 +323,13 @@ function drawCassette(C) {
   C.hubs.forEach((h, i) => {
     const R = rw[3] * (0.55 + 0.55 * fills[i]);
     const g = ctx.createRadialGradient(h[0], h[1], 0, h[0], h[1], R);
-    g.addColorStop(0, '#5a3a22'); g.addColorStop(1, '#2e1d11');
+    g.addColorStop(0, colours.packA); g.addColorStop(1, colours.packB);
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(h[0], h[1], R, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.lineWidth = 0.4;
     for (let rr = R * 0.5; rr < R; rr += 1.6) { ctx.beginPath(); ctx.arc(h[0], h[1], rr, 0, Math.PI * 2); ctx.stroke(); }
   });
   ctx.restore();
-  const hub = img['hub.png'], ha = C.hubArea;
+  const hub = img[`hub-${look}.png`], ha = C.hubArea;
   C.hubs.forEach((h, i) => {
     ctx.save(); ctx.translate(h[0], h[1]); ctx.rotate(reelAngle * (i === 0 ? 1 : 1) + i * 0.5);
     ctx.drawImage(hub, ha[0], ha[1], ha[2], ha[3]); ctx.restore();
@@ -336,9 +343,9 @@ function drawCassette(C) {
   }
   // the glass
   ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(rw[0], rw[1], rw[2], rw[3] * 0.35);
-  const w = C.win, g = ctx.createLinearGradient(w[0], w[1], w[0] + w[2] * 0.45, w[1] + w[3]);
+  const w = C.sh, g = ctx.createLinearGradient(w[0], w[1], w[0] + w[2] * 0.45, w[1] + w[3]);
   g.addColorStop(0, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(w[0], w[1], w[2], w[3], 3); ctx.fill();
+  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(w[0], w[1], w[2], w[3], 4 * C.win[3] / 112); ctx.fill();
   ctx.restore();
 }
 
@@ -365,6 +372,8 @@ function draw(now) {
     drawCassette(Pg.cassette);
   } else if (page === 3) {
     drawTuner(Pg, now);
+  } else if (page === 4) {
+    drawRack(Pg);
   } else {
     drawTape(p, 0, Pg.tapes[0], song.names[current] || `Track ${current + 1}`, 13);
     meterBeside(Pg.faders[0], meters[current], 24);
@@ -413,6 +422,7 @@ canvas.addEventListener('pointerdown', async (e) => {
     const sk = stringKeys(Pg).find((k) => inRect(pt, k.r, 4));
     if (sk) { pointerKey = 's' + sk.i; setTimeout(() => { if (pointerKey === 's' + sk.i) pointerKey = null; }, 160); toggleTone(sk.i); return; }
   }
+  if (page === 4) { rackTouch(pt, Pg); return; }
   for (const k of Pg.knobs) if (Math.hypot(pt.x - k.c[0], pt.y - k.c[1]) < k.size * 0.62) {
     const pr = knobParam(k.id);
     if (doubleTapped('k' + page + k.id)) { setParam(pr[0], pr[1], home[pr[1]]); return; }
@@ -621,6 +631,61 @@ function drawNote(letter, octave, cx, bottom, line) {
   ctx.textAlign = 'start';
 }
 
+// ------------------------------------------------------------------ the cassette rack (page 4)
+// every cassette stands in the rack, the one in the machine missing; tap one to take it out and look at it,
+// then put it back or load it. Each has its own sound (applied as the tape plays: nothing is printed).
+let rackReady = false, lifted = -1;
+const ABOUT = [
+  ['TYPE I, NORMAL BIAS.', 'WARM AND ROUND:', "THE TAPE-244'S OWN SOUND."],
+  ['TYPE II, CHROME.', 'A TOUCH BRIGHTER', 'AND TIGHTER.'],
+  ['TYPE IV, METAL.', 'OPEN AND CLEAN,', 'THE MOST HEADROOM.'],
+  ['A BARGAIN-BIN C-90.', 'DULL ON TOP, THIN,', 'IT WOBBLES. LO-FI.'],
+  ['CHROME. BRIGHT,', 'WITH A LITTLE', 'FORWARD MIDDLE.'],
+  ['NORMAL BIAS.', 'WARM, WITH A', 'ROUNDER BOTTOM.'],
+  ['CHROME. AIRY ON TOP,', 'A LIGHTER LOW END.'],
+  ['WORN OUT. THE DULLEST,', 'IT WOBBLES, DROPS OUT', 'AND CRUNCHES. LO-FI.'],
+  ['COFFEE-STAINED. MUFFLED,', 'IT WOBBLES AND DROPS', 'OUT NOW AND THEN. LO-FI.'],
+  ['METAL. PUNCHY', 'AND CLEAR.'],
+  ['NORMAL BIAS. DARK AND', 'VINTAGE, SATURATES', 'A LITTLE SOONER.'],
+];
+function drawRack(Pg) {
+  const R = Pg.rack, a = R.area, loaded = song.cassette || 0;
+  ctx.drawImage(img['rack.webp'], a[0], a[1], a[2], a[3]);
+  R.cells.forEach((c, t) => {
+    if (t === loaded || t === lifted) return;   // (the one in the machine, and the one in your hand)
+    ctx.drawImage(img[`spine-${t}.webp`], c.area[0], c.area[1], c.area[2], c.area[3]);
+  });
+  if (lifted < 0) return;
+  ctx.fillStyle = 'rgba(12,16,13,0.72)'; ctx.fillRect(0, 70, 836, 307);
+  const b = R.big; ctx.drawImage(img[`cassette-big-${lifted}.webp`], b[0], b[1], b[2], b[3]);
+  const look = layout.pages.p1.cassette.looks[lifted];
+  ctx.fillStyle = '#e9e1c3'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  ctx.font = 'bold 22px "Old Standard", Georgia, serif'; ctx.fillText(look.name, 40, 134, 250);
+  ctx.font = '11px "Old Standard", Georgia, serif';
+  (ABOUT[lifted] || []).forEach((line, i) => ctx.fillText(line, 40, 163 + i * 16, 250));
+  for (const k of R.keys) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.roundRect(k.r[0] - 1.8, k.r[1] - 1.8, k.r[2] + 3.6, k.r[3] + 3.6, 5.5); ctx.fill();
+    const sp = img[`key-p4-${k.id}-${pointerKey === k.id ? 'down' : 'up'}.png`];
+    ctx.drawImage(sp, k.r[0] - k.pad, k.r[1] - k.pad, sp.width / 3, sp.height / 3);
+  }
+}
+function rackTouch(pt, Pg) {
+  const R = Pg.rack;
+  if (lifted >= 0) {
+    const k = R.keys.find((k) => inRect(pt, k.r, 4));
+    if (k) { pointerKey = k.id; setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160); }
+    if (k && k.id === 'load') {
+      song.cassette = lifted; send({ type: 'cassette', index: lifted }); saveMeta();
+      setTimeout(() => { lifted = -1; page = 1; }, 180);
+      return;
+    }
+    if (k || !inRect(pt, R.big)) setTimeout(() => { lifted = -1; }, k ? 160 : 0);   // PUT IT BACK (or a tap beside it)
+    return;
+  }
+  const t = R.cells.findIndex((c, i) => i !== (song.cassette || 0) && inRect(pt, c.cell));
+  if (t >= 0) lifted = t;
+}
+
 // ------------------------------------------------------------------ songs
 const songsEl = document.getElementById('songs');
 async function openSongs() {
@@ -690,7 +755,7 @@ async function printOffline(tracks, only) {
   const off = new OfflineAudioContext(2, len, sr);
   await off.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
   const nd = new AudioWorkletNode(off, 'tape-machine', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
-    processorOptions: { offline: true, play: true, only, song: { tracks, params: song.params, master: song.master, side: song.side, bRegions: [] } } });
+    processorOptions: { offline: true, play: true, only, song: { tracks, params: song.params, master: song.master, side: song.side, bRegions: [], cassette: song.cassette || 0 } } });
   nd.connect(off.destination);
   const b = await off.startRendering();
   return [b.getChannelData(0), b.getChannelData(1)];
@@ -770,7 +835,7 @@ async function timingCheck() {
 }
 
 // (for the tests)
-window.__t244 = { get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
+window.__t244 = { get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
 
 // ------------------------------------------------------------------ start
 (async () => {

@@ -1218,7 +1218,7 @@ static void writeAssets (const File& out)
     String json = "{\"thumb\":" + String (::Layout::faderThumb) + ",\"pages\":{";
     std::set<String> knobStrips;
     int pn = 0;
-    for (auto P : { page1(), page2(), page3() })
+    for (auto P : { page1(), page2(), page3(), page4 (-1) })
     {
         ++pn;
         auto& L = P.L;
@@ -1303,14 +1303,53 @@ static void writeAssets (const File& out)
         {
             const auto win = P.cassette;
             const auto area = win.expanded (10.0f);
-            for (int side = 0; side < 2; ++side)
-                savePNG (sprite (area, scale, [&] (Graphics& g) { paintCassette (g, win, "", side == 1, 0, 0, 1); }), out.getChildFile (String ("cassette-") + (side ? "B" : "A") + ".png"));
             const auto geo = cassetteGeom (win);
             const auto ha = Rectangle<float> (geo.hub * 2.0f + 4.0f, geo.hub * 2.0f + 4.0f).withCentre ({ 0.0f, 0.0f });
-            savePNG (sprite (ha, scale, [&] (Graphics& g) { paintHub (g, { 0.0f, 0.0f }, geo.hub, 0.0f); }), out.getChildFile ("hub.png"));
+            String looks;
+            for (int t = 0; t < cassetteCount(); ++t)   // every look: both sides, its hub, its tape's colours
+            {
+                cassetteType = t;
+                for (int side = 0; side < 2; ++side)
+                    savePNG (sprite (area, scale, [&] (Graphics& g) { paintCassette (g, win, "", side == 1, 0, 0, 1); }), out.getChildFile ("cassette-" + String (t) + (side ? "-B" : "-A") + ".png"));
+                savePNG (sprite (ha, scale, [&] (Graphics& g) { paintHub (g, { 0.0f, 0.0f }, geo.hub, 0.0f); }), out.getChildFile ("hub-" + String (t) + ".png"));
+                const auto& st = cassetteStyle (t);
+                looks << (t ? "," : "") << "{\"name\":\"" << st.name << "\",\"packA\":\"#" << st.packA.toDisplayString (false) << "\",\"packB\":\"#" << st.packB.toDisplayString (false)
+                      << "\",\"ink\":\"#" << st.ink.toDisplayString (false) << "\"}";
+            }
+            cassetteType = 0;
             json << ",\"cassette\":{\"win\":" << rectJ (win) << ",\"area\":" << rectJ (area) << ",\"rw\":" << rectJ (geo.rw) << ",\"lab\":" << rectJ (geo.lab)
                  << ",\"ly\":" << num (geo.ly) << ",\"hub\":" << num (geo.hub) << ",\"hubArea\":" << rectJ (ha)
-                 << ",\"hubs\":[[" << num (geo.hubs[0].x) << "," << num (geo.hubs[0].y) << "],[" << num (geo.hubs[1].x) << "," << num (geo.hubs[1].y) << "]]}";
+                 << ",\"hubs\":[[" << num (geo.hubs[0].x) << "," << num (geo.hubs[0].y) << "],[" << num (geo.hubs[1].x) << "," << num (geo.hubs[1].y) << "]]"
+                 << ",\"sh\":" << rectJ (geo.sh) << ",\"looks\":[" << looks << "]}";
+        }
+        if (pn == 4)
+        {
+            // the rack (no cassettes in it), each cassette's spine in its own slot, each one big as when taken out, the two keys
+            const auto ra = rackArea.expanded (16.0f);
+            savePNG (sprite (ra, scale, [&] (Graphics& g) { paintRack (g, rackArea, -1, 0); }), out.getChildFile ("rack.png"));
+            const auto well = rackArea.reduced (18.0f); const float sw = well.getWidth() / 12.0f;
+            const Rectangle<float> big (300.0f, 76.0f, 340.0f, 340.0f * 150.0f / 231.0f);
+            json << ",\"rack\":{\"area\":" << rectJ (ra) << ",\"big\":" << rectJ (big.expanded (12.0f)) << ",\"cells\":[";
+            for (int t = 0; t < cassetteCount(); ++t)
+            {
+                const Rectangle<float> cell (well.getX() + (float) t * sw, well.getY(), sw, well.getHeight());
+                const auto sa = cell.expanded (3.0f);
+                savePNG (sprite (sa, scale, [&] (Graphics& g) { paintSpine (g, cell.reduced (3.4f, 4.0f), t, cassetteStyle (t).wear); }), out.getChildFile ("spine-" + String (t) + ".png"));
+                cassetteType = t;
+                savePNG (sprite (big.expanded (12.0f), scale, [&] (Graphics& g) { paintCassette (g, big, "", false, 0.6f, 0.4f); }), out.getChildFile ("cassette-big-" + String (t) + ".png"));
+                json << (t ? "," : "") << "{\"cell\":" << rectJ (cell) << ",\"area\":" << rectJ (sa) << "}";
+            }
+            cassetteType = 0;
+            json << "],\"keys\":[";
+            int i = 0;
+            for (auto k : { mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true), mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false) })
+            {
+                const float pad = keyPad (k);
+                for (int lit = 0; lit < 2; ++lit)
+                    savePNG (sprite (k.r.expanded (pad), scale, [&] (Graphics& g) { paintKey (g, k, lit == 1); }), out.getChildFile ("key-p4-" + k.id + (lit ? "-down" : "-up") + ".png"));
+                json << (i++ ? "," : "") << "{\"id\":\"" << k.id << "\",\"r\":" << rectJ (k.r) << ",\"pad\":" << num (pad) << "}";
+            }
+            json << "]}";
         }
         if (pn == 3)
         {
