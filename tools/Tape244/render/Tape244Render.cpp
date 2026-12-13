@@ -153,6 +153,9 @@ struct CassetteStyle
     Colour shellA, shellB, trap, labA, labB, ink, packA, packB, hub, hubCore;
     std::vector<Colour> stripes;
     int teeth; float spots; bool brushed, clear;
+    std::vector<std::pair<Colour, float>> bands = {};   // bold bands across the label's lower half, top down (heights)
+    Colour surround = Colours::transparentBlack;        // a coloured surround round the window
+    Colour rule = Colour (0xff7d8fb0);
 };
 static const CassetteStyle& cassetteStyle (int t)
 {
@@ -163,17 +166,20 @@ static const CassetteStyle& cassetteStyle (int t)
           Colour (0xff3a2a1a), Colour (0xff5a3a22), Colour (0xff2e1d11), Colour (0xffeee8da), Colour (0xff1a1612),
           { Colour (0xffc4502a), Colour (0xffe08a2e), Colour (0xffd9b344) }, 6, 1.0f, false, false },
         // Type II, chrome: a clear grey shell, a silver-white label with blue stripes, pale hubs, dark tape
-        { "TYPE II", "HIGH BIAS  CrO" + two + "  70" + mu + "s", "C-60", Colour (0xff8c949b), Colour (0xff3f454b), Colour (0xff2c3136), Colour (0xfff5f5f1), Colour (0xffd3d7d8),
-          Colour (0xff1a2440), Colour (0xff3d2e26), Colour (0xff17110e), Colour (0xffdfe7ee), Colour (0xff2a3036),
-          { Colour (0xff1f3a6e), Colour (0xff3c6fb0), Colour (0xffa8b0b8) }, 3, 0.25f, false, true },
+        { "TYPE II", "HIGH BIAS  CrO" + two + "  70" + mu + "s", "C-60", Colour (0xff3566b8), Colour (0xff1b3a7a), Colour (0xff163064), Colour (0xfff7f1e1), Colour (0xffe6dcc2),
+          Colour (0xff1a2a5a), Colour (0xff3d2e26), Colour (0xff17110e), Colour (0xfff3eee2), Colour (0xff1b2a4a),
+          { Colour (0xff1f3a6e), Colour (0xff3c6fb0), Colour (0xffa8b0b8) }, 3, 0.25f, false, true,
+          { { Colour (0xffe2572b), 1.6f }, { Colour (0x00000000), 0.8f }, { Colour (0xfff0b43a), 1.6f } }, Colour (0xff2c5aa8), Colour (0xff5a74b0) },
         // Type IV, metal: a heavy black shell, a brushed steel label with gold, steel hubs, near-black tape
         { "TYPE IV", "METAL BIAS  70" + mu + "s", "C-60", Colour (0xff222224), Colour (0xff060607), Colour (0xff141415), Colour (0xffc4c5c1), Colour (0xff7d7f7c),
           Colour (0xff111111), Colour (0xff2d2826), Colour (0xff0d0b0a), Colour (0xffc9c9c4), Colour (0xff121212),
-          { Colour (0xffc9a243), Colour (0xff151515), Colour (0xffc9a243) }, 6, 0.1f, true, false },
+          { Colour (0xffc9a243), Colour (0xff151515), Colour (0xffc9a243) }, 6, 0.1f, true, false,
+          { { Colour (0x00000000), 3.0f }, { Colour (0xffc9a243), 0.9f }, { Colour (0xff151515), 18.0f }, { Colour (0xffc9a243), 0.9f } }, Colours::transparentBlack, Colour (0xff6b6b68) },
         // the bargain bin: a beige shell, a plain white label, one blue and one red line, black hubs, cheap brown tape
-        { "LOW NOISE", "TYPE I  120" + mu + "s", "C-90", Colour (0xffd8d0bb), Colour (0xffaea58f), Colour (0xff6d6657), Colour (0xfffbfaf4), Colour (0xffe8e4d8),
-          Colour (0xff22324f), Colour (0xff6e4a2a), Colour (0xff3a2616), Colour (0xff262626), Colour (0xff0e0e0e),
-          { Colour (0xff2f5fb0), Colour (0xffc23b2e) }, 3, 0.5f, false, false },
+        { "LOW NOISE", "TYPE I  120" + mu + "s", "C-90", Colour (0xff62c271), Colour (0xff36964a), Colour (0xff2b7a3b), Colour (0xfffbfaf4), Colour (0xffe8e4d8),
+          Colour (0xff22324f), Colour (0xff6e4a2a), Colour (0xff3a2616), Colour (0xfff4f2ea), Colour (0xff1d3a24),
+          { Colour (0xff2f5fb0), Colour (0xffc23b2e) }, 3, 0.5f, false, false,
+          { { Colour (0x00000000), 2.0f }, { Colour (0xffcfc77e), 60.0f } }, Colour (0xff4fb062), Colour (0xffd0574a) },
     };
     return styles[(size_t) jlimit (0, (int) styles.size() - 1, t)];
 }
@@ -305,9 +311,21 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     g.setFont (KintsugiFonts::serif (8.5f, true)); g.drawText (sideB ? "B" : "A", Rectangle<float> (11.0f, 11.0f).withCentre (sc.translated (0.0f, 0.3f)), Justification::centred);
     // ruled line and the song in pen, a little slanted
     const float ly = lab.getY() + 33.0f;
-    g.setColour (Colour (0xff7d8fb0).withAlpha (0.6f)); g.fillRect (lab.getX() + 5.0f, ly, lab.getWidth() - 10.0f, 0.6f);
+    {   // bold bands across the label's lower half
+        Graphics::ScopedSaveState bs (g);
+        Path lp; lp.addRoundedRectangle (lab, 2.0f); g.reduceClipRegion (lp);
+        float by = ly + 1.0f;
+        for (auto& [c, h] : st.bands) { g.setColour (c); g.fillRect (lab.getX(), by, lab.getWidth(), h); by += h; }
+    }
+    g.setColour (st.rule.withAlpha (0.6f)); g.fillRect (lab.getX() + 5.0f, ly, lab.getWidth() - 10.0f, 0.6f);
     // the window through the label onto the reels
     const auto rw = Rectangle<float> (lab.getX() + lab.getWidth() * 0.18f, ly + 4.0f, lab.getWidth() * 0.64f, lab.getBottom() - ly - 7.0f);
+    if (st.surround.getAlpha() > 0)   // a coloured surround, as a pill round the window
+    {
+        const auto sr = rw.expanded (4.5f, 2.6f);
+        g.setColour (st.surround); g.fillRoundedRectangle (sr, sr.getHeight() * 0.5f);
+        g.setColour (Colours::black.withAlpha (0.2f)); g.drawRoundedRectangle (sr, sr.getHeight() * 0.5f, 0.6f);
+    }
     g.setColour (Colour (0xff1a1612)); g.fillRoundedRectangle (rw.expanded (1.4f), 3.0f);
     g.setGradientFill (ColourGradient (Colour (0xff2e2721), rw.getX(), rw.getY(), Colour (0xff120f0c), rw.getX(), rw.getBottom(), false));
     g.fillRoundedRectangle (rw, 2.5f);
