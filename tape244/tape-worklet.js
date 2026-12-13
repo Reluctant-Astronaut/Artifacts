@@ -93,17 +93,41 @@ function faderGain(v) {
   return Math.pow(10, 6 / 20);
 }
 
+// the cassettes: each one's tone, as its tape is known for (and how worn it is). lp: where the top rolls off;
+// bump: the head bump (Hz, dB); pres: a touch of presence or air (Hz, dB); hp: thin lows (Hz, 0 for none);
+// sat: how soon it saturates; wow, fl: how much it wobbles and flutters; drop: how often it drops out
+const CASSETTES = [
+  { lp: 9500, q: 0.6, bump: [90, 1.5], pres: [0, 0], hp: 0, sat: 0.85, wow: 1, fl: 1, drop: 0 },              // Normal (Type I): warm
+  { lp: 12500, q: 0.65, bump: [75, 0.8], pres: [0, 0], hp: 0, sat: 0.8, wow: 0.9, fl: 0.9, drop: 0 },        // Chrome (Type II): brighter, tighter
+  { lp: 15000, q: 0.7, bump: [60, 1.0], pres: [0, 0], hp: 0, sat: 0.7, wow: 0.8, fl: 0.8, drop: 0 },         // Metal (Type IV): open, the most headroom
+  { lp: 6500, q: 0.6, bump: [120, 1.0], pres: [0, 0], hp: 90, sat: 1.1, wow: 2.2, fl: 2.0, drop: 0.12 },    // Bargain C-90: dull, thin, wobbly
+  { lp: 12000, q: 0.65, bump: [80, 0.8], pres: [2500, 1.2], hp: 0, sat: 0.8, wow: 0.9, fl: 0.9, drop: 0 },   // KOMET SX: bright, a forward middle
+  { lp: 9000, q: 0.6, bump: [100, 2.2], pres: [0, 0], hp: 0, sat: 0.9, wow: 1.0, fl: 1.0, drop: 0 },         // ORBITA: warm, a rounder bottom
+  { lp: 13000, q: 0.6, bump: [70, 0.4], pres: [9000, 1.0], hp: 40, sat: 0.8, wow: 0.9, fl: 0.9, drop: 0 },   // POLARIS: airy, lighter lows
+  { lp: 4800, q: 0.55, bump: [130, 1.5], pres: [0, 0], hp: 110, sat: 1.35, wow: 3.2, fl: 3.0, drop: 0.5 },  // NOVA: worn out
+  { lp: 5600, q: 0.55, bump: [110, 1.2], pres: [0, 0], hp: 80, sat: 1.15, wow: 2.6, fl: 2.4, drop: 0.35 },  // VEGA: coffee-stained
+  { lp: 14500, q: 0.7, bump: [65, 1.4], pres: [3000, 0.8], hp: 0, sat: 0.7, wow: 0.8, fl: 0.8, drop: 0 },    // NEBULA HX: punchy, clear
+  { lp: 8000, q: 0.6, bump: [100, 1.8], pres: [1200, 0.6], hp: 0, sat: 1.05, wow: 1.2, fl: 1.2, drop: 0 },   // FERRO 60: dark, vintage
+];
+const cassetteOf = (i) => CASSETTES[Math.max(0, Math.min(CASSETTES.length - 1, i | 0))];
+
 // one track's channel: tape tone, EQ, then the output stage: drive and the one-knob compressor
 class Channel {
   constructor(sr) {
     this.sr = sr;
     this.lo = new Biquad(); this.mid = new Biquad(); this.hi = new Biquad();
-    this.tapeA = new Biquad(); this.tapeA.lowpass(9500, 0.6, sr); this.tapeB = new Biquad(); this.tapeB.bell(90, 1.5, 0.9, sr);
+    this.tapeA = new Biquad(); this.tapeB = new Biquad(); this.tapeC = new Biquad(); this.tapeH = new Biquad(); this.tapeHp = false;
+    this.setTape(CASSETTES[0]);
     this.tapeLp = 0; this.dc = 0; this.dcx = 0; this.dlp = 0; this.ein = 0; this.eout = 0; this.lv = 1; this.tb = 0; this.dlpK = 1; this.lvK = 0.0001;
     this.env = 0; this.p = {}; this.key = '';
     this.panL = 1; this.panR = 1; this.gain = 1; this.g = 1;
     this.peak = 0;
     this.eb = new Float32Array(Math.ceil(sr * 1.0) + 8); this.ew = 0; this.et = sr * 0.3; this.elp = 0; this.ehp = 0; this.ehx = 0;
+  }
+  setTape(c) {   // the cassette's own tone
+    this.tapeA.lowpass(c.lp, c.q, this.sr); this.tapeB.bell(c.bump[0], c.bump[1], 0.9, this.sr);
+    if (c.pres[1]) this.tapeC.bell(c.pres[0], c.pres[1], 0.7, this.sr); else this.tapeC = new Biquad();
+    this.tapeHp = c.hp > 0; if (this.tapeHp) this.tapeH.highpass(c.hp, this.sr);
   }
   set(p) {
     this.p = p;
@@ -132,7 +156,8 @@ class Channel {
   }
   process(x) {
     // the tape's own tone: the top rolled off from about 9 kHz (12 dB an octave), a little head bump at 90 Hz
-    x = this.tapeB.process(this.tapeA.process(x));
+    x = this.tapeC.process(this.tapeB.process(this.tapeA.process(x)));
+    if (this.tapeHp) x = this.tapeH.process(x);
     x = this.hi.process(this.mid.process(this.lo.process(x)));
     // drive: the signal pushed up to 30 dB into a tape-like saturation (a little lopsided, so even harmonics too,
     // and darker as it is pushed), then brought back to the loudness it came in with: Drive changes the colour, not the level
@@ -250,6 +275,7 @@ class TapeMachine extends AudioWorkletProcessor {
     this.recEnv = 0; this.take = null; this.undo = [];
     this.lastWp = 0; this.lastX = 0;
     this.wowPh = 0; this.flPh = 0; this.flNoise = 0;
+    this.cassette = 0; this.cas = CASSETTES[0]; this.dropT = 0; this.dropLen = 0; this.dropDepth = 0; this.dropG = 1;
     this.speed = 0; this.lp = [0, 0]; this.windT = 0;
     this.inPeak = 0; this.mPeak = [0, 0];
     this.tick = 0; this.offline = !!o.offline;
@@ -269,7 +295,13 @@ class TapeMachine extends AudioWorkletProcessor {
     }
     this.master = Object.assign(defaultMaster(), song.master || {});
     this.side = song.side || 'A'; this.bRegions = song.bRegions || [];
+    this.setCassette(song.cassette || 0);
     this.pos = 0; this.playing = false; this.recording = false; this.wind = 0; this.undo = []; this.take = null;
+  }
+
+  setCassette(i) {
+    this.cassette = i | 0; this.cas = cassetteOf(i);
+    for (const c of this.ch) c.setTape(this.cas);
   }
 
   songLength() { let n = 0; for (const t of this.tracks) n = Math.max(n, t.len); return n; }
@@ -297,6 +329,7 @@ class TapeMachine extends AudioWorkletProcessor {
       case 'windstop': this.wind = 0; this.windTo = -1; if (m.play) this.playing = true; break;   // (REW or FWD let go)
       case 'rtz': if (this.recording) this.endTake(); this.playing = false; this.wind = -1; this.windTo = 0; break;
       case 'flip': this.flip(); break;
+      case 'cassette': this.setCassette(m.index); break;
       case 'undo': this.doUndo(); break;
       case 'dump': {
         const tracks = m.tracks.map((i) => this.tracks[i].dump());
@@ -384,7 +417,18 @@ class TapeMachine extends AudioWorkletProcessor {
         this.wowPh += 2 * Math.PI * 0.55 / sr; this.flPh += 2 * Math.PI * 6.3 / sr;
         if (this.wowPh > 6.2832) this.wowPh -= 6.2832; if (this.flPh > 6.2832) this.flPh -= 6.2832;
         this.flNoise += 0.0005 * ((Math.random() - 0.5) - this.flNoise);
-        target = rate * (1 + 0.0011 * Math.sin(this.wowPh) + 0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise);
+        const cs = this.cas;
+        target = rate * (1 + cs.wow * 0.0011 * Math.sin(this.wowPh) + cs.fl * (0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise));
+        // a worn tape drops out now and then: the level dips for a moment where the oxide has gone thin
+        if (this.dropT > 0) {
+          this.dropT -= 1;
+          this.dropG = 1 - this.dropDepth * Math.sin(Math.PI * (1 - this.dropT / this.dropLen));
+        } else {
+          this.dropG = 1;
+          if (cs.drop > 0 && Math.random() < cs.drop * 0.25 / sr) {
+            this.dropLen = this.dropT = Math.round((0.04 + 0.18 * Math.random()) * sr); this.dropDepth = 0.3 + 0.45 * Math.random();
+          }
+        }
       }
       // the capstan takes a moment to come up to speed and to stop
       this.speed += (target - this.speed) * (this.wind !== 0 ? 0.0015 : 0.004);
@@ -395,7 +439,7 @@ class TapeMachine extends AudioWorkletProcessor {
       if (audible) {
         for (let t = 0; t < TRACKS; ++t) {
           if (this.only >= 0 && t !== this.only) continue;
-          let x = this.tracks[t].read(this.pos);
+          let x = this.tracks[t].read(this.pos) * this.dropG;
           if (t === armed && this.recEnv > 0) x *= 1 - this.recEnv;   // the track being recorded is not played back
           const y0 = this.ch[t].process(x), y = y0 + this.ch[t].echo(y0);
           l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
@@ -405,7 +449,8 @@ class TapeMachine extends AudioWorkletProcessor {
       const [pl, pr] = this.plate.process(send);
       l += pl * plateRet; r += pr * plateRet;
       // master: a gentle tape saturation, then the master fader
-      l = Math.tanh(l * 0.85) / 0.85 * mGain; r = Math.tanh(r * 0.85) / 0.85 * mGain;
+      const sat = this.cas.sat;
+      l = Math.tanh(l * sat) / sat * mGain; r = Math.tanh(r * sat) / sat * mGain;
       L[i] = l; if (R !== L) R[i] = r;
       const al = Math.abs(l), ar = Math.abs(r);
       if (al > this.mPeak[0]) this.mPeak[0] = al; if (ar > this.mPeak[1]) this.mPeak[1] = ar;
