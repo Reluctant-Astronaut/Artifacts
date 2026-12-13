@@ -344,6 +344,7 @@ static Page page1()
     P.knobs.push_back ({ "Pitch", { 585.0f, 300.0f }, 42.0f, 0.5f, "cream", {}, "pitch" });
     P.knobs.push_back ({ "Plate", { 637.0f, 300.0f }, 42.0f, 0.42f, "brass", {}, "plate" });
     L.keys.push_back (mk ("songs", { rx, 314.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
+    L.keys.push_back (mk ("tuner", { 368.0f, 20.0f, 86.0f, 30.0f }, "TUNER", "", false, true));
     P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
     P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
     return P;
@@ -396,6 +397,110 @@ static Page page2()
         P.extra = [] (Graphics& g) { paintCounter (g, { 605.0f, 204.0f, 62.0f, 28.0f }, "042"); };
     }
     P.lit.insert ("play");
+    return P;
+}
+
+
+// the tuner's meter: a cream face in a brass frame, as the Console's VU, its scale in cents (-50 to +50), the needle
+// on its pivot below, the note and its frequency printed big on the face
+static void paintTunerMeter (Graphics& g, Rectangle<float> win, float cents, const String& note, const String& octave, const String& hz)
+{
+    Repair::plaque (g, win.expanded (8.0f), "", 53);
+    const auto f = win;
+    g.setColour (Colour (0xff1a1710)); g.fillRoundedRectangle (f, 3.0f);
+    const auto face = f.reduced (5.0f);
+    g.setGradientFill (ColourGradient (Colour (0xfff6edc8), face.getCentreX(), face.getBottom(), Colour (0xffe1d19c), face.getX(), face.getY(), true));
+    g.fillRect (face);
+    Random rng (9);
+    for (int i = 0; i < 300; ++i)
+    {
+        g.setColour ((rng.nextBool() ? Colours::white : Colour (0xff6b5228)).withAlpha (0.04f + 0.04f * rng.nextFloat()));
+        g.fillEllipse (Rectangle<float> (1.0f + rng.nextFloat() * 2.0f, 1.0f + rng.nextFloat() * 2.0f)
+                           .withCentre ({ face.getX() + rng.nextFloat() * face.getWidth(), face.getY() + rng.nextFloat() * face.getHeight() }));
+    }
+    const Colour ink (0xff1d1a16), red (0xffbf3322);
+    const Point<float> pivot (face.getCentreX(), face.getBottom() + face.getHeight() * 0.55f);
+    const float R = face.getHeight() * 1.18f, span = 0.62f;   // (the arc: +-0.62 rad)
+    auto at = [&] (float c, float r) { const float a = c / 50.0f * span; return Point<float> (pivot.x + std::sin (a) * r, pivot.y - std::cos (a) * r); };
+    // the arc and its marks
+    Path arc; arc.addCentredArc (pivot.x, pivot.y, R, R, 0.0f, -span, span, true);
+    g.setColour (ink); g.strokePath (arc, PathStrokeType (1.2f));
+    Path inTune; inTune.addCentredArc (pivot.x, pivot.y, R + 3.0f, R + 3.0f, 0.0f, -span * 0.1f, span * 0.1f, true);
+    g.setColour (red); g.strokePath (inTune, PathStrokeType (4.0f));
+    for (int c = -50; c <= 50; c += 5)
+    {
+        const bool big = c % 25 == 0, mid = c % 10 == 0;
+        g.setColour (ink);
+        g.drawLine (Line<float> (at ((float) c, R), at ((float) c, R - (big ? 13.0f : mid ? 9.0f : 6.0f))), big ? 1.6f : 1.0f);
+        if (big || c == -10 || c == 10)
+        {
+            g.setFont (KintsugiFonts::serif (big ? 11.0f : 9.0f, true));
+            const auto p = at ((float) c, R + 12.0f);
+            g.drawText (c > 0 ? "+" + String (c) : String (c), Rectangle<float> (40.0f, 12.0f).withCentre (p), Justification::centred);
+        }
+    }
+    g.setFont (KintsugiFonts::serif (10.0f, true).withExtraKerningFactor (0.2f));
+    g.drawText ("FLAT", Rectangle<float> (face.getX() + 12.0f, face.getY() + 8.0f, 60.0f, 12.0f), Justification::centredLeft);
+    g.drawText ("SHARP", Rectangle<float> (face.getRight() - 72.0f, face.getY() + 8.0f, 60.0f, 12.0f), Justification::centredRight);
+    g.setFont (KintsugiFonts::serif (7.5f).withExtraKerningFactor (0.3f));
+    g.drawText ("CENTS", Rectangle<float> (80.0f, 10.0f).withCentre ({ face.getCentreX() + 34.0f, face.getY() + 76.0f }), Justification::centred);
+    // the note, big, and its frequency
+    g.setColour (ink);
+    g.setFont (KintsugiFonts::serif (54.0f, true));
+    const auto nb = Rectangle<float> (80.0f, 56.0f).withCentre ({ face.getCentreX() - 6.0f, face.getBottom() - 46.0f });
+    g.drawText (note, nb, Justification::centred);
+    g.setFont (KintsugiFonts::serif (18.0f, true));
+    g.drawText (octave, Rectangle<float> (24.0f, 20.0f).withPosition (nb.getRight() - 14.0f, nb.getBottom() - 24.0f), Justification::centredLeft);
+    g.setFont (KintsugiFonts::serif (10.0f).withExtraKerningFactor (0.12f));
+    g.drawText (hz, Rectangle<float> (120.0f, 12.0f).withCentre ({ face.getCentreX(), face.getBottom() - 10.0f }), Justification::centred);
+    // the needle, from below the face
+    {
+        Graphics::ScopedSaveState s2 (g);
+        g.reduceClipRegion (face.toNearestInt());
+        const auto tip = at (cents, R + 2.0f), base = at (cents, R - face.getHeight() * 1.2f);
+        g.setColour (Colours::black.withAlpha (0.18f)); g.drawLine (Line<float> (base.translated (1.5f, 1.5f), tip.translated (1.5f, 1.5f)), 1.6f);
+        g.setColour (Colour (0xff141210)); g.drawLine (Line<float> (base, tip), 1.4f);
+    }
+    // the glass
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.16f), face.getX(), face.getY(), Colours::white.withAlpha (0.0f), face.getX() + face.getWidth() * 0.5f, face.getBottom(), false));
+    g.fillRect (face);
+    g.setColour (Colours::black.withAlpha (0.25f)); g.drawRect (face, 1.0f);
+}
+
+// page 3: the tuner (guitar, bass, ukulele, violin): the instrument, the meter, the strings
+static Page page3()
+{
+    Page P;
+    auto& L = P.L;
+    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
+    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
+    L.grooveY = 66.0f;
+    L.maker = {};
+    L.keys.push_back (mk ("back", { 262.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
+    const char* inst[] = { "GUITAR", "BASS", "UKULELE", "VIOLIN" };
+    for (int k = 0; k < 4; ++k)
+        L.keys.push_back (mk ("i" + String (k), { 352.0f + (float) k * 92.0f, 18.0f, 86.0f, 32.0f }, inst[k], "", false, true));
+    P.lit.insert ("i0");
+    // the meter, centred; the in-tune lamp and the reference pitch to its left
+    const Rectangle<float> win (258.0f, 88.0f, 320.0f, 186.0f);
+    P.extra = [win] (Graphics& g)
+    {
+        paintTunerMeter (g, win, 3.0f, "A", "2", "110.2 HZ");
+        paintLamp (g, { 148.0f, 120.0f }, "amber", 1.0f);
+    };
+    P.words.push_back ({ { 148.0f, 146.0f }, "IN TUNE" });
+    P.knobs.push_back ({ "A = 440", { 148.0f, 222.0f }, 50.0f, 0.5f, "cream", {}, "ref" });
+    // the strings: tap one to hear it; the one being tuned lights by itself
+    const char* strings[] = { "E2", "A2", "D3", "G3", "B3", "E4" };
+    const float kw = 62.0f, gap = 10.0f, total = 6 * kw + 5 * gap, x = (836.0f - total) * 0.5f;
+    for (int k = 0; k < 6; ++k)
+        L.keys.push_back (mk ("s" + String (k), { x + (float) k * (kw + gap), 304.0f, kw, 44.0f }, strings[k], "", false, false));
+    P.lit.insert ("s1");
+    P.words.push_back ({ { 418.0f, 292.0f }, "STRINGS" });
+    // the needle's damping and the sound: a small lever-like choice on the right
+    P.knobs.push_back ({ "Volume", { 690.0f, 222.0f }, 50.0f, 0.4f, "brass", {}, "tone" });
+    P.words.push_back ({ { 690.0f, 146.0f }, "REFERENCE TONE" });
     return P;
 }
 
@@ -690,5 +795,7 @@ int main (int argc, char** argv)
     auto p1 = Tape::page1(); auto p2 = Tape::page2();
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p1, scale), scale), out.getChildFile ("Tape244-page1.png"));
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p2, scale), scale), out.getChildFile ("Tape244-page2.png"));
+    auto p3 = Tape::page3();
+    Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p3, scale), scale), out.getChildFile ("Tape244-page3.png"));
     return 0;
 }
