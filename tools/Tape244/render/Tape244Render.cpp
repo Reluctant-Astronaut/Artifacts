@@ -156,7 +156,253 @@ struct CassetteStyle
     std::vector<std::pair<Colour, float>> bands = {};   // bold bands across the label's lower half, top down (heights)
     Colour surround = Colours::transparentBlack;        // a coloured surround round the window
     Colour rule = Colour (0xff7d8fb0);
+    String name = {};                 // what the drawer calls it
+    int sound = -1;                   // which sound it has (0 normal, 1 chrome, 2 metal, 3 bargain; -1: its own index)
+    bool paper = true;                // a paper label (or the artwork printed straight on the shell)
+    float wear = 0.0f;                // how used it looks
+    std::function<void (Graphics&, const struct CassetteArt&, Random&)> art = {};
 };
+struct CassetteArt { Rectangle<float> sh, lab, rw; float ly; bool sideB; };
+static Font sansFont (float h, const char* family = "Fira Sans", bool bold = true)
+{
+    return Font (FontOptions (family, h, bold ? Font::bold : Font::plain));
+}
+// a used cassette: the print faded and yellowed, scuffs on the shell, grime in the corners
+static void wearCassette (Graphics& g, Rectangle<float> sh, Rectangle<float> lab, float wear, Random& r)
+{
+    g.setColour (Colour (0xfff1e6c6).withAlpha (0.16f * wear)); g.fillRoundedRectangle (lab, 2.0f);
+    for (int i = 0; i < (int) (40 * wear); ++i)
+    {
+        const Point<float> a (sh.getX() + r.nextFloat() * sh.getWidth(), sh.getY() + r.nextFloat() * sh.getHeight());
+        const float len = 3.0f + r.nextFloat() * 14.0f, ang = r.nextFloat() * MathConstants<float>::pi;
+        g.setColour (Colours::white.withAlpha (0.06f + 0.14f * r.nextFloat() * wear));
+        g.drawLine (Line<float> (a, a.getPointOnCircumference (len, ang)), 0.3f + 0.3f * r.nextFloat());
+    }
+    for (int i = 0; i < (int) (120 * wear); ++i)
+    {
+        const Point<float> p (sh.getX() + r.nextFloat() * sh.getWidth(), sh.getY() + r.nextFloat() * sh.getHeight());
+        g.setColour (Colour (0xff3b2c18).withAlpha (0.05f + 0.12f * r.nextFloat() * wear));
+        g.fillEllipse (Rectangle<float> (0.4f + r.nextFloat() * 1.4f, 0.4f + r.nextFloat() * 1.2f).withCentre (p));
+    }
+    g.setColour (Colours::black.withAlpha (0.10f * wear)); g.drawRoundedRectangle (lab.reduced (0.5f), 2.0f, 1.2f);
+}
+// ---- the extra looks: each an invented maker's cassette, some well used
+static void sideMark (Graphics& g, Point<float> c, bool sideB, Colour ink, float d = 9.0f, Colour fill = Colours::transparentBlack)
+{
+    if (fill.getAlpha() > 0) { g.setColour (fill); g.fillEllipse (Rectangle<float> (d, d).withCentre (c)); }
+    g.setColour (ink); g.drawEllipse (Rectangle<float> (d, d).withCentre (c), 0.8f);
+    g.setFont (KintsugiFonts::serif (d * 0.75f, true)); g.drawText (sideB ? "B" : "A", Rectangle<float> (d, d).withCentre (c.translated (0.0f, 0.3f)), Justification::centred);
+}
+static void windowScale (Graphics& g, Rectangle<float> rw, Colour ink)   // 100 . 50 . 0 under the window
+{
+    g.setColour (ink.withAlpha (0.75f));
+    for (int i = 0; i <= 10; ++i) { const float x = rw.getX() + 16.0f + (rw.getWidth() - 32.0f) * (float) i / 10.0f; g.fillRect (x - 0.2f, rw.getBottom() + 1.0f, 0.4f, i % 5 == 0 ? 2.2f : 1.3f); }
+    g.setFont (sansFont (3.4f, "Fira Sans", false));
+    const char* n[] = { "100", "50", "0" };
+    for (int i = 0; i < 3; ++i) g.drawText (n[i], Rectangle<float> (12.0f, 4.0f).withCentre ({ rw.getX() + 16.0f + (rw.getWidth() - 32.0f) * (float) i * 0.5f, rw.getBottom() + 5.2f }), Justification::centred);
+}
+static void bigPacks (Graphics& g, const CassetteArt& a)   // a clear shell: the whole tape pack shows round the window
+{
+    Graphics::ScopedSaveState s (g);
+    Path sp; sp.addRoundedRectangle (a.sh, 4.0f); g.reduceClipRegion (sp);
+    const Point<float> l (a.rw.getX() + a.rw.getWidth() * 0.22f, a.rw.getCentreY()), rr (a.rw.getRight() - a.rw.getWidth() * 0.22f, a.rw.getCentreY());
+    for (auto [c, R] : { std::pair (l, a.rw.getHeight() * 1.04f), std::pair (rr, a.rw.getHeight() * 0.78f) })
+    {
+        g.setGradientFill (ColourGradient (Colour (0xcc3a2a1f), c.x, c.y, Colour (0xcc17100b), c.x + R, c.y, true));
+        g.fillEllipse (Rectangle<float> (R * 2, R * 2).withCentre (c));
+        g.setColour (Colours::white.withAlpha (0.05f));
+        for (float q = R * 0.45f; q < R; q += 2.2f) g.drawEllipse (Rectangle<float> (q * 2, q * 2).withCentre (c), 0.35f);
+    }
+}
+static Path slant (float x0, float y0, float x1, float y1, float w)   // a band of width w along a line
+{
+    Path p; const Line<float> ln (x0, y0, x1, y1);
+    const auto n = Point<float> (-(y1 - y0), x1 - x0) / ln.getLength() * (w * 0.5f);
+    p.startNewSubPath (Point<float> (x0, y0) + n); p.lineTo (Point<float> (x1, y1) + n); p.lineTo (Point<float> (x1, y1) - n); p.lineTo (Point<float> (x0, y0) - n); p.closeSubPath();
+    return p;
+}
+static void extraLooks (std::vector<CassetteStyle>& v)
+{
+    const String mu (CharPointer_UTF8 ("\xc2\xb5"));
+    auto base = v[0];
+    base.bands = {}; base.surround = Colours::transparentBlack; base.spots = 0.0f; base.brushed = false; base.clear = false;
+    // KOMET SX: a clear, yellowed shell, cyan and pink bands slanting across it (chrome)
+    { auto s = base; s.name = "KOMET SX"; s.sound = 1; s.paper = false; s.clear = true; s.wear = 0.5f;
+      s.shellA = Colour (0xffcdbb7a); s.shellB = Colour (0xff8f7a3c); s.trap = Colour (0xffa18c52); s.ink = Colour (0xff2a2620); s.hub = Colour (0xfff0e6cc);
+      s.art = [] (Graphics& g, const CassetteArt& a, Random&)
+      {
+          bigPacks (g, a);
+          { Graphics::ScopedSaveState c (g); g.reduceClipRegion (a.lab.toNearestInt());
+            for (int k = 0; k < 4; ++k)
+            {
+                const float x0 = a.lab.getCentreX() + 4.0f + (float) k * 14.0f;
+                g.setColour ((k < 2 ? Colour (0xff5fb7cf) : Colour (0xffc65a7d)).withAlpha (0.88f));
+                g.fillPath (slant (x0, a.lab.getBottom() + 6.0f, x0 + 34.0f, a.lab.getY() - 6.0f, 10.0f));
+            } }
+          g.setColour (a.lab.isEmpty() ? Colours::black : Colour (0xff2a2620).withAlpha (0.8f));
+          g.setFont (sansFont (10.0f, "Archivo Black").withExtraKerningFactor (0.04f));
+          g.drawText ("KOMET", Rectangle<float> (a.lab.getX() + 3.0f, a.lab.getY() + 1.0f, 60.0f, 12.0f), Justification::centredLeft);
+          g.setFont (sansFont (5.0f).withExtraKerningFactor (0.2f));
+          g.drawText ("SX 60  HIGH BIAS", Rectangle<float> (a.lab.getX() + 4.0f, a.lab.getY() + 12.0f, 60.0f, 6.0f), Justification::centredLeft);
+          sideMark (g, { a.lab.getX() + 9.0f, a.lab.getY() + 25.0f }, a.sideB, Colour (0xff2a2620));
+      };
+      v.push_back (s); }
+    // ORBITA: a solid orange shell, two little white strips to write on, the window moulded in (normal)
+    { auto s = base; s.name = "ORBITA"; s.sound = 0; s.paper = false; s.wear = 0.3f;
+      s.shellA = Colour (0xffeb8a35); s.shellB = Colour (0xffc5611c); s.trap = Colour (0xffb5561a); s.ink = Colour (0xff3b2412); s.hub = Colour (0xfff4efe4); s.rule = Colour (0xff9a4a14);
+      s.art = [] (Graphics& g, const CassetteArt& a, Random&)
+      {
+          const float w = a.lab.getWidth() * 0.42f;
+          for (auto x : { a.lab.getX() + 2.0f, a.lab.getRight() - w - 2.0f })
+          {
+              g.setColour (Colours::black.withAlpha (0.15f)); g.fillRect (x + 0.5f, a.lab.getY() + 3.0f, w, 13.0f);
+              g.setColour (Colour (0xfff3eee2)); g.fillRect (x, a.lab.getY() + 2.5f, w, 13.0f);
+          }
+          g.setColour (Colour (0xff3b2412));
+          g.setFont (sansFont (8.0f, "Anton").withExtraKerningFactor (0.12f));
+          g.drawText ("ORBITA", Rectangle<float> (a.lab.getX() + 15.0f, a.lab.getY() + 3.0f, w - 14.0f, 12.0f), Justification::centredLeft);
+          g.drawText ("C-60", Rectangle<float> (a.lab.getRight() - w, a.lab.getY() + 3.0f, w - 6.0f, 12.0f), Justification::centredRight);
+          sideMark (g, { a.lab.getX() + 9.0f, a.lab.getY() + 9.0f }, a.sideB, Colour (0xff3b2412), 8.0f);
+          const auto sr = a.rw.expanded (7.0f, 4.0f);
+          g.setColour (Colour (0xffcf6c1f)); g.fillRoundedRectangle (sr, sr.getHeight() * 0.5f);
+          g.setColour (Colours::black.withAlpha (0.18f)); g.drawRoundedRectangle (sr, sr.getHeight() * 0.5f, 0.7f);
+          windowScale (g, a.rw.withY (a.rw.getY() - 0.5f), Colour (0xff6a300c));
+      };
+      v.push_back (s); }
+    // POLARIS: an off-white shell gone grubby, a band of green chevrons through the window (chrome)
+    { auto s = base; s.name = "POLARIS"; s.sound = 1; s.paper = false; s.wear = 0.6f;
+      s.shellA = Colour (0xffe9e2d0); s.shellB = Colour (0xffc4baa2); s.trap = Colour (0xffa69c84); s.ink = Colour (0xff6a6656); s.hub = Colour (0xfff6f2e8);
+      s.art = [] (Graphics& g, const CassetteArt& a, Random&)
+      {
+          const auto band = Rectangle<float> (a.lab.getX(), a.rw.getY() - 6.0f, a.lab.getWidth(), a.rw.getHeight() + 12.0f);
+          { Graphics::ScopedSaveState c (g); g.reduceClipRegion (band.toNearestInt());
+            g.setColour (Colour (0xff6fb24a));
+            for (float x = band.getX() - 6.0f; x < band.getRight() + 6.0f; x += 4.4f)
+            {
+                const bool left = x < band.getCentreX(); const float dx = left ? 4.0f : -4.0f;
+                Path p; p.startNewSubPath (x, band.getY()); p.lineTo (x + dx, band.getCentreY()); p.lineTo (x, band.getBottom());
+                g.strokePath (p, PathStrokeType (1.3f));
+            } }
+          g.fillRect (band.getX(), band.getY() - 1.2f, band.getWidth(), 0.8f); g.fillRect (band.getX(), band.getBottom() + 0.4f, band.getWidth(), 0.8f);
+          const auto sr = a.rw.expanded (8.0f, 3.5f);
+          g.setColour (Colour (0xffece6d6)); g.fillRoundedRectangle (sr, sr.getHeight() * 0.5f);
+          g.setColour (Colours::black.withAlpha (0.12f)); g.drawRoundedRectangle (sr, sr.getHeight() * 0.5f, 0.6f);
+          g.setColour (Colour (0xff6a6656).withAlpha (0.55f));
+          g.setFont (sansFont (7.0f).withExtraKerningFactor (0.3f));
+          g.drawText ("POLARIS", Rectangle<float> (a.lab.getX(), a.lab.getY() + 6.0f, a.lab.getWidth(), 9.0f), Justification::centred);
+          g.setFont (sansFont (4.5f, "Fira Sans", false).withExtraKerningFactor (0.3f));
+          g.drawText ("CHROME  C-60", Rectangle<float> (a.lab.getX(), a.lab.getY() + 15.0f, a.lab.getWidth(), 6.0f), Justification::centred);
+          sideMark (g, { a.lab.getX() + 9.0f, a.lab.getY() + 10.0f }, a.sideB, Colour (0xff6a6656).withAlpha (0.7f), 8.0f);
+          windowScale (g, a.rw, Colour (0xff6a6656));
+      };
+      v.push_back (s); }
+    // NOVA: a well-loved one, its label half peeled away, the print faded (the bargain sound: worn and wobbly)
+    { auto s = base; s.name = "NOVA"; s.sound = 3; s.clear = true; s.wear = 1.0f;
+      s.shellA = Colour (0xffcbc2a0); s.shellB = Colour (0xff8e8564); s.trap = Colour (0xff8a8060); s.labA = Colour (0xffe4d29c); s.labB = Colour (0xffc8b27a); s.ink = Colour (0xff2a1d12); s.hub = Colour (0xffece3cb);
+      s.art = [] (Graphics& g, const CassetteArt& a, Random& r)
+      {
+          const auto L = a.lab;
+          { Graphics::ScopedSaveState c (g); Path lp; lp.addRoundedRectangle (L, 2.0f); g.reduceClipRegion (lp);
+            g.setColour (Colour (0xffc8432a)); g.fillRect (L.getX(), a.ly + 1.0f, L.getWidth(), a.rw.getHeight() + 2.0f);
+            for (int k = 0; k < 3; ++k) { const float x0 = L.getX() + 92.0f + (float) k * 12.0f; g.fillPath (slant (x0, a.ly + 2.0f, x0 + 22.0f, L.getY() - 4.0f, 6.0f)); }
+            g.setColour (Colour (0xffc9a243)); g.fillRect (L.getX(), L.getBottom() - 9.5f, L.getWidth(), 1.0f);
+            g.setColour (Colour (0xff1a1712)); g.fillRect (L.getX(), L.getBottom() - 8.5f, L.getWidth(), 8.5f); }
+          g.setColour (Colour (0xff2a1d12).withAlpha (0.5f));
+          for (float y : { L.getY() + 12.0f, L.getY() + 22.0f }) g.fillRect (L.getX() + 6.0f, y, 80.0f, 0.5f);
+          g.setColour (Colour (0xff2a1d12)); g.setFont (sansFont (9.0f, "Archivo Black"));
+          g.drawText ("NOVA", Rectangle<float> (L.getX() + 4.0f, L.getY() + 1.5f, 50.0f, 11.0f), Justification::centredLeft);
+          // the peeled patch: paper torn away to its glue, the shell showing through
+          Path patch; const Point<float> c (L.getX() + 26.0f, L.getY() + 16.0f);
+          for (int i = 0; i <= 24; ++i)
+          {
+              const float ang = (float) i / 24.0f * MathConstants<float>::twoPi, rad = 13.0f + 7.0f * r.nextFloat();
+              const auto p = c.getPointOnCircumference (rad * 1.25f, rad * 0.8f, ang);
+              if (i == 0) patch.startNewSubPath (p); else patch.lineTo (p);
+          }
+          patch.closeSubPath();
+          { Graphics::ScopedSaveState cl (g); g.reduceClipRegion (L.toNearestInt());
+            g.setColour (Colour (0xffd9c99c)); g.fillPath (patch);
+            for (int i = 0; i < 160; ++i)   // paper fibres and glue
+            {
+                const auto p = c.translated ((r.nextFloat() - 0.5f) * 40.0f, (r.nextFloat() - 0.5f) * 26.0f);
+                if (! patch.contains (p)) continue;
+                g.setColour ((r.nextBool() ? Colour (0xfff4ead0) : Colour (0xff9b8a5e)).withAlpha (0.35f + 0.4f * r.nextFloat()));
+                g.fillEllipse (Rectangle<float> (0.6f + r.nextFloat() * 1.8f, 0.5f + r.nextFloat()).withCentre (p));
+            }
+            g.setColour (Colour (0xff8a7448).withAlpha (0.7f)); g.strokePath (patch, PathStrokeType (0.6f)); }
+          sideMark (g, { a.rw.getRight() + 12.0f, a.rw.getCentreY() }, a.sideB, Colour (0xfff2e8cc), 9.0f);
+      };
+      v.push_back (s); }
+    // VEGA: a black shell, a cream label with three stripes across its corner, the side big (normal)
+    { auto s = base; s.name = "VEGA"; s.sound = 0; s.wear = 0.25f;
+      s.shellA = Colour (0xff2a2a2a); s.shellB = Colour (0xff0d0d0d); s.trap = Colour (0xff141414); s.labA = Colour (0xfff1ead6); s.labB = Colour (0xffdcd2b8); s.ink = Colour (0xff1f2f63); s.hub = Colour (0xfff3efe6);
+      s.surround = Colour (0xff161616);
+      s.art = [] (Graphics& g, const CassetteArt& a, Random&)
+      {
+          const auto L = a.lab;
+          { Graphics::ScopedSaveState c (g); Path lp; lp.addRoundedRectangle (L, 2.0f); g.reduceClipRegion (lp);
+            const Colour cs[] = { Colour (0xffefc23a), Colour (0xffd2402e), Colour (0xff2f4f9a) };
+            for (int k = 0; k < 3; ++k) { const float o = 16.0f + (float) k * 5.2f; g.setColour (cs[k]); g.fillPath (slant (L.getX() + o + 30.0f, L.getY() - 30.0f, L.getX() - 30.0f, L.getY() + o + 30.0f, 4.6f)); } }
+          g.setColour (Colour (0xff1f2f63));
+          g.setFont (sansFont (15.0f)); g.drawText (a.sideB ? "B" : "A", Rectangle<float> (L.getX() + 24.0f, L.getY() + 8.0f, 14.0f, 16.0f), Justification::centred);
+          g.setColour (Colour (0xff1f2f63).withAlpha (0.6f));
+          for (float y : { L.getY() + 10.0f, L.getY() + 18.0f, L.getY() + 26.0f }) g.fillRect (L.getX() + 40.0f, y, L.getWidth() - 46.0f, 0.5f);
+          g.setColour (Colour (0xff1f2f63)); g.setFont (sansFont (6.0f, "Archivo Black").withExtraKerningFactor (0.1f));
+          g.drawText ("VEGA", Rectangle<float> (L.getX() + 1.0f, a.rw.getCentreY() - 4.0f, a.rw.getX() - L.getX() - 5.0f, 8.0f), Justification::centred);
+          g.setFont (sansFont (5.0f).withExtraKerningFactor (0.1f));
+          g.drawText ("C60", Rectangle<float> (a.rw.getRight() + 5.0f, a.rw.getCentreY() - 4.0f, L.getRight() - a.rw.getRight() - 6.0f, 8.0f), Justification::centred);
+      };
+      v.push_back (s); }
+    // NEBULA HX: a clear silver shell, a perspective grid over a red and a black band (metal)
+    { auto s = base; s.name = "NEBULA HX"; s.sound = 2; s.clear = true; s.wear = 0.15f;
+      s.shellA = Colour (0xffdcdfe2); s.shellB = Colour (0xff9ea4a9); s.trap = Colour (0xff7d8387); s.labA = Colour (0xfff6f6f3); s.labB = Colour (0xffe2e2de); s.ink = Colour (0xff111111); s.hub = Colour (0xffe9ecee);
+      s.art = [] (Graphics& g, const CassetteArt& a, Random& r)
+      {
+          const auto L = a.lab;
+          { Graphics::ScopedSaveState c (g); Path lp; lp.addRoundedRectangle (L, 2.0f); g.reduceClipRegion (lp);
+            const auto top = L.withBottom (a.ly + 1.0f);
+            g.setColour (Colour (0xff1a1a1a).withAlpha (0.75f));
+            const Point<float> vp (top.getCentreX(), top.getY() - 26.0f);
+            for (int k = -14; k <= 14; ++k) g.drawLine (Line<float> (vp, { top.getCentreX() + (float) k * 9.0f, top.getBottom() }), 0.4f);
+            for (int k = 0; k < 7; ++k) { const float t = (float) k / 6.0f; g.fillRect (top.getX(), top.getY() + top.getHeight() * t * t, top.getWidth(), 0.4f); }
+            g.setColour (Colour (0xffd8432f)); g.fillRect (L.getX(), a.ly + 1.0f, L.getWidth(), a.rw.getHeight() - 4.0f);
+            g.setColour (Colour (0xff111111)); g.fillRect (L.getX(), a.rw.getBottom() - 3.0f, L.getWidth(), L.getBottom() - a.rw.getBottom() + 3.0f);
+            for (int i = 0; i < 60; ++i) { g.setColour (Colour (0xffd9b860).withAlpha (0.5f * r.nextFloat())); g.fillEllipse (L.getX() + r.nextFloat() * L.getWidth(), a.rw.getBottom() - 2.0f + r.nextFloat() * 9.0f, 0.6f, 0.6f); } }
+          g.setColour (Colour (0xfff2f2ee)); g.setFont (sansFont (5.6f, "Archivo Black").withExtraKerningFactor (0.08f));
+          g.drawFittedText ("NEBULA", Rectangle<float> (L.getX() + 1.0f, a.rw.getBottom() - 2.0f, a.rw.getX() - L.getX() - 3.0f, 8.0f).toNearestInt(), Justification::centred, 1, 0.4f);
+          g.setColour (Colour (0xffd9b860)); g.setFont (sansFont (4.6f).withExtraKerningFactor (0.2f));
+          g.drawFittedText ("HX METAL", Rectangle<float> (a.rw.getRight() + 2.0f, a.rw.getBottom() - 2.0f, L.getRight() - a.rw.getRight() - 3.0f, 8.0f).toNearestInt(), Justification::centred, 1, 0.4f);
+          sideMark (g, { L.getX() + 9.0f, L.getY() + 9.0f }, a.sideB, Colour (0xff111111), 9.0f, Colour (0xfff6f6f3));
+      };
+      v.push_back (s); }
+    // FERRO 60: an index strip above, the rest of the label orange, the length printed big (normal, faded)
+    { auto s = base; s.name = "FERRO 60"; s.sound = 0; s.clear = true; s.wear = 0.6f;
+      s.shellA = Colour (0xffc3c1b8); s.shellB = Colour (0xff7f7d75); s.trap = Colour (0xff6e6c64); s.labA = Colour (0xfff4efe0); s.labB = Colour (0xffe5dcc4); s.ink = Colour (0xff3a2414); s.hub = Colour (0xffefeae0);
+      s.surround = Colour (0xff4a4232);
+      s.art = [mu] (Graphics& g, const CassetteArt& a, Random&)
+      {
+          const auto L = a.lab;
+          { Graphics::ScopedSaveState c (g); Path lp; lp.addRoundedRectangle (L, 2.0f); g.reduceClipRegion (lp);
+            g.setColour (Colour (0xffe8cf6a)); g.fillRect (L.getX(), L.getY(), 9.0f, a.ly - 5.0f - L.getY());
+            g.setGradientFill (ColourGradient (Colour (0xffea7a30), L.getX(), a.ly, Colour (0xffd8622a), L.getRight(), L.getBottom(), false));
+            g.fillRect (L.getX(), a.ly - 5.0f, L.getWidth(), L.getBottom() - a.ly + 5.0f); }
+          g.setColour (Colour (0xff3a2414).withAlpha (0.55f));
+          for (float y : { L.getY() + 13.0f, L.getY() + 22.0f }) g.fillRect (L.getX() + 11.0f, y, L.getWidth() - 15.0f, 0.5f);
+          g.setColour (Colour (0xff3a2414)); g.setFont (sansFont (4.2f).withExtraKerningFactor (0.15f));
+          g.drawText ("INDEX", Rectangle<float> (L.getX() + 12.0f, L.getY() + 2.0f, 30.0f, 5.0f), Justification::centredLeft);
+          g.setFont (sansFont (15.0f, "Archivo Black"));
+          g.drawText ("60", Rectangle<float> (a.rw.getRight() + 4.0f, a.rw.getY() + 2.0f, L.getRight() - a.rw.getRight() - 6.0f, 16.0f), Justification::centred);
+          g.setFont (sansFont (11.0f)); g.drawText (a.sideB ? "B" : "A", Rectangle<float> (L.getX() + 3.0f, a.rw.getY() + 1.0f, 12.0f, 12.0f), Justification::centredLeft);
+          g.setFont (sansFont (4.0f).withExtraKerningFactor (0.15f));
+          g.drawText ("SIDE", Rectangle<float> (L.getX() + 12.0f, a.rw.getY() + 5.0f, 14.0f, 5.0f), Justification::centredLeft);
+          g.drawText ("FERRO", Rectangle<float> (L.getX() + 3.0f, a.rw.getY() + 16.0f, 22.0f, 5.0f), Justification::centredLeft);
+          g.setFont (sansFont (3.4f).withExtraKerningFactor (0.1f));
+          g.drawText ("NORMAL", Rectangle<float> (a.rw.getRight() + 3.0f, a.rw.getY() + 18.0f, L.getRight() - a.rw.getRight() - 4.0f, 4.0f), Justification::centred);
+          g.drawText ("120" + mu + "s", Rectangle<float> (a.rw.getRight() + 3.0f, a.rw.getY() + 22.0f, L.getRight() - a.rw.getRight() - 4.0f, 4.0f), Justification::centred);
+      };
+      v.push_back (s); }
+}
+
 static const CassetteStyle& cassetteStyle (int t)
 {
     const String mu (CharPointer_UTF8 ("\xc2\xb5")), two (CharPointer_UTF8 ("\xe2\x82\x82"));
@@ -181,9 +427,12 @@ static const CassetteStyle& cassetteStyle (int t)
           { Colour (0xff2f5fb0), Colour (0xffc23b2e) }, 3, 0.5f, false, false,
           { { Colour (0x00000000), 2.0f }, { Colour (0xffcfc77e), 60.0f } }, Colour (0xff4fb062), Colour (0xffd0574a) },
     };
-    return styles[(size_t) jlimit (0, (int) styles.size() - 1, t)];
+    static const std::vector<CassetteStyle> all = [] { auto v = styles; v[0].name = "NORMAL"; v[1].name = "CHROME"; v[2].name = "METAL"; v[3].name = "BARGAIN";
+                                                       for (int i = 0; i < 4; ++i) v[(size_t) i].sound = i; extraLooks (v); return v; } ();
+    return all[(size_t) jlimit (0, (int) all.size() - 1, t)];
 }
 static int cassetteType = 0;   // (the type being drawn)
+static int cassetteCount() { int n = 0; while (&cassetteStyle (n) != &cassetteStyle (n + 1)) ++n; return n + 1; }
 
 // the reel's hub alone (its teeth as its type has them), centred on (0, 0), turned by angle
 static void paintHub (Graphics& g, Point<float> c, float hub, float angle)
@@ -254,8 +503,11 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     }
     // the label: yellowed paper, stripes along the top, the side, C-60, ruled lines and the song
     const auto lab = Rectangle<float> (sh.getX() + 8.0f, sh.getY() + 4.0f, sh.getWidth() - 16.0f, sh.getHeight() - bh - 9.0f);
-    g.setGradientFill (ColourGradient (st.labA, lab.getX(), lab.getY(), st.labB, lab.getRight(), lab.getBottom(), false));
-    g.fillRoundedRectangle (lab, 2.0f);
+    if (st.paper)
+    {
+        g.setGradientFill (ColourGradient (st.labA, lab.getX(), lab.getY(), st.labB, lab.getRight(), lab.getBottom(), false));
+        g.fillRoundedRectangle (lab, 2.0f);
+    }
     if (st.brushed)   // brushed steel
         for (int i = 0; i < 140; ++i)
         {
@@ -263,12 +515,16 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
             const float y = lab.getY() + r.nextFloat() * lab.getHeight(), x = lab.getX() + r.nextFloat() * lab.getWidth() * 0.6f;
             g.fillRect (x, y, 10.0f + r.nextFloat() * lab.getWidth() * 0.4f, 0.35f);
         }
+    const float ly = lab.getY() + 33.0f;
+    const auto rw = Rectangle<float> (lab.getX() + lab.getWidth() * 0.18f, ly + 4.0f, lab.getWidth() * 0.64f, lab.getBottom() - ly - 7.0f);
     for (int i = 0; i < (int) (30 * st.spots); ++i)   // age spots
     {
         g.setColour (Colour (0xff8a6a3a).withAlpha (0.05f + 0.07f * r.nextFloat()));
         g.fillEllipse (Rectangle<float> (1.0f + r.nextFloat() * 3.0f, 1.0f + r.nextFloat() * 2.0f)
                            .withCentre ({ lab.getX() + r.nextFloat() * lab.getWidth(), lab.getY() + r.nextFloat() * lab.getHeight() }));
     }
+    if (st.art) { CassetteArt a { sh, lab, rw, ly, sideB }; st.art (g, a, r); }   // a look with its own artwork
+    else {
     // the stripes and the maker's name: each type its own way
     {
         const auto nb = Rectangle<float> (122.0f, 9.0f).withCentre ({ lab.getCentreX(), lab.getY() + 7.8f });
@@ -310,7 +566,6 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     g.setColour (st.ink); g.drawEllipse (Rectangle<float> (11.0f, 11.0f).withCentre (sc), 0.9f);
     g.setFont (KintsugiFonts::serif (8.5f, true)); g.drawText (sideB ? "B" : "A", Rectangle<float> (11.0f, 11.0f).withCentre (sc.translated (0.0f, 0.3f)), Justification::centred);
     // ruled line and the song in pen, a little slanted
-    const float ly = lab.getY() + 33.0f;
     {   // bold bands across the label's lower half
         Graphics::ScopedSaveState bs (g);
         Path lp; lp.addRoundedRectangle (lab, 2.0f); g.reduceClipRegion (lp);
@@ -318,8 +573,8 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
         for (auto& [c, h] : st.bands) { g.setColour (c); g.fillRect (lab.getX(), by, lab.getWidth(), h); by += h; }
     }
     g.setColour (st.rule.withAlpha (0.6f)); g.fillRect (lab.getX() + 5.0f, ly, lab.getWidth() - 10.0f, 0.6f);
+    }
     // the window through the label onto the reels
-    const auto rw = Rectangle<float> (lab.getX() + lab.getWidth() * 0.18f, ly + 4.0f, lab.getWidth() * 0.64f, lab.getBottom() - ly - 7.0f);
     if (st.surround.getAlpha() > 0)   // a coloured surround, as a pill round the window
     {
         const auto sr = rw.expanded (4.5f, 2.6f);
@@ -329,6 +584,7 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     g.setColour (Colour (0xff1a1612)); g.fillRoundedRectangle (rw.expanded (1.4f), 3.0f);
     g.setGradientFill (ColourGradient (Colour (0xff2e2721), rw.getX(), rw.getY(), Colour (0xff120f0c), rw.getX(), rw.getBottom(), false));
     g.fillRoundedRectangle (rw, 2.5f);
+    if (st.wear > 0.0f) wearCassette (g, sh, lab, st.wear, r);
     }
     if (! (parts & 2)) return;
     const auto rw = geo.rw; const float ly = geo.ly; const auto lab = geo.lab;
@@ -911,21 +1167,24 @@ int main (int argc, char** argv)
     auto p1 = Tape::page1(); auto p2 = Tape::page2();
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p1, scale), scale), out.getChildFile ("Tape244-page1.png"));
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p2, scale), scale), out.getChildFile ("Tape244-page2.png"));
-    {   // the four cassette types, side by side on the plate's green
-        const float s = 3.0f, cw = 330.0f, chh = 330.0f * 150.0f / 231.0f;
-        juce::Image sheet (juce::Image::ARGB, (int) ((cw * 2 + 90) * s), (int) ((chh * 2 + 110) * s), true);
+    {   // every cassette look, four across on the plate's green
+        const float s = 3.0f, cw = 250.0f, chh = cw * 150.0f / 231.0f;
+        const int n = Tape::cassetteCount(), cols = 4, rows = (n + cols - 1) / cols;
+        juce::Image sheet (juce::Image::ARGB, (int) ((cw * cols + 30 * (cols + 1)) * s), (int) (((chh + 46) * rows + 20) * s), true);
         juce::Graphics g (sheet);
         g.fillAll (juce::Colour (0xff2c4a3a));
         g.addTransform (juce::AffineTransform::scale (s));
-        const juce::String dot (juce::CharPointer_UTF8 ("  \xc2\xb7  ")), names[] = { "TYPE I" + dot + "NORMAL", "TYPE II" + dot + "CHROME", "TYPE IV" + dot + "METAL", "BARGAIN BIN" + dot + "C-90" };
-        for (int t = 0; t < 4; ++t)
+        const juce::String dot (juce::CharPointer_UTF8 ("  \xc2\xb7  "));
+        const char* snd[] = { "NORMAL SOUND", "CHROME SOUND", "METAL SOUND", "BARGAIN SOUND" };
+        for (int t = 0; t < n; ++t)
         {
             Tape::cassetteType = t;
-            const float x = 30.0f + (float) (t % 2) * (cw + 30.0f), y = 26.0f + (float) (t / 2) * (chh + 50.0f);
-            Tape::paintCassette (g, { x, y, cw, cw * 150.0f / 231.0f }, "", false, 0.7f, 0.35f);
+            const auto& st = Tape::cassetteStyle (t);
+            const float x = 30.0f + (float) (t % cols) * (cw + 30.0f), y = 20.0f + (float) (t / cols) * (chh + 46.0f);
+            Tape::paintCassette (g, { x, y, cw, chh }, "", false, 0.7f, 0.35f);
             g.setColour (juce::Colour (0xffe9e1c3));
-            g.setFont (KintsugiFonts::serif (13.0f, true).withExtraKerningFactor (0.2f));
-            g.drawText (names[t], juce::Rectangle<float> (x, y + cw * 150.0f / 231.0f + 12.0f, cw, 16.0f), juce::Justification::centred);
+            g.setFont (KintsugiFonts::serif (11.0f, true).withExtraKerningFactor (0.2f));
+            g.drawText (st.name + dot + snd[st.sound], juce::Rectangle<float> (x, y + chh + 10.0f, cw, 14.0f), juce::Justification::centred);
         }
         Tape::cassetteType = 0;
         Deck::savePNG (sheet, out.getChildFile ("Tape244-cassettes.png"));
