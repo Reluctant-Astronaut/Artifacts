@@ -709,34 +709,92 @@ static void paintSpine (Graphics& g, Rectangle<float> r, int t, float wear)
     g.fillRoundedRectangle (r, 2.0f);
     if (wear > 0.0f) { g.setColour (Colour (0xfff1e6c6).withAlpha (0.22f * wear)); g.fillRect (ins); }
 }
+// the rack's wood, lit as it stands out from the plate: walnut, as the Deck's arm rest. The frame has a rounded
+// outer edge, a flat top and a bevel down into the well; the slats between the cassettes are rounded too.
+static Image renderRackWood (Rectangle<float> rack, float pad, int slots, float scale)
+{
+    const int iw = (int) std::round (rack.getWidth() * scale), ih = (int) std::round (rack.getHeight() * scale);
+    Image img (Image::ARGB, iw, ih, true);
+    Image::BitmapData bd (img, Image::BitmapData::writeOnly);
+    const float Lx = -0.48f, Ly = -0.56f, Lz = 0.68f;
+    const float hx = Lx, hy = Ly, hz = Lz + 1.0f, hl = std::sqrt (hx * hx + hy * hy + hz * hz);
+    const float R = 6.0f * scale, P = pad * scale, sw = (rack.getWidth() - 2 * pad) / (float) slots * scale, slatW = 3.2f * scale;
+    const Colour dk (0xff4a2a14), md (0xff8a5630), lt (0xffc98f55);   // a warm, mid walnut, its grain showing
+    for (int y = 0; y < ih; ++y)
+        for (int x = 0; x < iw; ++x)
+        {
+            const float fx = (float) x + 0.5f, fy = (float) y + 0.5f;
+            const float d = roundedInset (fx, fy, (float) iw, (float) ih, R);
+            if (d < 0.0f) continue;
+            float nx = 0.0f, ny = 0.0f, shade = 1.0f; bool vertical = false;
+            Colour base;
+            if (d < P)   // the frame
+            {
+                const float gx = roundedInset (fx + 1.0f, fy, (float) iw, (float) ih, R) - roundedInset (fx - 1.0f, fy, (float) iw, (float) ih, R);
+                const float gy = roundedInset (fx, fy + 1.0f, (float) iw, (float) ih, R) - roundedInset (fx, fy - 1.0f, (float) iw, (float) ih, R);
+                const float gl = jmax (1.0e-6f, std::sqrt (gx * gx + gy * gy));
+                const float a = d / P;   // 0 at the outer edge, 1 at the well
+                // the profile's slope: up over the roundover, flat, then down the bevel into the well
+                const float slope = a < 0.34f ? 3.2f * std::pow (1.0f - a / 0.34f, 0.7f) : a > 0.8f ? -2.6f : 0.0f;
+                nx = -slope * gx / gl; ny = -slope * gy / gl;
+                vertical = std::abs (gx) > std::abs (gy);
+                base = vertical ? woodAt (fx * 0.6f + 900.0f, fy * 0.6f, 52, dk, md, lt, 0.9f) : woodAt (fy * 0.6f, fx * 0.6f, 51, dk, md, lt, 0.9f);
+            }
+            else         // the well: the back board in shadow, the slats between the cassettes standing up from it
+            {
+                const float wx = fx - P;
+                const float m = std::fmod (wx + sw * 0.5f, sw) - sw * 0.5f;   // distance from the nearest slat's centre
+                const bool slat = std::abs (m) < slatW * 0.5f && wx > sw * 0.5f && wx < (float) iw - 2 * P - sw * 0.5f;
+                if (slat)
+                {
+                    const float t = m / (slatW * 0.5f);
+                    nx = t * 1.4f;
+                    base = woodAt (fx * 0.6f + 400.0f, fy * 0.6f, 53, dk, md, lt, 0.9f);
+                }
+                else
+                {
+                    base = woodAt (fy * 0.6f + 200.0f, fx * 0.6f, 54, dk, md, lt, 0.7f).darker (0.55f);
+                    // the frame's shadow falls into the well from the top and the left
+                    const float din = d - P;
+                    shade *= 0.55f + 0.45f * jlimit (0.0f, 1.0f, din / (6.0f * scale));
+                }
+            }
+            const float nl = std::sqrt (nx * nx + ny * ny + 1.0f);
+            const float ndl = jmax (0.0f, (nx * Lx + ny * Ly + Lz) / nl);
+            shade *= 0.42f + 0.58f * ndl / Lz;
+            const float ndh = jmax (0.0f, (nx * hx + ny * hy + hz) / (nl * hl));
+            const float spec = 0.14f * std::pow (ndh, 14.0f);
+            const float aa = jlimit (0.0f, 1.0f, d);   // (an anti-aliased outer edge)
+            bd.setPixelColour (x, y, Colour::fromFloatRGBA (jlimit (0.0f, 1.0f, base.getFloatRed() * shade + spec),
+                                                            jlimit (0.0f, 1.0f, base.getFloatGreen() * shade + spec * 0.95f),
+                                                            jlimit (0.0f, 1.0f, base.getFloatBlue() * shade + spec * 0.85f), aa));
+        }
+    return img;
+}
 static void paintRack (Graphics& g, Rectangle<float> rack, int loaded, int count, int lifted = -1)
 {
-    // oak: warm, with its grain
-    g.setColour (Colours::black.withAlpha (0.45f)); g.fillRoundedRectangle (rack.translated (2.0f, 4.0f), 5.0f);
-    g.setGradientFill (ColourGradient (Colour (0xffcf9a5a), rack.getX(), rack.getY(), Colour (0xffa56c34), rack.getRight(), rack.getBottom(), false));
-    g.fillRoundedRectangle (rack, 5.0f);
-    Random r (4242);
-    for (int i = 0; i < 90; ++i)
+    // it stands a few millimetres off the plate: a soft shadow below and to the right
+    for (int i = 6; i >= 1; --i)
     {
-        const float y = rack.getY() + r.nextFloat() * rack.getHeight();
-        Path p; p.startNewSubPath (rack.getX(), y);
-        for (float x = rack.getX(); x <= rack.getRight(); x += 20.0f) p.lineTo (x, y + std::sin (x * 0.02f + (float) i) * 1.6f);
-        g.setColour ((r.nextBool() ? Colour (0xff6e4420) : Colour (0xffe8bd7c)).withAlpha (0.08f + 0.1f * r.nextFloat()));
-        g.strokePath (p, PathStrokeType (0.4f + 0.8f * r.nextFloat()));
+        g.setColour (Colours::black.withAlpha (0.07f));
+        g.fillRoundedRectangle (rack.translated (2.5f, 5.0f).expanded ((float) i * 1.2f), 6.0f + (float) i);
     }
-    g.setColour (Colours::white.withAlpha (0.18f)); g.drawRoundedRectangle (rack.reduced (0.6f), 5.0f, 0.8f);
-    const int slots = 12; const float pad = 14.0f, sw = (rack.getWidth() - 2 * pad) / (float) slots;
+    g.setColour (Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (rack.translated (1.5f, 3.0f), 6.0f);
+    {
+        static std::map<String, Image> cache;   // (rendered once per size)
+        const String key = rack.toString();
+        if (! cache.count (key)) cache[key] = renderRackWood (rack, 18.0f, 12, 3.0f);
+        g.setOpacity (1.0f); g.drawImage (cache[key], rack);
+    }
+    const int slots = 12; const float pad = 18.0f, sw = (rack.getWidth() - 2 * pad) / (float) slots;
     const auto well = rack.reduced (pad);
-    g.setColour (Colour (0xff20150c)); g.fillRoundedRectangle (well, 3.0f);
-    g.setColour (Colours::black.withAlpha (0.5f)); g.drawRoundedRectangle (well.expanded (0.6f), 3.0f, 1.2f);
     int t = 0;
     for (int k = 0; k < slots; ++k)
     {
         const auto cell = Rectangle<float> (well.getX() + (float) k * sw, well.getY(), sw, well.getHeight());
-        if (k > 0) { g.setColour (Colour (0xffb5793d)); g.fillRect (cell.getX() - 1.2f, cell.getY(), 2.4f, cell.getHeight()); }   // the oak dividers
         if (t >= count) continue;
         if (t == loaded) { ++t; continue; }   // (the one in the machine: its slot stands empty) — but keep the order
-        if (t != lifted) paintSpine (g, cell.reduced (3.0f, 4.0f), t, cassetteStyle (t).wear);
+        if (t != lifted) paintSpine (g, cell.reduced (3.4f, 4.0f), t, cassetteStyle (t).wear);
         ++t;
     }
 }
