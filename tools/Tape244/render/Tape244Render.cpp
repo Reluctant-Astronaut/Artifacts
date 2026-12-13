@@ -1129,6 +1129,15 @@ static Image renderBackground (Page& P, float scale)
             g.drawRoundedRectangle (k.r.expanded (2.3f).translated (0.4f, 0.6f), k.big ? 7.5f : 6.0f, 0.6f);
         }
     }
+    // the cassette's slot: a brass frame round a black well, part of the plate (so only the cassette turns over)
+    if (P.cassette.getWidth() > 0)
+    {
+        Graphics g (plate);
+        g.addTransform (AffineTransform::scale (scale));
+        Repair::plaque (g, P.cassette.expanded (7.0f), "", 41);
+        g.setColour (Colour (0xff0b0b0a)); g.fillRoundedRectangle (P.cassette, 3.0f);
+        g.setColour (Colours::black.withAlpha (0.6f)); g.drawRoundedRectangle (P.cassette.reduced (0.5f), 3.0f, 1.0f);
+    }
     // the fader slots (their caps ride above, drawn live)
     {
         Graphics g (plate);
