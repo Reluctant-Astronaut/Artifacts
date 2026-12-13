@@ -403,7 +403,7 @@ static Page page2()
 
 // the tuner's meter: a cream face in a brass frame, as the Console's VU, its scale in cents (-50 to +50), the needle
 // on its pivot below, the note and its frequency printed big on the face
-static void paintTunerMeter (Graphics& g, Rectangle<float> win, float cents, const String& note, const String& octave, const String& hz)
+static void paintTunerMeter (Graphics& g, Rectangle<float> win, float cents, const String& note, const String& octave, const String& hz, bool live = false)
 {
     Repair::plaque (g, win.expanded (8.0f), "", 53);
     const auto f = win;
@@ -444,6 +444,7 @@ static void paintTunerMeter (Graphics& g, Rectangle<float> win, float cents, con
     g.drawText ("SHARP", Rectangle<float> (face.getRight() - 72.0f, face.getY() + 8.0f, 60.0f, 12.0f), Justification::centredRight);
     g.setFont (KintsugiFonts::serif (7.5f).withExtraKerningFactor (0.3f));
     g.drawText ("CENTS", Rectangle<float> (80.0f, 10.0f).withCentre ({ face.getCentreX() + 34.0f, face.getY() + 76.0f }), Justification::centred);
+    if (live) return;   // (the app draws the note, the needle and the glass itself)
     // the note, big, and its frequency
     g.setColour (ink);
     g.setFont (KintsugiFonts::serif (54.0f, true));
@@ -477,20 +478,20 @@ static Page page3()
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f;
     L.maker = {};
-    L.keys.push_back (mk ("back", { 262.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
+    L.keys.push_back (mk ("back", { 724.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
     const char* inst[] = { "GUITAR", "BASS", "UKULELE", "VIOLIN" };
     for (int k = 0; k < 4; ++k)
-        L.keys.push_back (mk ("i" + String (k), { 352.0f + (float) k * 92.0f, 18.0f, 86.0f, 32.0f }, inst[k], "", false, true));
+        L.keys.push_back (mk ("i" + String (k), { 237.0f + (float) k * 92.0f, 18.0f, 86.0f, 32.0f }, inst[k], "", false, true));
     P.lit.insert ("i0");
     // the meter, centred; the in-tune lamp and the reference pitch to its left
     const Rectangle<float> win (258.0f, 88.0f, 320.0f, 186.0f);
     P.extra = [win] (Graphics& g)
     {
         paintTunerMeter (g, win, 3.0f, "A", "2", "110.2 HZ");
-        paintLamp (g, { 148.0f, 120.0f }, "amber", 1.0f);
+        { Graphics::ScopedSaveState ls (g); g.addTransform (AffineTransform::scale (2.4f, 2.4f, 148.0f, 118.0f)); paintLamp (g, { 148.0f, 118.0f }, "amber", 1.0f); }
     };
-    P.words.push_back ({ { 148.0f, 146.0f }, "IN TUNE" });
-    P.knobs.push_back ({ "A = 440", { 148.0f, 222.0f }, 50.0f, 0.5f, "cream", {}, "ref" });
+    P.words.push_back ({ { 148.0f, 162.0f }, "IN TUNE" });
+    P.knobs.push_back ({ "Concert A", { 148.0f, 222.0f }, 50.0f, 0.5f, "cream", {}, "ref" });
     // the strings: tap one to hear it; the one being tuned lights by itself
     const char* strings[] = { "E2", "A2", "D3", "G3", "B3", "E4" };
     const float kw = 62.0f, gap = 10.0f, total = 6 * kw + 5 * gap, x = (836.0f - total) * 0.5f;
@@ -673,11 +674,13 @@ static void writeAssets (const File& out)
     String json = "{\"thumb\":" + String (::Layout::faderThumb) + ",\"pages\":{";
     std::set<String> knobStrips;
     int pn = 0;
-    for (auto P : { page1(), page2() })
+    for (auto P : { page1(), page2(), page3() })
     {
         ++pn;
         auto& L = P.L;
         const String pg = "p" + String (pn);
+        if (pn == 3)   // (the string keys change with the instrument: drawn from their own sprites, below)
+            L.keys.erase (std::remove_if (L.keys.begin(), L.keys.end(), [] (const KeyDef& k) { return k.id.startsWith ("s"); }), L.keys.end());
         savePNG (renderBackground (P, scale), out.getChildFile ("bg-" + pg + ".png"));
         json << (pn > 1 ? "," : "") << "\"" << pg << "\":{\"screen\":[" << L.screenW << "," << L.screenH << "],\"plate\":" << rectJ (L.plate) << ",\"keys\":[";
         for (size_t i = 0; i < L.keys.size(); ++i)
@@ -764,6 +767,32 @@ static void writeAssets (const File& out)
             json << ",\"cassette\":{\"win\":" << rectJ (win) << ",\"area\":" << rectJ (area) << ",\"rw\":" << rectJ (geo.rw) << ",\"lab\":" << rectJ (geo.lab)
                  << ",\"ly\":" << num (geo.ly) << ",\"hub\":" << num (geo.hub) << ",\"hubArea\":" << rectJ (ha)
                  << ",\"hubs\":[[" << num (geo.hubs[0].x) << "," << num (geo.hubs[0].y) << "],[" << num (geo.hubs[1].x) << "," << num (geo.hubs[1].y) << "]]}";
+        }
+        if (pn == 3)
+        {
+            // the meter's face (no needle, no note), the in-tune lamp off and on, and a string key for every note
+            const Rectangle<float> win (258.0f, 88.0f, 320.0f, 186.0f);
+            const auto area = win.expanded (12.0f);
+            savePNG (sprite (area, scale, [&] (Graphics& g) { paintTunerMeter (g, win, 0.0f, "", "", "", true); }), out.getChildFile ("tuner-face.png"));
+            const Point<float> lc (148.0f, 118.0f);
+            const auto la = Rectangle<float> (116.0f, 116.0f).withCentre (lc);
+            for (int on = 0; on < 2; ++on)
+                savePNG (sprite (la, scale, [&] (Graphics& g) { g.addTransform (AffineTransform::scale (2.4f, 2.4f, lc.x, lc.y)); paintLamp (g, lc, "amber", on ? 1.0f : 0.0f); }), out.getChildFile (String ("lamp-") + (on ? "on" : "off") + ".png"));
+            const auto face = win.reduced (5.0f);
+            json << ",\"tuner\":{\"area\":" << rectJ (area) << ",\"face\":" << rectJ (face) << ",\"lamp\":" << rectJ (la)
+                 << ",\"pivot\":[" << num (face.getCentreX()) << "," << num (face.getBottom() + face.getHeight() * 0.55f) << "],\"R\":" << num (face.getHeight() * 1.18f)
+                 << ",\"span\":0.62}";
+            const char* notes[] = { "E1", "A1", "D2", "G2", "E2", "A2", "D3", "G3", "B3", "E4", "G4", "C4", "A4", "D4", "E5" };
+            KeyDef sk = mk ("s", { 0.0f, 0.0f, 62.0f, 44.0f }, "", "", false, false);
+            const float pad = keyPad (sk);
+            for (auto n : notes)
+                for (int lit = 0; lit < 2; ++lit)
+                {
+                    KeyDef k = mk ("s", { 0.0f, 0.0f, 62.0f, 44.0f }, n, "", false, false);
+                    savePNG (sprite (k.r.expanded (pad), scale, [&] (Graphics& g) { paintKey (g, k, lit == 1); }),
+                             out.getChildFile (String ("skey-") + n + (lit ? "-down" : "-up") + ".png"));
+                }
+            json << ",\"strings\":{\"y\":304,\"w\":62,\"h\":44,\"gap\":10,\"pad\":" << num (pad) << ",\"plateW\":836}";
         }
         json << "}";
     }

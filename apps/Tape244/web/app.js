@@ -149,6 +149,7 @@ async function openMic(quiet) {
   return ok;
 }
 function setParam(track, name, value) {
+  if (track === -2) { tuner[name] = value; saveTuner(); if (name === 'tone' && tone) tone.gain.gain.setTargetAtTime(toneLevel(), ac.currentTime, 0.03); if (name === 'ref') flash = { text: `A = ${refHz()} HZ`, until: performance.now() + 700 }; return; }
   if (track >= 0) song.params[track][name] = value; else song.master[name] = value;
   send({ type: 'param', track, name, value });
   saveMetaSoon();
@@ -159,8 +160,9 @@ const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onloa
 const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev';
 async function loadAssets() {
   const lay = await (await fetch('assets/layout.json?v=' + BUILD)).json();
-  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'fadercap.png', 'cassette-A.png', 'cassette-B.png', 'hub.png'];
-  for (const p of ['p1', 'p2']) {
+  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'fadercap.png', 'cassette-A.png', 'cassette-B.png', 'hub.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png'];
+  for (const n of new Set(INSTRUMENTS.flatMap((i) => i.strings))) want.push(`skey-${noteName(n)}-up.png`, `skey-${noteName(n)}-down.png`);
+  for (const p of ['p1', 'p2', 'p3']) {
     const P = lay.pages[p];
     for (const k of P.keys) want.push(`key-${p}-${k.id}-up.png`, `key-${p}-${k.id}-down.png`);
     for (const k of P.knobs) want.push(k.strip + '.webp');
@@ -175,6 +177,7 @@ async function loadAssets() {
 // ------------------------------------------------------------------ what each control is
 const P = () => layout.pages['p' + page];
 const knobParam = (id) => {
+  if (page === 3) return [-2, id];
   if (page === 1) {
     if (id.startsWith('gain')) return [+id.slice(4), 'gain'];
     if (id === 'pitch' || id === 'plate') return [-1, id];
@@ -182,7 +185,7 @@ const knobParam = (id) => {
   return [current, id];
 };
 const faderParam = (id) => id === 'master' ? [-1, 'master'] : id === 'fader' ? [current, 'fader'] : [+id.slice(5), 'fader'];
-const getParam = ([t, n]) => t >= 0 ? song.params[t][n] : song.master[n];
+const getParam = ([t, n]) => t === -2 ? tuner[n] : t >= 0 ? song.params[t][n] : song.master[n];
 
 function keyLit(id) {
   if (id.startsWith('rec') && id.length === 4) return armed === +id[3];
@@ -191,6 +194,7 @@ function keyLit(id) {
   if (id === 'rew') return tape.wind < 0;
   if (id === 'ffw') return tape.wind > 0;
   if (id[0] === 't' && id.length === 2) return current === +id[1];
+  if (id[0] === 'i' && id.length === 2) return tuner.inst === +id[1];
   if (id.startsWith('mute')) return song.params[+id.slice(4)].mute > 0;
   return false;
 }
@@ -205,7 +209,9 @@ async function pressKey(id) {
   }
   if (id.startsWith('eq')) { current = +id.slice(2); page = 2; return; }
   if (id.startsWith('mute')) { const t = +id.slice(4); setParam(t, 'mute', song.params[t].mute > 0 ? 0 : 1); return; }
-  if (id === 'back') { page = 1; return; }
+  if (id === 'back') { if (page === 3) leaveTuner(); page = 1; return; }
+  if (id === 'tuner') { page = 3; enterTuner(); return; }
+  if (id[0] === 'i' && id.length === 2) { stopTone(); tuner.inst = +id[1]; saveTuner(); reading = null; return; }
   if (id[0] === 't' && id.length === 2) { current = +id[1]; return; }
   if (id === 'rec') {
     if (armed < 0) {
@@ -357,6 +363,8 @@ function draw(now) {
     const m = Pg.faders.find((f) => f.id === 'master');
     meterBeside(m, meters[4], 23); meterBeside(m, meters[5], 28);
     drawCassette(Pg.cassette);
+  } else if (page === 3) {
+    drawTuner(Pg, now);
   } else {
     drawTape(p, 0, Pg.tapes[0], song.names[current] || `Track ${current + 1}`, 13);
     meterBeside(Pg.faders[0], meters[current], 24);
@@ -380,7 +388,7 @@ function draw(now) {
 // ------------------------------------------------------------------ touch
 // a double tap puts a knob or fader back where it started: faders and Gain at 0 dB, EQ and Pan in the middle,
 // Drive, Comp and Reverb off, Pitch at normal speed
-const home = { echo: 0, time: 0.4, gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
+const home = { ref: 0.5, tone: 0.4, echo: 0, time: 0.4, gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
 let lastTap = { key: '', t: 0 };
 function doubleTapped(key) {
   const now = performance.now(), hit = lastTap.key === key && now - lastTap.t < 320;
@@ -400,6 +408,10 @@ canvas.addEventListener('pointerdown', async (e) => {
     if (k.id !== 'rew' && k.id !== 'ffw') setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160);
     else { canvas.setPointerCapture(e.pointerId); held = { id: k.id, play: tape.playing && !tape.recording }; }
     pressKey(k.id); return;
+  }
+  if (page === 3) {
+    const sk = stringKeys(Pg).find((k) => inRect(pt, k.r, 4));
+    if (sk) { pointerKey = 's' + sk.i; setTimeout(() => { if (pointerKey === 's' + sk.i) pointerKey = null; }, 160); toggleTone(sk.i); return; }
   }
   for (const k of Pg.knobs) if (Math.hypot(pt.x - k.c[0], pt.y - k.c[1]) < k.size * 0.62) {
     const pr = knobParam(k.id);
@@ -430,7 +442,7 @@ canvas.addEventListener('pointerdown', async (e) => {
       return;
     }
     for (let i = 0; i < Pg.tapes.length; ++i) if (inRect(pt, Pg.tapes[i].area)) { renameTrack(i); return; }
-  } else if (inRect(pt, Pg.tapes[0].area)) renameTrack(current);
+  } else if (page === 2 && inRect(pt, Pg.tapes[0].area)) renameTrack(current);
 });
 function renameTrack(i) {
   const n = prompt(`Track ${i + 1}:`, song.names[i] || '');
@@ -444,6 +456,167 @@ canvas.addEventListener('pointermove', (e) => {
 });
 const endDrag = (e) => { if (drag && e.pointerId === drag.id) drag = null; releaseHeld(); };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
+
+// ------------------------------------------------------------------ the tuner (page 3)
+// It listens all the time: the pitch is found from the microphone (YIN), the nearest string of the chosen instrument
+// lights by itself and the needle shows how far off it is. A string key plays that string's reference tone, only
+// when tapped (tap again to stop). While the tone plays the microphone rests, so the phone plays it through its speaker.
+const NOTE = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteName = (m) => NOTE[((m % 12) + 12) % 12] + (Math.floor(m / 12) - 1);
+const INSTRUMENTS = [
+  { name: 'Guitar', strings: [40, 45, 50, 55, 59, 64] },   // E2 A2 D3 G3 B3 E4
+  { name: 'Bass', strings: [28, 33, 38, 43] },             // E1 A1 D2 G2
+  { name: 'Ukulele', strings: [67, 60, 64, 69] },          // G4 C4 E4 A4
+  { name: 'Violin', strings: [55, 62, 69, 76] },           // G3 D4 A4 E5
+];
+const tuner = Object.assign({ inst: 0, ref: 0.5, tone: 0.4 }, (() => { try { return JSON.parse(localStorage.getItem('tape244.tuner')) || {}; } catch (e) { return {}; } })());
+const saveTuner = () => localStorage.setItem('tape244.tuner', JSON.stringify(tuner));
+const refHz = () => Math.round(432 + 16 * tuner.ref);         // 432..448, 440 in the middle
+const midiHz = (m) => refHz() * Math.pow(2, (m - 69) / 12);
+const toneLevel = () => 0.5 * tuner.tone * tuner.tone;
+let analyser = null, analysedSrc = null, inTuner = false, lastDetect = 0;
+let reading = null;        // { f, m, string, note, cents, at }
+let hist = [], needle = -50, tone = null;
+
+function stringKeys(Pg) {
+  const S = Pg.strings, list = INSTRUMENTS[tuner.inst].strings, n = list.length;
+  const x0 = (S.plateW - (n * S.w + (n - 1) * S.gap)) / 2;
+  return list.map((m, i) => ({ i, m, r: [x0 + i * (S.w + S.gap), S.y, S.w, S.h] }));
+}
+function enterTuner() { inTuner = true; reading = null; hist = []; openMic(); }
+function leaveTuner() {
+  inTuner = false; stopTone();
+  if (analyser && analysedSrc) { try { analysedSrc.disconnect(analyser); } catch (e) {} }
+  analysedSrc = null;
+  restMic();
+}
+// the microphone off while nothing needs it (no armed track, not listening): the phone's sound goes back to its speaker
+function restMic() {
+  if (armed >= 0 || !mic) return;
+  try { if (micSource) micSource.disconnect(); } catch (e) {}
+  try { mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
+  mic = null; micSource = null; analysedSrc = null;
+}
+function listen() {
+  if (!ac || !micSource || tone) return false;
+  if (!analyser || analyser.context !== ac) { analyser = ac.createAnalyser(); analyser.fftSize = 4096; analysedSrc = null; }
+  if (analysedSrc !== micSource) { micSource.connect(analyser); analysedSrc = micSource; }
+  return true;
+}
+const buf = new Float32Array(4096);
+let work = new Float32Array(4096), diff = new Float32Array(2048);
+// YIN, on the signal taken down to a rate that suits the instrument
+function detect() {
+  analyser.getFloatTimeDomainData(buf);
+  const list = INSTRUMENTS[tuner.inst].strings;
+  const lo = midiHz(Math.min(...list)) * 0.6, hi = midiHz(Math.max(...list)) * 2.4;
+  const dec = lo < 60 ? 4 : 2, sr = ac.sampleRate / dec, n = Math.floor(buf.length / dec);
+  let rms = 0;
+  for (let i = 0; i < n; ++i) { let a = 0; for (let k = 0; k < dec; ++k) a += buf[i * dec + k]; work[i] = a / dec; rms += work[i] * work[i]; }
+  rms = Math.sqrt(rms / n);
+  if (rms < 0.0025) return 0;
+  const tauMax = Math.min(Math.floor(sr / lo), Math.floor(n / 2)), tauMin = Math.max(2, Math.floor(sr / hi)), W = n - tauMax;
+  if (diff.length < tauMax + 2) diff = new Float32Array(tauMax + 2);
+  let run = 0; diff[0] = 1;
+  for (let t = 1; t <= tauMax; ++t) {
+    let d = 0; for (let i = 0; i < W; ++i) { const e = work[i] - work[i + t]; d += e * e; }
+    run += d; diff[t] = run > 0 ? d * t / run : 1;
+  }
+  let tau = -1;
+  for (let t = tauMin; t < tauMax; ++t) if (diff[t] < 0.15) { while (t + 1 < tauMax && diff[t + 1] < diff[t]) ++t; tau = t; break; }
+  if (tau < 0) { let best = 1; for (let t = tauMin; t < tauMax; ++t) if (diff[t] < best) { best = diff[t]; tau = t; } if (best > 0.35) return 0; }
+  const a = diff[tau - 1], b = diff[tau], c = diff[tau + 1] ?? b, den = a - 2 * b + c;
+  const t = tau + (den > 0 ? 0.5 * (a - c) / den : 0);
+  return sr / t;
+}
+function updateReading(now) {
+  if (now - lastDetect < 45 || !listen()) return;
+  lastDetect = now;
+  const f = detect();
+  if (!f) { if (reading && now - reading.at > 1200) { reading = null; hist = []; } return; }
+  const m = 69 + 12 * Math.log2(f / refHz());
+  if (hist.length && Math.abs(m - hist[hist.length - 1]) > 0.7) hist = [];   // a new note: start again
+  hist.push(m); if (hist.length > 5) hist.shift();
+  const mm = [...hist].sort((p, q) => p - q)[Math.floor(hist.length / 2)];
+  const list = INSTRUMENTS[tuner.inst].strings;
+  let si = 0; list.forEach((s, i) => { if (Math.abs(mm - s) < Math.abs(mm - list[si])) si = i; });
+  const near = Math.abs(mm - list[si]) < 0.75;
+  const target = near ? list[si] : Math.round(mm);
+  reading = { f: midiHz(mm), m: mm, string: near ? si : -1, note: target, cents: (mm - target) * 100, at: now, steady: hist.length >= 3 };
+}
+function toggleTone(i) {
+  wakeAudio();
+  if (tone && tone.i === i) { stopTone(); return; }
+  stopTone();
+  if (!ac) return;
+  restMic();
+  const m = INSTRUMENTS[tuner.inst].strings[i];
+  const osc = ac.createOscillator(), gain = ac.createGain();
+  const real = new Float32Array([0, 0, 0, 0, 0, 0, 0]), imag = new Float32Array([0, 1, 0.42, 0.22, 0.12, 0.06, 0.03]);
+  osc.setPeriodicWave(ac.createPeriodicWave(real, imag));
+  osc.frequency.value = midiHz(m);
+  gain.gain.value = 0; gain.gain.setTargetAtTime(toneLevel(), ac.currentTime, 0.02);
+  osc.connect(gain).connect(ac.destination); osc.start();
+  tone = { i, osc, gain, timer: setTimeout(stopTone, 20000) };
+  reading = null; hist = [];
+}
+function stopTone() {
+  if (!tone) return;
+  const t = tone; tone = null; clearTimeout(t.timer);
+  try { t.gain.gain.setTargetAtTime(0, ac.currentTime, 0.03); t.osc.stop(ac.currentTime + 0.2); } catch (e) {}
+  if (inTuner) openMic(true);   // (and listen again)
+}
+function drawTuner(Pg, now) {
+  if (inTuner) updateReading(now);
+  const T = Pg.tuner, face = T.face, r = reading;
+  // the strings: the one being played lights by itself; the one sounding its tone stays down
+  for (const k of stringKeys(Pg)) {
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.roundRect(k.r[0] - 1.8, k.r[1] - 1.8, k.r[2] + 3.6, k.r[3] + 3.6, 5.5); ctx.fill();
+    const lit = tone ? tone.i === k.i : (r && r.string === k.i) || pointerKey === 's' + k.i;
+    const s = img[`skey-${noteName(k.m)}-${lit ? 'down' : 'up'}.png`], pad = Pg.strings.pad;
+    ctx.drawImage(s, k.r[0] - pad, k.r[1] - pad, s.width / 3, s.height / 3);
+  }
+  ctx.drawImage(img['tuner-face.png'], T.area[0], T.area[1], T.area[2], T.area[3]);
+  const cx = face[0] + face[2] / 2, bottom = face[1] + face[3];
+  ctx.save(); ctx.beginPath(); ctx.rect(face[0], face[1], face[2], face[3]); ctx.clip();
+  ctx.fillStyle = '#1d1a16'; ctx.textBaseline = 'middle';
+  if (tone) {   // the reference tone's note, while it sounds
+    const m = INSTRUMENTS[tuner.inst].strings[tone.i];
+    drawNote(NOTE[((m % 12) + 12) % 12], Math.floor(m / 12) - 1, cx, bottom, `REFERENCE ${midiHz(m).toFixed(1)} HZ`);
+  } else if (r) {
+    drawNote(NOTE[((r.note % 12) + 12) % 12], Math.floor(r.note / 12) - 1, cx, bottom, `${r.f.toFixed(1)} HZ` + (refHz() !== 440 ? `  ·  A = ${refHz()}` : ''));
+  } else {
+    ctx.font = '10px "Old Standard", Georgia, serif'; ctx.textAlign = 'center';
+    ctx.fillText(tone ? '' : (refHz() !== 440 ? `PLAY A STRING  ·  A = ${refHz()}` : 'PLAY A STRING'), cx, bottom - 10);
+  }
+  // the needle: damped, as a real meter's; at rest on the left when nothing is heard
+  const goal = tone ? -50 : r ? Math.max(-52, Math.min(52, r.cents)) : -50;
+  needle += (goal - needle) * (r && !tone ? 0.22 : 0.08);
+  const [px, py] = T.pivot, at = (c, rad) => { const a = c / 50 * T.span; return [px + Math.sin(a) * rad, py - Math.cos(a) * rad]; };
+  const tip = at(needle, T.R + 2), base = at(needle, T.R - face[3] * 1.2);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.18)'; ctx.lineWidth = 1.6; ctx.beginPath(); ctx.moveTo(base[0] + 1.5, base[1] + 1.5); ctx.lineTo(tip[0] + 1.5, tip[1] + 1.5); ctx.stroke();
+  ctx.strokeStyle = '#141210'; ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(base[0], base[1]); ctx.lineTo(tip[0], tip[1]); ctx.stroke();
+  ctx.restore();
+  // the glass
+  const g = ctx.createLinearGradient(face[0], face[1], face[0] + face[2] * 0.5, bottom);
+  g.addColorStop(0, 'rgba(255,255,255,0.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(face[0], face[1], face[2], face[3]);
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.strokeRect(face[0], face[1], face[2], face[3]);
+  // in tune: within 3 cents, held steady
+  const inTune = !tone && r && r.steady && Math.abs(r.cents) < 3 && Math.abs(needle - r.cents) < 2;
+  const L = T.lamp; ctx.drawImage(img[inTune ? 'lamp-on.png' : 'lamp-off.png'], L[0], L[1], L[2], L[3]);
+}
+function drawNote(letter, octave, cx, bottom, line) {
+  ctx.font = 'bold 54px "Old Standard", Georgia, serif'; ctx.textAlign = 'center';
+  const y = bottom - 46, w = ctx.measureText(letter).width;
+  ctx.fillText(letter, cx - 6, y);
+  ctx.font = 'bold 18px "Old Standard", Georgia, serif'; ctx.textAlign = 'left';
+  ctx.fillText(String(octave), cx - 6 + w / 2 + 3, y + 14);
+  ctx.font = '10px "Old Standard", Georgia, serif'; ctx.textAlign = 'center';
+  ctx.fillText(line, cx, bottom - 10);
+  ctx.textAlign = 'start';
+}
 
 // ------------------------------------------------------------------ songs
 const songsEl = document.getElementById('songs');
@@ -594,7 +767,7 @@ async function timingCheck() {
 }
 
 // (for the tests)
-window.__t244 = { get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
+window.__t244 = { get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
 
 // ------------------------------------------------------------------ start
 (async () => {
@@ -612,7 +785,7 @@ window.__t244 = { get audio() { return ac ? ac.state : 'none'; }, get song() { r
   const wake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };
   wake(); document.addEventListener('visibilitychange', () => {
     wake();
-    if (document.visibilityState === 'hidden') { send({ type: 'stop' }); saveMeta(); }
+    if (document.visibilityState === 'hidden') { send({ type: 'stop' }); stopTone(); saveMeta(); }
     else if (ac) { ac.resume().catch(() => {}); checkMic(); }
   });
   if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => { if (mic) dropMic(); });
