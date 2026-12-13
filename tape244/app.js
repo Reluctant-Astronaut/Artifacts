@@ -74,7 +74,7 @@ let wakeTimer = 0, lastStateAt = 0;
 function rebuildAudio() {
   try { if (mic) mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
   try { ac.close(); } catch (e) {}
-  ac = null; node = null; starting = null; mic = null; micSource = null; lastStateAt = 0;
+  ac = null; node = null; starting = null; engineReady = false; waiting = []; mic = null; micSource = null; lastStateAt = 0;
   const wasArmed = armed; armed = -1;
   if (wasArmed >= 0) setTimeout(() => pressKey('rec' + wasArmed), 50);   // (arm it again, with a fresh microphone)
 }
@@ -100,6 +100,8 @@ async function startAudio() {
     node.port.onmessage = (e) => onEngine(e.data);
     await loadIntoEngine(song);
     node.port.postMessage({ type: 'latency', seconds: latencyGuess() });
+    engineReady = true;
+    for (const m of waiting.splice(0)) node.port.postMessage(m);
   })();
   return starting;
 }
@@ -129,7 +131,10 @@ async function loadIntoEngine(s) {
   node.port.postMessage({ type: 'load', song: { tracks, params: s.params, master: s.master, side: s.side, bRegions: s.bRegions, cassette: s.cassette || 0 } });
   node.port.postMessage({ type: 'arm', track: armed });
 }
-const send = (m) => { if (node) node.port.postMessage(m); };
+// (a tap while the engine is still starting, or its song still loading, waits for it: otherwise the loading
+// song would undo it, and a flip would turn the cassette on screen but not the tape)
+let engineReady = false, waiting = [];
+const send = (m) => { if (node && engineReady) node.port.postMessage(m); else waiting.push(m); };
 let micPending = null, micError = '';
 async function openMic(quiet) {
   if (micSource) return true;
@@ -835,7 +840,7 @@ async function timingCheck() {
 }
 
 // (for the tests)
-window.__t244 = { get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; } };
+window.__t244 = { get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {
