@@ -861,8 +861,36 @@ async function timingCheck() {
   alert(`Done: your takes will be moved ${Math.round(use * 1000)} ms earlier, so they land with the tape.`);
 }
 
+// ---- the screen stays on while the machine is open (else the phone locks, and a locked phone stops the tape).
+// iPhone grants this only after a touch, and may let go of it: so it is asked for again at every touch until it
+// holds, and again whenever it is let go. Should it be refused, a tiny silent video playing on a loop keeps the
+// screen on instead (the old way, and a sure one).
+let wakeSentinel = null, wakeVideo = null, wakeAsking = false;
+async function keepAwake() {
+  if (document.visibilityState !== 'visible' || wakeAsking) return;
+  if (wakeSentinel && !wakeSentinel.released) return;
+  if (navigator.wakeLock) {
+    wakeAsking = true;
+    try {
+      wakeSentinel = await navigator.wakeLock.request('screen');
+      wakeSentinel.addEventListener('release', () => { wakeSentinel = null; if (document.visibilityState === 'visible') setTimeout(keepAwake, 500); });
+      if (wakeVideo) wakeVideo.pause();
+      return;
+    } catch (e) { wakeSentinel = null; } finally { wakeAsking = false; }
+  }
+  if (!wakeVideo) {
+    wakeVideo = document.createElement('video');
+    Object.assign(wakeVideo, { muted: true, loop: true, playsInline: true, src: 'keepawake.mp4' });
+    wakeVideo.setAttribute('playsinline', ''); wakeVideo.setAttribute('muted', '');
+    wakeVideo.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.01;pointer-events:none;left:0;top:0';
+    document.body.appendChild(wakeVideo);
+  }
+  if (wakeVideo.paused) wakeVideo.play().catch(() => {});
+}
+document.addEventListener('pointerdown', () => keepAwake(), { capture: true, passive: true });
+
 // (for the tests)
-window.__t244 = { get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
+window.__t244 = { get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {
@@ -876,10 +904,8 @@ window.__t244 = { get lifted() { return lifted; }, get rackReady() { return rack
   if (s) song = Object.assign(newSong(), s); else await saveMeta();
   song.params = song.params.map((p) => Object.assign(defaultTrack(), p));
   localStorage.setItem('tape244.song', song.id);
-  // keep the screen awake while the machine is open
-  const wake = async () => { try { if (navigator.wakeLock && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {} };
-  wake(); document.addEventListener('visibilitychange', () => {
-    wake();
+  keepAwake(); document.addEventListener('visibilitychange', () => {
+    keepAwake();
     if (document.visibilityState === 'hidden') { send({ type: 'stop' }); stopTone(); saveMeta(); }
     else if (ac) { ac.resume().catch(() => {}); checkMic(); }
   });

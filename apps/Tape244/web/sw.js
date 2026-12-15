@@ -8,6 +8,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.endsWith('.mp4')) return;   // (Safari plays video by ranges: straight from the network)
   const isAsset = url.pathname.includes('/assets/');
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
