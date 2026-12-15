@@ -166,7 +166,10 @@ const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev
 async function loadAssets() {
   const lay = await (await fetch('assets/layout.json?v=' + BUILD)).json();
   const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png'];
-  lay.pages.p1.cassette.looks.forEach((_, t) => want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`));
+  lay.pages.p1.cassette.looks.forEach((l, t) => {
+    want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`);
+    (l.rollers || []).forEach((_, i) => want.push(`roller-${t}-${i}.png`));
+  });
   for (const n of new Set(INSTRUMENTS.flatMap((i) => i.strings))) want.push(`skey-${noteName(n)}-up.png`, `skey-${noteName(n)}-down.png`);
   for (const p of ['p1', 'p2', 'p3']) {
     const P = lay.pages[p];
@@ -334,6 +337,14 @@ function drawCassette(C) {
     for (let rr = R * 0.5; rr < R; rr += 1.6) { ctx.beginPath(); ctx.arc(h[0], h[1], rr, 0, Math.PI * 2); ctx.stroke(); }
   });
   ctx.restore();
+  // a loop's rollers turn too, as the tape passes them: the smaller, the faster
+  const hubR = C.hubArea[2] / 2 - 2;
+  (colours.rollers || []).forEach(([x, y, r], i) => {
+    const sp = img[`roller-${look}-${i}.png`]; if (!sp) return;
+    const w = sp.width / 3, h = sp.height / 3;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(reelAngle * hubR / r + i);
+    ctx.drawImage(sp, -w / 2, -h / 2, w, h); ctx.restore();
+  });
   const hub = img[`hub-${look}.png`], ha = C.hubArea;
   C.hubs.forEach((h, i) => {
     ctx.save(); ctx.translate(h[0], h[1]); ctx.rotate(reelAngle * (i === 0 ? 1 : 1) + i * 0.5);
@@ -347,7 +358,7 @@ function drawCassette(C) {
     ctx.fillText(song.name, 0, 0, C.lab[2] - 14 * k); ctx.restore();
   }
   // the glass
-  ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(rw[0], rw[1], rw[2], rw[3] * 0.35);
+  if (!colours.loop) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(rw[0], rw[1], rw[2], rw[3] * 0.35); }
   const w = C.sh, g = ctx.createLinearGradient(w[0], w[1], w[0] + w[2] * 0.45, w[1] + w[3]);
   g.addColorStop(0, 'rgba(255,255,255,0.12)'); g.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(w[0], w[1], w[2], w[3], 4 * C.win[3] / 112); ctx.fill();
@@ -356,7 +367,8 @@ function drawCassette(C) {
 
 function draw(now) {
   // the reels turn with the tape
-  const dp = tape.pos - lastPos; lastPos = tape.pos;
+  let dp = tape.pos - lastPos; lastPos = tape.pos;
+  if (tape.loop && Math.abs(dp) > tape.loop / 2) dp -= Math.sign(dp) * tape.loop;   // (a loop coming round: no jump)
   reelAngle += dp * 2.4;
   if (flipAnim > 0) { flipAnim += 0.06; if (flipAnim >= 1) flipAnim = 0; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);

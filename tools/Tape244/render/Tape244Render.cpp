@@ -426,7 +426,25 @@ static void extraLooks (std::vector<CassetteStyle>& v)
 }
 
 // ---- the loop cassettes: endless loops of 4, 10 and 30 seconds, the tape winding round guide rollers in a clear shell
+// (for the app: the rollers turn as the tape passes, so they are drawn on their own; the cassette's picture then has
+// none, and where each one sits is noted)
+struct RollerDef { Point<float> c; float rad; Colour tab; };
+static std::vector<RollerDef>* rollerSink = nullptr;
+static AffineTransform rollerToPlate;   // (the cassette's reference size to the plate, as it is being drawn)
+static void paintRoller (Graphics& g, Point<float> c, float rad, Colour tab);
 static void loopRoller (Graphics& g, Point<float> c, float rad, Colour tab)
+{
+    if (rollerSink != nullptr)
+    {
+        // (where it lands on the plate: the cassette is drawn scaled from its reference size)
+        auto pc = c; rollerToPlate.transformPoint (pc.x, pc.y);
+        for (auto& e : *rollerSink) if (e.c.getDistanceFrom (pc) < 0.01f) return;   // (noted once)
+        rollerSink->push_back ({ pc, rad * std::sqrt (std::abs (rollerToPlate.getDeterminant())), tab });
+        return;
+    }
+    paintRoller (g, c, rad, tab);
+}
+static void paintRoller (Graphics& g, Point<float> c, float rad, Colour tab)
 {
     g.setColour (Colours::black.withAlpha (0.18f)); g.fillEllipse (Rectangle<float> (rad * 2, rad * 2).withCentre (c.translated (0.5f, 0.9f)));
     g.setGradientFill (ColourGradient (Colour (0xfff7f7f4), c.x - rad, c.y - rad, Colour (0xffcfd2d3), c.x + rad, c.y + rad, false));
@@ -603,6 +621,7 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
     const float k = winOnPlate.getHeight() / cassetteRefH;
     Graphics::ScopedSaveState scaled (g);
     g.addTransform (AffineTransform::scale (k).translated (winOnPlate.getX(), winOnPlate.getY()));
+    rollerToPlate = AffineTransform::scale (k).translated (winOnPlate.getX(), winOnPlate.getY());
     const Rectangle<float> win (0.0f, 0.0f, winOnPlate.getWidth() / k, cassetteRefH);
     const auto geo = cassetteGeomRef (win);
     if (parts & 1) {
@@ -1476,12 +1495,25 @@ static void writeAssets (const File& out)
             for (int t = 0; t < cassetteCount(); ++t)   // every look: both sides, its hub, its tape's colours
             {
                 cassetteType = t;
+                std::vector<RollerDef> rollers;
                 for (int side = 0; side < 2; ++side)
+                {
+                    if (side == 0) rollerSink = &rollers;   // (the rollers turn, so they are not in the picture)
                     savePNG (sprite (area, scale, [&] (Graphics& g) { paintCassette (g, win, "", side == 1, 0, 0, 1); }), out.getChildFile ("cassette-" + String (t) + (side ? "-B" : "-A") + ".png"));
+                    if (side == 1) rollerSink = nullptr;
+                }
+                String rj;
+                for (size_t i = 0; i < rollers.size(); ++i)
+                {
+                    const auto& rd = rollers[i];
+                    const auto ra = Rectangle<float> (rd.rad * 2.0f + 4.0f, rd.rad * 2.0f + 4.0f).withCentre ({ 0.0f, 0.0f });
+                    savePNG (sprite (ra, scale, [&] (Graphics& g) { paintRoller (g, { 0.0f, 0.0f }, rd.rad, rd.tab); }), out.getChildFile ("roller-" + String (t) + "-" + String ((int) i) + ".png"));
+                    rj << (i ? "," : "") << "[" << num (rd.c.x) << "," << num (rd.c.y) << "," << num (rd.rad) << "]";
+                }
                 savePNG (sprite (ha, scale, [&] (Graphics& g) { paintHub (g, { 0.0f, 0.0f }, geo.hub, 0.0f); }), out.getChildFile ("hub-" + String (t) + ".png"));
                 const auto& st = cassetteStyle (t);
                 looks << (t ? "," : "") << "{\"name\":\"" << st.name << "\",\"packA\":\"#" << st.packA.toDisplayString (false) << "\",\"packB\":\"#" << st.packB.toDisplayString (false)
-                      << "\",\"ink\":\"#" << st.ink.toDisplayString (false) << "\",\"loop\":" << st.loopSeconds << "}";
+                      << "\",\"ink\":\"#" << st.ink.toDisplayString (false) << "\",\"loop\":" << st.loopSeconds << ",\"rollers\":[" << rj << "]}";
             }
             cassetteType = 0;
             json << ",\"cassette\":{\"win\":" << rectJ (win) << ",\"area\":" << rectJ (area) << ",\"rw\":" << rectJ (geo.rw) << ",\"lab\":" << rectJ (geo.lab)
