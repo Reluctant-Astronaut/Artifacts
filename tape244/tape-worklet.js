@@ -109,6 +109,9 @@ const CASSETTES = [
   { lp: 14500, q: 0.7, bump: [65, 1.4], pres: [3000, 0.8], hp: 0, sat: 0.7, wow: 0.8, fl: 0.8, drop: 0 },    // NEBULA HX: punchy, clear
   { lp: 8000, q: 0.6, bump: [100, 1.8], pres: [1200, 0.6], hp: 0, sat: 1.05, wow: 1.2, fl: 1.2, drop: 0 },   // FERRO 60: dark, vintage
 ];
+// the speed knob: the middle is normal speed; right, up to 12% faster; left, finely at first, then down to a crawl (4%)
+const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.5 - v) / 0.5, 1.6);
+globalThis.speedOf = speedOf;
 const cassetteOf = (i) => CASSETTES[Math.max(0, Math.min(CASSETTES.length - 1, i | 0))];
 
 // one track's channel: tape tone, EQ, then the output stage: drive and the one-knob compressor
@@ -400,7 +403,7 @@ class TapeMachine extends AudioWorkletProcessor {
     const out = outputs[0], L = out[0], R = out[1] || out[0];
     const inp = inputs[0] && inputs[0][0];
     const n = L.length, sr = this.sr, maxPos = MAX_SECONDS * sr;
-    const rate = 0.88 + 0.24 * this.master.pitch;
+    const rate = speedOf(this.master.pitch);
     const plateRet = this.master.plate * this.master.plate * 1.4;
     const mGain = faderGain(this.master.master);
     const inGain = (t) => Math.pow(10, (-12 + 48 * this.params[t].gain) / 20);   // -12 to +36 dB; 12 o'clock +12 dB, a good level for the phone's own microphone
@@ -435,7 +438,7 @@ class TapeMachine extends AudioWorkletProcessor {
       if (!this.playing && this.wind === 0 && Math.abs(this.speed) < 1e-4) this.speed = 0;
 
       let l = 0, r = 0, send = 0;
-      const audible = this.wind === 0 && this.speed > 0.05;
+      const audible = this.wind === 0 && this.speed > 0.01;
       if (audible) {
         for (let t = 0; t < TRACKS; ++t) {
           if (this.only >= 0 && t !== this.only) continue;
