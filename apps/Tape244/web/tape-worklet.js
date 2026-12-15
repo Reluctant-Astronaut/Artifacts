@@ -114,7 +114,7 @@ const CASSETTES = [
   { lp: 9500, q: 0.6, bump: [80, 1.4], pres: [0, 0], hp: 30, sat: 0.92, wow: 1.4, fl: 1.4, drop: 0, loop: 30 },    // LOOP 30
 ];
 // on a loop: each pass that is recorded over wears what was there a little (a touch duller, a touch quieter)
-const LOOP_KEEP = 0.93, LOOP_WEAR = 1 - Math.exp(-2 * Math.PI * 12000 / 48000);
+const LOOP_KEEP = 0.93, LOOP_WEAR = 1 - Math.exp(-2 * Math.PI * 9000 / 48000);
 // the speed knob: the middle is normal speed; right, up to 12% faster; left, finely at first, then down to a crawl (4%)
 const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.5 - v) / 0.5, 1.6);
 globalThis.speedOf = speedOf;
@@ -126,6 +126,14 @@ class Channel {
     this.sr = sr;
     this.lo = new Biquad(); this.mid = new Biquad(); this.hi = new Biquad();
     this.tapeA = new Biquad(); this.tapeB = new Biquad(); this.tapeC = new Biquad(); this.tapeH = new Biquad(); this.tapeHp = false;
+    // the phone's own microphone is a little hard around 4 kHz: a gentle tuck there
+    this.micTuck = new Biquad(); this.micTuck.bell(4000, -2, 0.8, sr);
+    // hiss reduction, as the cassette decks had it (single-ended, on playback: nothing recorded is changed): above
+    // about 4 kHz, when there is only hiss the highs are turned down; real treble (a pick, an "s") opens them again
+    this.nrK = 1 - Math.exp(-2 * Math.PI * 4000 / sr); this.nrLp = 0; this.nrEnv = 0; this.nrG = 1;
+    this.nrAtt = 1 - Math.exp(-1 / (0.001 * sr)); this.nrRel = 1 - Math.exp(-1 / (0.06 * sr)); this.nrSm = 1 - Math.exp(-1 / (0.005 * sr));
+    // (it listens for the hiss's own level: the quietest the highs get, creeping up slowly when there is no quiet)
+    this.nrFloor = 1e-4; this.nrRise = Math.pow(10, 2 / 20 / sr);
     this.setTape(CASSETTES[0]);
     this.tapeLp = 0; this.dc = 0; this.dcx = 0; this.dlp = 0; this.ein = 0; this.eout = 0; this.lv = 1; this.tb = 0; this.dlpK = 1; this.lvK = 0.0001;
     this.env = 0; this.p = {}; this.key = '';
@@ -167,6 +175,17 @@ class Channel {
     // the tape's own tone: the top rolled off from about 9 kHz (12 dB an octave), a little head bump at 90 Hz
     x = this.tapeC.process(this.tapeB.process(this.tapeA.process(x)));
     if (this.tapeHp) x = this.tapeH.process(x);
+    x = this.micTuck.process(x);
+    {   // the hiss reduction
+      this.nrLp += this.nrK * (x - this.nrLp);
+      const hf = x - this.nrLp, a = Math.abs(hf);
+      this.nrEnv += (a > this.nrEnv ? this.nrAtt : this.nrRel) * (a - this.nrEnv);
+      this.nrFloor = this.nrEnv < this.nrFloor ? this.nrFloor + 0.01 * (this.nrEnv - this.nrFloor) : this.nrFloor * this.nrRise;
+      const db = 20 * Math.log10(this.nrEnv + 1e-9), fl = Math.max(-72, 20 * Math.log10(this.nrFloor + 1e-9));
+      const g = Math.min(1, Math.max(0.15, (db - fl - 3) / 14));   // at the hiss's level the highs come down 16 dB; 17 dB above it, all of them
+      this.nrG += this.nrSm * (g - this.nrG);
+      x = this.nrLp + hf * this.nrG;
+    }
     x = this.hi.process(this.mid.process(this.lo.process(x)));
     // drive: the signal pushed up to 30 dB into a tape-like saturation (a little lopsided, so even harmonics too,
     // and darker as it is pushed), then brought back to the loudness it came in with: Drive changes the colour, not the level
@@ -284,7 +303,8 @@ class TapeMachine extends AudioWorkletProcessor {
     this.recEnv = 0; this.take = null; this.undo = [];
     this.lastWp = 0; this.lastX = 0;
     this.wowPh = 0; this.flPh = 0; this.flNoise = 0;
-    this.loopLen = 0; this.passes = 0; this.noises = true; this.wearLp = 0;
+    this.loopLen = 0; this.passes = 0; this.noises = true; this.wearLp = 0; this.gateEnv = 0; this.gateG = 1;
+    this.gateFloor = 1e-4; this.gateRise = Math.pow(10, 2 / 20 / this.sr);
     // a loop's mechanics, at random: wobbly patches, the splice ticking past, clicks, the motor swelling, a scrape
     this.wobEnv = 0; this.wobGoal = 0; this.wobT = 0;
     this.tickEnv = 0; this.clickEnv = 0; this.scrapeT = 0; this.scrapeLen = 1; this.scrapeAmp = 0; this.sLp1 = 0; this.sLp2 = 0;
@@ -519,11 +539,19 @@ class TapeMachine extends AudioWorkletProcessor {
         const xm = x + mech * 0.6;   // (a loop's mechanics find their way onto the tape now and then)
         const ax = Math.abs(xm), xs = ax <= 0.89 ? xm : Math.sign(xm) * (0.89 + 0.11 * Math.tanh((ax - 0.89) / 0.11));
         const wp = this.pos - this.latency * this.speed, LL = this.loopLen;
+        if (LL) {   // the loop's gentle gate: it learns the hiss's level; near it, the input falls away (3:1, at most 20 dB)
+          const a = Math.abs(xs); this.gateEnv += (a > this.gateEnv ? 0.02 : 0.0002) * (a - this.gateEnv);
+          this.gateFloor = this.gateEnv < this.gateFloor ? this.gateFloor + 0.01 * (this.gateEnv - this.gateFloor) : this.gateFloor * this.gateRise;
+          const db = 20 * Math.log10(this.gateEnv + 1e-9), th = Math.max(-66, 20 * Math.log10(this.gateFloor + 1e-9)) + 8;
+          const gt = db >= th ? 1 : Math.max(Math.pow(10, -20 / 20), Math.pow(10, 2 * (db - th) / 20));
+          this.gateG += 0.002 * (gt - this.gateG);
+        }
         const from = Math.floor(this.lastWp) + 1, to = Math.floor(wp);
         for (let idx = Math.max(0, from); idx <= to; ++idx) {
           const f = (idx - this.lastWp) / Math.max(1e-6, wp - this.lastWp);
-          const v = this.lastX + (xs - this.lastX) * f;
+          let v = this.lastX + (xs - this.lastX) * f;
           if (LL) {   // a loop: sound on sound, what was there worn a little
+            v *= this.gateG;   // (and the quiet between phrases, which is only hiss, turned down: else it piles up pass after pass)
             const at = ((idx % LL) + LL) % LL;
             const old = this.tracks[armed].get(at) / 32768;
             this.wearLp += LOOP_WEAR * (old - this.wearLp);
