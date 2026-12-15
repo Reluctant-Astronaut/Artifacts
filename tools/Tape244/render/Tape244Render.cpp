@@ -476,7 +476,15 @@ static void loopLooks (std::vector<CassetteStyle>& v)
           loopShellDetail (g, a.sh);
           const Point<float> bl (a.sh.getX() + a.sh.getWidth() * 0.1f, a.sh.getBottom() - 9.0f), br (a.sh.getX() + a.sh.getWidth() * 0.9f, a.sh.getBottom() - 9.0f);
           const Point<float> top (a.sh.getCentreX(), a.sh.getY() + 24.0f);
-          loopTape (g, { bl.translated (-3.0f, 0.0f), { bl.x - 3.0f, bl.y - 3.0f }, top.translated (-14.0f, -2.0f), top.translated (14.0f, -2.0f), { br.x + 3.0f, br.y - 3.0f }, br.translated (3.0f, 0.0f), br.translated (0.0f, 3.2f), bl.translated (0.0f, 3.2f), bl.translated (-3.0f, 0.0f) }, Colour (0xff3a2a1e));
+          const float pi = MathConstants<float>::pi, hr = a.rw.getHeight() * 0.36f + 0.7f;
+          const Point<float> reel (a.rw.getRight() - a.rw.getWidth() * 0.22f, a.rw.getCentreY());
+          std::vector<Point<float>> p;   // over the big roller, down round the right reel (it drives the loop), along the head
+          arcPts (p, bl, 3.6f, pi * 0.5f, pi * 1.2f, 4);
+          arcPts (p, top, 15.7f, pi * 1.15f, pi * 1.85f, 8);
+          arcPts (p, reel, hr, -pi * 0.3f, pi * 0.2f, 6);
+          arcPts (p, br, 3.6f, pi * 1.8f, pi * 2.5f, 4);
+          p.push_back (p.front());
+          loopTape (g, p, Colour (0xff3a2a1e));
           loopRoller (g, top, 15.0f, Colour (0xffd0464a));
           g.setColour (Colour (0xffd0464a)); g.fillRoundedRectangle (Rectangle<float> (30.0f, 15.0f).withCentre ({ a.sh.getX() + 26.0f, a.sh.getY() + 16.0f }), 2.0f);
           g.setColour (Colours::white); g.setFont (sansFont (10.0f, "Archivo Black"));
@@ -499,7 +507,10 @@ static void loopLooks (std::vector<CassetteStyle>& v)
           std::vector<Point<float>> p;   // up the left, over both top rollers, down the right, back along the head
           arcPts (p, bl, 3.6f, pi * 0.5f, pi * 1.25f, 4);
           arcPts (p, tl, t, pi * 1.1f, pi * 1.5f, 6);
-          arcPts (p, tr, t, pi * 1.5f, pi * 1.9f, 6);
+          const float hr = a.rw.getHeight() * 0.36f + 0.7f;
+          const Point<float> reel (a.rw.getRight() - a.rw.getWidth() * 0.22f, a.rw.getCentreY());
+          arcPts (p, tr, t, pi * 1.5f, pi * 2.55f, 8);        // over the right roller and round under it
+          arcPts (p, reel, hr, -pi * 0.35f, pi * 0.3f, 6);    // round the right reel: it drives the loop
           arcPts (p, br, 3.6f, pi * 1.75f, pi * 2.5f, 4);
           p.push_back (p.front());
           loopTape (g, p, Colour (0xff2e2420));
@@ -525,15 +536,17 @@ static void loopLooks (std::vector<CassetteStyle>& v)
           const float r = 9.0f, t = r + 0.7f;
           std::vector<Point<float>> p;   // up over the left roller, down under the middle one, up over the top one... an M
           arcPts (p, bl, 3.6f, pi * 0.5f, pi * 1.2f, 4);
+          const float hr = a.rw.getHeight() * 0.36f + 0.7f;
+          const Point<float> rl (a.rw.getX() + a.rw.getWidth() * 0.22f, a.rw.getCentreY()), rr (a.rw.getRight() - a.rw.getWidth() * 0.22f, a.rw.getCentreY());
           arcPts (p, tl, t, pi * 1.0f, pi * 1.75f, 6);
-          arcPts (p, md, t, pi * 0.85f, pi * 0.15f, 6);
+          arcPts (p, rl, hr, pi * 0.95f, pi * 0.05f, 8);      // under the left reel
           arcPts (p, tm, t, pi * 1.2f, pi * 1.8f, 6);
-          arcPts (p, md.translated (0.0f, 0.0f), t + 2.4f, pi * 0.85f, pi * 0.15f, 6);
+          arcPts (p, rr, hr, pi * 0.95f, pi * 0.05f, 8);      // under the right reel
           arcPts (p, tr, t, pi * 1.25f, pi * 2.0f, 6);
           arcPts (p, br, 3.6f, pi * 1.8f, pi * 2.5f, 4);
           p.push_back (p.front());
           loopTape (g, p, Colour (0xff221a14));
-          for (auto c : { tl, tr, md, tm }) loopRoller (g, c, r, Colours::transparentBlack);
+          for (auto c : { tl, tr, tm }) loopRoller (g, c, r, Colours::transparentBlack);
           const auto lab = Rectangle<float> (a.sh.getWidth() * 0.8f, 14.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 13.0f });
           g.setColour (Colour (0xffe9772c)); g.fillRoundedRectangle (lab, 1.5f);
           g.setColour (Colour (0xff2b1a0e)); g.setFont (sansFont (11.0f, "Archivo Black"));

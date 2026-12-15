@@ -402,6 +402,8 @@ function draw(now) {
 // ------------------------------------------------------------------ touch
 // a double tap puts a knob or fader back where it started: faders and Gain at 0 dB, EQ and Pan in the middle,
 // Drive, Comp and Reverb off, Pitch at normal speed
+// (the speed knob's curve, as the tape machine has it)
+const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.5 - v) / 0.5, 1.6);
 const home = { ref: 0.5, tone: 0.4, echo: 0, time: 0.4, gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
 let lastTap = { key: '', t: 0 };
 function doubleTapped(key) {
@@ -755,7 +757,7 @@ async function share(files) {
 // printing: the song through the whole machine, offline (the stereo mix, or one track alone for a stem with its EQ and FX)
 async function printOffline(tracks, only) {
   const n = Math.max(...tracks.map((t) => t.length));
-  const sr = ac.sampleRate, rate = 0.88 + 0.24 * song.master.pitch;
+  const sr = ac.sampleRate, rate = speedOf(song.master.pitch);
   const len = Math.ceil(n / rate) + sr * 3;   // (three seconds for the echoes and the plate to ring out)
   const off = new OfflineAudioContext(2, len, sr);
   await off.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
