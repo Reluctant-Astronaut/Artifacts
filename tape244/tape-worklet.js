@@ -108,7 +108,13 @@ const CASSETTES = [
   { lp: 5600, q: 0.55, bump: [110, 1.2], pres: [0, 0], hp: 80, sat: 1.15, wow: 2.6, fl: 2.4, drop: 0.35 },  // VEGA: coffee-stained
   { lp: 14500, q: 0.7, bump: [65, 1.4], pres: [3000, 0.8], hp: 0, sat: 0.7, wow: 0.8, fl: 0.8, drop: 0 },    // NEBULA HX: punchy, clear
   { lp: 8000, q: 0.6, bump: [100, 1.8], pres: [1200, 0.6], hp: 0, sat: 1.05, wow: 1.2, fl: 1.2, drop: 0 },   // FERRO 60: dark, vintage
+  // the endless loops: tape that has been round and round, a little worn; loop: its length in seconds
+  { lp: 10500, q: 0.6, bump: [90, 1.2], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 4 },     // LOOP 4
+  { lp: 10000, q: 0.6, bump: [85, 1.3], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 10 },    // LOOP 10
+  { lp: 9500, q: 0.6, bump: [80, 1.4], pres: [0, 0], hp: 30, sat: 0.92, wow: 1.4, fl: 1.4, drop: 0, loop: 30 },    // LOOP 30
 ];
+// on a loop: each pass that is recorded over wears what was there a little (a touch duller, a touch quieter)
+const LOOP_KEEP = 0.93, LOOP_WEAR = 1 - Math.exp(-2 * Math.PI * 12000 / 48000);
 // the speed knob: the middle is normal speed; right, up to 12% faster; left, finely at first, then down to a crawl (4%)
 const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.5 - v) / 0.5, 1.6);
 globalThis.speedOf = speedOf;
@@ -278,6 +284,11 @@ class TapeMachine extends AudioWorkletProcessor {
     this.recEnv = 0; this.take = null; this.undo = [];
     this.lastWp = 0; this.lastX = 0;
     this.wowPh = 0; this.flPh = 0; this.flNoise = 0;
+    this.loopLen = 0; this.passes = 0; this.noises = true; this.wearLp = 0;
+    // a loop's mechanics, at random: wobbly patches, the splice ticking past, clicks, the motor swelling, a scrape
+    this.wobEnv = 0; this.wobGoal = 0; this.wobT = 0;
+    this.tickEnv = 0; this.clickEnv = 0; this.scrapeT = 0; this.scrapeLen = 1; this.scrapeAmp = 0; this.sLp1 = 0; this.sLp2 = 0;
+    this.motorEnv = 0; this.motorGoal = 0; this.motorT = 0; this.motorPh = 0;
     this.cassette = 0; this.cas = CASSETTES[0]; this.dropT = 0; this.dropLen = 0; this.dropDepth = 0; this.dropG = 1;
     this.speed = 0; this.lp = [0, 0]; this.windT = 0;
     this.inPeak = 0; this.mPeak = [0, 0];
@@ -299,15 +310,50 @@ class TapeMachine extends AudioWorkletProcessor {
     this.master = Object.assign(defaultMaster(), song.master || {});
     this.side = song.side || 'A'; this.bRegions = song.bRegions || [];
     this.setCassette(song.cassette || 0);
+    if (song.noises !== undefined) this.noises = !!song.noises;
     this.pos = 0; this.playing = false; this.recording = false; this.wind = 0; this.undo = []; this.take = null;
   }
 
   setCassette(i) {
+    if (this.recording) this.endTake();
     this.cassette = i | 0; this.cas = cassetteOf(i);
     for (const c of this.ch) c.setTape(this.cas);
+    this.loopLen = this.cas.loop ? Math.round(this.cas.loop * this.sr) : 0;
+    if (this.loopLen) { this.pos = ((this.pos % this.loopLen) + this.loopLen) % this.loopLen; this.passes = 0; }
+  }
+  // the loop's mechanical sounds (and its wobbly patches), one sample: mostly silence, now and then something
+  mechanics() {
+    const sr = this.sr;
+    if (Math.random() < 0.06 / sr) { this.wobGoal = 0.4 + 0.6 * Math.random(); this.wobT = Math.round((1 + 3 * Math.random()) * sr); }
+    if (this.wobT > 0 && --this.wobT === 0) this.wobGoal = 0;
+    this.wobEnv += (this.wobGoal - this.wobEnv) * (2 / sr);
+    if (!this.noises) return 0;
+    let y = 0;
+    if (Math.random() < 0.12 / sr) this.clickEnv = 0.002 + 0.008 * Math.random() * Math.random();   // a small click
+    if (this.clickEnv > 1e-5) { y += this.clickEnv * (Math.random() * 2 - 1); this.clickEnv *= 0.97; }
+    if (this.tickEnv > 1e-5) { y += this.tickEnv * (Math.random() * 2 - 1); this.tickEnv *= 0.985; }   // the splice
+    if (this.scrapeT <= 0 && Math.random() < 0.03 / sr) { this.scrapeLen = this.scrapeT = Math.round((0.05 + 0.1 * Math.random()) * sr); this.scrapeAmp = 0.002 + 0.004 * Math.random(); }
+    if (this.scrapeT > 0) {   // the tape catching a roller: a short, band-limited rasp
+      const w = Math.random() * 2 - 1; this.sLp1 += 0.3 * (w - this.sLp1); this.sLp2 += 0.1 * (w - this.sLp2);
+      y += (this.sLp1 - this.sLp2) * this.scrapeAmp * Math.sin(Math.PI * this.scrapeT / this.scrapeLen) * 3; --this.scrapeT;
+    }
+    if (this.motorT <= 0 && Math.random() < 0.05 / sr) { this.motorGoal = 0.0015 + 0.004 * Math.random(); this.motorT = Math.round((0.6 + 1.5 * Math.random()) * sr); }
+    if (this.motorT > 0 && --this.motorT === 0) this.motorGoal = 0;
+    this.motorEnv += (this.motorGoal - this.motorEnv) * (1.5 / sr);
+    if (this.motorEnv > 1e-5) {   // the motor swelling, low and soft
+      this.motorPh += 2 * Math.PI * 41 * Math.max(0.2, this.speed) / sr; if (this.motorPh > 6.2832) this.motorPh -= 6.2832;
+      y += this.motorEnv * (Math.sin(this.motorPh) + 0.5 * Math.sin(2 * this.motorPh) + 0.25 * Math.sin(3 * this.motorPh));
+    }
+    return y;
+  }
+  // round once more: the splice goes past the head; while recording, each pass is its own take (undo takes back one)
+  wrapped() {
+    ++this.passes;
+    if (this.noises) this.tickEnv = Math.random() < 0.25 ? 0 : 0.004 + 0.02 * Math.random() * Math.random();
+    if (this.recording) { this.endTake(); this.startTake(); }
   }
 
-  songLength() { let n = 0; for (const t of this.tracks) n = Math.max(n, t.len); return n; }
+  songLength() { if (this.loopLen) return this.loopLen; let n = 0; for (const t of this.tracks) n = Math.max(n, t.len); return n; }
 
   onMessage(m) {
     switch (m.type) {
@@ -333,6 +379,7 @@ class TapeMachine extends AudioWorkletProcessor {
       case 'rtz': if (this.recording) this.endTake(); this.playing = false; this.wind = -1; this.windTo = 0; break;
       case 'flip': this.flip(); break;
       case 'cassette': this.setCassette(m.index); break;
+      case 'noises': this.noises = !!m.on; break;
       case 'undo': this.doUndo(); break;
       case 'dump': {
         const tracks = m.tracks.map((i) => this.tracks[i].dump());
@@ -421,7 +468,8 @@ class TapeMachine extends AudioWorkletProcessor {
         if (this.wowPh > 6.2832) this.wowPh -= 6.2832; if (this.flPh > 6.2832) this.flPh -= 6.2832;
         this.flNoise += 0.0005 * ((Math.random() - 0.5) - this.flNoise);
         const cs = this.cas;
-        target = rate * (1 + cs.wow * 0.0011 * Math.sin(this.wowPh) + cs.fl * (0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise));
+        const wob = this.loopLen ? this.wobEnv : 0;   // (a loop's wobbly patches come and go)
+        target = rate * (1 + cs.wow * (1 + 3 * wob) * 0.0011 * Math.sin(this.wowPh) + cs.fl * (1 + 2.5 * wob) * (0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise));
         // a worn tape drops out now and then: the level dips for a moment where the oxide has gone thin
         if (this.dropT > 0) {
           this.dropT -= 1;
@@ -448,6 +496,8 @@ class TapeMachine extends AudioWorkletProcessor {
           l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
         }
       } else for (let t = 0; t < TRACKS; ++t) { const y = this.ch[t].echo(this.ch[t].process(0)); l += y * this.ch[t].panL; r += y * this.ch[t].panR; }
+      const mech = this.loopLen && audible ? this.mechanics() : 0;
+      l += mech; r += mech;
       // the plate on the master
       const [pl, pr] = this.plate.process(send);
       l += pl * plateRet; r += pr * plateRet;
@@ -466,12 +516,23 @@ class TapeMachine extends AudioWorkletProcessor {
       this.recEnv += (recTarget - this.recEnv) * 0.012; if (recTarget === 0 && this.recEnv < 0.001) this.recEnv = 0;
       if (this.recEnv > 0 && armed >= 0) {
         // nothing is printed but the gain: the signal goes to tape clean, with only a soft knee above -1 dBFS so it never clips
-        const ax = Math.abs(x), xs = ax <= 0.89 ? x : Math.sign(x) * (0.89 + 0.11 * Math.tanh((ax - 0.89) / 0.11));
-        const wp = this.pos - this.latency * this.speed;
+        const xm = x + mech * 0.6;   // (a loop's mechanics find their way onto the tape now and then)
+        const ax = Math.abs(xm), xs = ax <= 0.89 ? xm : Math.sign(xm) * (0.89 + 0.11 * Math.tanh((ax - 0.89) / 0.11));
+        const wp = this.pos - this.latency * this.speed, LL = this.loopLen;
         const from = Math.floor(this.lastWp) + 1, to = Math.floor(wp);
         for (let idx = Math.max(0, from); idx <= to; ++idx) {
           const f = (idx - this.lastWp) / Math.max(1e-6, wp - this.lastWp);
           const v = this.lastX + (xs - this.lastX) * f;
+          if (LL) {   // a loop: sound on sound, what was there worn a little
+            const at = ((idx % LL) + LL) % LL;
+            const old = this.tracks[armed].get(at) / 32768;
+            this.wearLp += LOOP_WEAR * (old - this.wearLp);
+            const sum = this.wearLp * LOOP_KEEP + v, as = Math.abs(sum);
+            const ov = as <= 0.89 ? sum : Math.sign(sum) * (0.89 + 0.11 * Math.tanh((as - 0.89) / 0.11));
+            const w = old * (1 - this.recEnv) + ov * this.recEnv;
+            this.writeSample(armed, at, Math.max(-32767, Math.min(32767, Math.round(w * 32767))));
+            continue;
+          }
           const old = this.tracks[armed].get(idx) / 32768;
           const w = old * (1 - this.recEnv) + v * this.recEnv;
           this.writeSample(armed, idx, Math.max(-32767, Math.min(32767, Math.round(w * 32767))));
@@ -480,16 +541,21 @@ class TapeMachine extends AudioWorkletProcessor {
       }
 
       this.pos += this.speed;
-      if (this.pos < 0) { this.pos = 0; this.wind = 0; this.speed = 0; this.windTo = -1; }
       if (this.windTo >= 0 && this.pos <= this.windTo) { this.pos = this.windTo; this.wind = 0; this.speed = 0; this.windTo = -1; }
-      if (this.wind > 0 && this.pos > Math.max(this.songLength(), sr)) { this.wind = 0; }
+      else if (this.loopLen) {   // a loop goes round and round, both ways
+        if (this.pos >= this.loopLen) { this.pos -= this.loopLen; this.lastWp -= this.loopLen; if (this.wind === 0) this.wrapped(); }
+        else if (this.pos < 0) { this.pos += this.loopLen; this.lastWp += this.loopLen; }
+      } else {
+        if (this.pos < 0) { this.pos = 0; this.wind = 0; this.speed = 0; this.windTo = -1; }
+        if (this.wind > 0 && this.pos > Math.max(this.songLength(), sr)) { this.wind = 0; }
+      }
       if (this.pos > maxPos) { this.pos = maxPos; if (this.recording) this.endTake(); this.playing = false; this.wind = 0; }
     }
     if (this.offline) return true;
     if (++this.tick % 6 === 0) {   // ~30 times a second
       this.port.postMessage({
         type: 'state', pos: this.pos / sr, playing: this.playing, recording: this.recording, wind: this.wind,
-        side: this.side, undo: this.undo.length, length: this.songLength() / sr,
+        side: this.side, undo: this.undo.length, length: this.songLength() / sr, loop: this.loopLen / sr, passes: this.passes,
         inPeak: this.inPeak, peaks: this.ch.map((c) => c.peak), master: this.mPeak.slice(), speed: this.speed,
       });
       this.inPeak = 0; this.mPeak = [0, 0]; for (const c of this.ch) c.peak = 0;
