@@ -441,6 +441,10 @@ static void loopRoller (Graphics& g, Point<float> c, float rad, Colour tab)
     g.setColour (Colour (0xffaab0b4)); g.drawEllipse (Rectangle<float> (rad * 0.9f, rad * 0.9f).withCentre (c), 0.4f);
     if (tab.getAlpha() > 0) { g.setColour (tab); g.fillRoundedRectangle (Rectangle<float> (rad * 0.5f, rad * 0.22f).withCentre (c.getPointOnCircumference (rad * 0.62f, 2.2f)), 0.6f); }
 }
+static void arcPts (std::vector<Point<float>>& v, Point<float> c, float r, float a0, float a1, int n = 8)   // round a roller (radians; y down)
+{
+    for (int i = 0; i <= n; ++i) { const float a = a0 + (a1 - a0) * (float) i / (float) n; v.push_back ({ c.x + r * std::cos (a), c.y + r * std::sin (a) }); }
+}
 static void loopTape (Graphics& g, const std::vector<Point<float>>& pts, Colour c)
 {
     Path p; p.startNewSubPath (pts[0]);
@@ -483,40 +487,54 @@ static void loopLooks (std::vector<CassetteStyle>& v)
       };
       v.push_back (s); }
     // LOOP 10: crystal clear, white rollers with pink tabs, a small pack on the left reel (as in the photo)
-    { auto s = base; s.name = "LOOP 10"; s.loopSeconds = 10;
+    { auto s = base; s.name = "LOOP 10"; s.loopSeconds = 10; s.packA = Colours::transparentBlack;
       s.shellA = Colour (0xffdfe6ec); s.shellB = Colour (0xff97a5b1); s.trap = Colour (0xff86939e); s.hub = Colour (0xfff5f5f2); s.hubCore = Colour (0xff6d7a85); s.ink = Colour (0xff2a3038);
       s.art = [] (Graphics& g, const CassetteArt& a, Random&)
       {
           loopShellDetail (g, a.sh);
-          const Point<float> hl (a.rw.getX() + a.rw.getWidth() * 0.22f, a.rw.getCentreY()), hr (a.rw.getRight() - a.rw.getWidth() * 0.22f, a.rw.getCentreY());
-          const float R = a.rw.getHeight() * 0.85f;
+          const float pi = MathConstants<float>::pi;
           const Point<float> bl (a.sh.getX() + a.sh.getWidth() * 0.1f, a.sh.getBottom() - 9.0f), br (a.sh.getX() + a.sh.getWidth() * 0.9f, a.sh.getBottom() - 9.0f);
-          const Point<float> r1 (a.sh.getCentreX() - 2.0f, a.sh.getY() + 26.0f), r2 (hl.x + R + 9.0f, hl.y + R * 0.75f);
-          loopTape (g, { { hl.x - R, hl.y }, { bl.x - 3.0f, bl.y }, bl.translated (0.0f, 3.2f), br.translated (0.0f, 3.2f), { br.x + 3.0f, br.y }, { hr.x + 12.0f, hr.y }, r1.translated (14.0f, -6.0f), r1.translated (-14.0f, -6.0f), { hl.x, hl.y - R } }, Colour (0xff2e2420));
-          loopTape (g, { r2.translated (0.0f, 10.0f), { hl.x + R * 0.3f, hl.y + R * 0.95f } }, Colour (0xff2e2420));
-          loopRoller (g, r1, 14.0f, Colour (0xffe07a86));
-          loopRoller (g, r2, 10.0f, Colour (0xffe07a86));
-          g.setColour (Colour (0xfff7f6f1)); g.fillRect (Rectangle<float> (a.sh.getWidth() * 0.62f, 9.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 9.0f }));
-          g.setColour (Colour (0xffe07a86)); g.fillRect (Rectangle<float> (a.sh.getWidth() * 0.62f, 1.4f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 13.0f }));
+          const Point<float> tl (a.sh.getX() + 38.0f, a.sh.getY() + 30.0f), tr (a.sh.getRight() - 38.0f, a.sh.getY() + 30.0f);
+          const float r = 12.0f, t = r + 0.7f;
+          std::vector<Point<float>> p;   // up the left, over both top rollers, down the right, back along the head
+          arcPts (p, bl, 3.6f, pi * 0.5f, pi * 1.25f, 4);
+          arcPts (p, tl, t, pi * 1.1f, pi * 1.5f, 6);
+          arcPts (p, tr, t, pi * 1.5f, pi * 1.9f, 6);
+          arcPts (p, br, 3.6f, pi * 1.75f, pi * 2.5f, 4);
+          p.push_back (p.front());
+          loopTape (g, p, Colour (0xff2e2420));
+          loopRoller (g, tl, r, Colour (0xffe07a86));
+          loopRoller (g, tr, r, Colour (0xffe07a86));
+          g.setColour (Colour (0xfff7f6f1)); g.fillRect (Rectangle<float> (a.sh.getWidth() * 0.5f, 9.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 10.0f }));
+          g.setColour (Colour (0xffe07a86)); g.fillRect (Rectangle<float> (a.sh.getWidth() * 0.5f, 1.4f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 14.0f }));
           g.setColour (Colour (0xff2a3038)); g.setFont (sansFont (5.6f).withExtraKerningFactor (0.25f));
-          g.drawText ("ENDLESS LOOP  10 SEC", Rectangle<float> (a.sh.getWidth() * 0.62f, 8.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 8.5f }), Justification::centred);
-          sideMark (g, { a.sh.getX() + 16.0f, a.sh.getY() + 9.0f }, a.sideB, Colour (0xff2a3038), 8.0f, Colour (0xfff7f6f1));
+          g.drawText ("ENDLESS LOOP  10 SEC", Rectangle<float> (a.sh.getWidth() * 0.5f, 8.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 9.5f }), Justification::centred);
+          sideMark (g, { a.sh.getX() + 16.0f, a.sh.getY() + 10.0f }, a.sideB, Colour (0xff2a3038), 8.0f, Colour (0xfff7f6f1));
       };
       v.push_back (s); }
     // LOOP 30: a smoky shell, a big pack pulled from its middle, an orange label strip with the length big
-    { auto s = base; s.name = "LOOP 30"; s.loopSeconds = 30; s.wear = 0.2f;
+    { auto s = base; s.name = "LOOP 30"; s.loopSeconds = 30; s.wear = 0.2f; s.packA = Colours::transparentBlack;
       s.shellA = Colour (0xff8f8a84); s.shellB = Colour (0xff3b3835); s.trap = Colour (0xff302d2a); s.hub = Colour (0xffe8e4dc); s.hubCore = Colour (0xff222020); s.ink = Colour (0xff2b1a0e);
       s.art = [] (Graphics& g, const CassetteArt& a, Random&)
       {
           loopShellDetail (g, a.sh);
-          const Point<float> hl (a.rw.getX() + a.rw.getWidth() * 0.22f, a.rw.getCentreY());
-          const float R = a.rw.getHeight() * 1.2f;
+          const float pi = MathConstants<float>::pi;
           const Point<float> bl (a.sh.getX() + a.sh.getWidth() * 0.1f, a.sh.getBottom() - 9.0f), br (a.sh.getX() + a.sh.getWidth() * 0.9f, a.sh.getBottom() - 9.0f);
-          const Point<float> r1 (a.sh.getRight() - 30.0f, hl.y - 6.0f);
-          loopTape (g, { { hl.x - R * 0.7f, hl.y + R * 0.7f }, { bl.x - 3.0f, bl.y }, bl.translated (0.0f, 3.2f), br.translated (0.0f, 3.2f), { br.x + 3.0f, br.y }, r1.translated (13.0f, 0.0f), r1.translated (0.0f, -13.0f), { hl.x, hl.y - R } }, Colour (0xff221a14));
-          loopTape (g, { hl.translated (6.0f, 0.0f), { hl.x + R * 0.5f, hl.y - R * 0.3f } }, Colour (0xff221a14));   // (pulled from the middle of the pack)
-          loopRoller (g, r1, 13.0f, Colours::transparentBlack);
-          const auto lab = Rectangle<float> (a.sh.getWidth() * 0.8f, 14.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 12.0f });
+          const Point<float> tl (a.sh.getX() + 24.0f, a.sh.getY() + 34.0f), tr (a.sh.getRight() - 24.0f, a.sh.getY() + 34.0f);
+          const Point<float> md (a.sh.getCentreX(), a.sh.getY() + 74.0f), tm (a.sh.getCentreX(), a.sh.getY() + 30.0f);
+          const float r = 9.0f, t = r + 0.7f;
+          std::vector<Point<float>> p;   // up over the left roller, down under the middle one, up over the top one... an M
+          arcPts (p, bl, 3.6f, pi * 0.5f, pi * 1.2f, 4);
+          arcPts (p, tl, t, pi * 1.0f, pi * 1.75f, 6);
+          arcPts (p, md, t, pi * 0.85f, pi * 0.15f, 6);
+          arcPts (p, tm, t, pi * 1.2f, pi * 1.8f, 6);
+          arcPts (p, md.translated (0.0f, 0.0f), t + 2.4f, pi * 0.85f, pi * 0.15f, 6);
+          arcPts (p, tr, t, pi * 1.25f, pi * 2.0f, 6);
+          arcPts (p, br, 3.6f, pi * 1.8f, pi * 2.5f, 4);
+          p.push_back (p.front());
+          loopTape (g, p, Colour (0xff221a14));
+          for (auto c : { tl, tr, md, tm }) loopRoller (g, c, r, Colours::transparentBlack);
+          const auto lab = Rectangle<float> (a.sh.getWidth() * 0.8f, 14.0f).withCentre ({ a.sh.getCentreX(), a.sh.getY() + 13.0f });
           g.setColour (Colour (0xffe9772c)); g.fillRoundedRectangle (lab, 1.5f);
           g.setColour (Colour (0xff2b1a0e)); g.setFont (sansFont (11.0f, "Archivo Black"));
           g.drawText ("30", lab.withTrimmedLeft (lab.getWidth() * 0.6f).withTrimmedRight (17.0f), Justification::centredRight);
@@ -721,7 +739,7 @@ static void paintCassette (Graphics& g, Rectangle<float> winOnPlate, const Strin
         const auto& lst = cassetteStyle (cassetteType);
         if (lst.loopSeconds > 0)
         {
-            const float R = side == 1 || lst.loopSeconds < 10 ? 0.0f : rw.getHeight() * (lst.loopSeconds >= 30 ? 1.2f : 0.85f);
+            const float R = 0.0f;   // (the loops carry no pack: just the loop round its rollers)
             if (R > 0.0f)
             {
                 g.setGradientFill (ColourGradient (Colour (0xff3a2a1f), c.x, c.y, Colour (0xff17100b), c.x + R, c.y, true));
