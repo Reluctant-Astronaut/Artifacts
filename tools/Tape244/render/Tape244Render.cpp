@@ -476,15 +476,7 @@ static void loopLooks (std::vector<CassetteStyle>& v)
           loopShellDetail (g, a.sh);
           const Point<float> bl (a.sh.getX() + a.sh.getWidth() * 0.1f, a.sh.getBottom() - 9.0f), br (a.sh.getX() + a.sh.getWidth() * 0.9f, a.sh.getBottom() - 9.0f);
           const Point<float> top (a.sh.getCentreX(), a.sh.getY() + 24.0f);
-          const float pi = MathConstants<float>::pi, hr = a.rw.getHeight() * 0.36f + 0.7f;
-          const Point<float> reel (a.rw.getRight() - a.rw.getWidth() * 0.22f, a.rw.getCentreY());
-          std::vector<Point<float>> p;   // over the big roller, down round the right reel (it drives the loop), along the head
-          arcPts (p, bl, 3.6f, pi * 0.5f, pi * 1.2f, 4);
-          arcPts (p, top, 15.7f, pi * 1.15f, pi * 1.85f, 8);
-          arcPts (p, reel, hr, -pi * 0.3f, pi * 0.2f, 6);
-          arcPts (p, br, 3.6f, pi * 1.8f, pi * 2.5f, 4);
-          p.push_back (p.front());
-          loopTape (g, p, Colour (0xff3a2a1e));
+          loopTape (g, { bl.translated (-3.0f, 0.0f), { bl.x - 3.0f, bl.y - 3.0f }, top.translated (-14.0f, -2.0f), top.translated (14.0f, -2.0f), { br.x + 3.0f, br.y - 3.0f }, br.translated (3.0f, 0.0f), br.translated (0.0f, 3.2f), bl.translated (0.0f, 3.2f), bl.translated (-3.0f, 0.0f) }, Colour (0xff3a2a1e));
           loopRoller (g, top, 15.0f, Colour (0xffd0464a));
           g.setColour (Colour (0xffd0464a)); g.fillRoundedRectangle (Rectangle<float> (30.0f, 15.0f).withCentre ({ a.sh.getX() + 26.0f, a.sh.getY() + 16.0f }), 2.0f);
           g.setColour (Colours::white); g.setFont (sansFont (10.0f, "Archivo Black"));
