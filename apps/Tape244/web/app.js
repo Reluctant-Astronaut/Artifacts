@@ -128,7 +128,7 @@ function requestDump(tracks) {
 async function loadIntoEngine(s) {
   const tracks = [];
   for (let t = 0; t < 4; ++t) tracks.push((await getAudio(s.id, t)) || null);
-  node.port.postMessage({ type: 'load', song: { tracks, params: s.params, master: s.master, side: s.side, bRegions: s.bRegions, cassette: s.cassette || 0 } });
+  node.port.postMessage({ type: 'load', song: { tracks, params: s.params, master: s.master, side: s.side, bRegions: s.bRegions, cassette: s.cassette || 0, noises: noisesOf(s.cassette || 0) } });
   node.port.postMessage({ type: 'arm', track: armed });
 }
 // (a tap while the engine is still starting, or its song still loading, waits for it: otherwise the loading
@@ -325,7 +325,7 @@ function drawCassette(C) {
   const rw = C.rw, total = Math.max(60, tape.length + 30), done = Math.min(1, tape.pos / total);
   const fills = sideB ? [done, 1 - done] : [1 - done, done];
   ctx.save(); ctx.beginPath(); ctx.roundRect(rw[0], rw[1], rw[2], rw[3], 2.5); ctx.clip();
-  C.hubs.forEach((h, i) => {
+  if (!colours.loop) C.hubs.forEach((h, i) => {
     const R = rw[3] * (0.55 + 0.55 * fills[i]);
     const g = ctx.createRadialGradient(h[0], h[1], 0, h[0], h[1], R);
     g.addColorStop(0, colours.packA); g.addColorStop(1, colours.packB);
@@ -642,6 +642,13 @@ function drawNote(letter, octave, cx, bottom, line) {
 // every cassette stands in the rack, the one in the machine missing; tap one to take it out and look at it,
 // then put it back or load it. Each has its own sound (applied as the tape plays: nothing is printed).
 let rackReady = false, lifted = -1;
+const isLoop = (t) => !!(layout && layout.pages.p1.cassette.looks[t] || {}).loop;
+const noisesOf = (t) => { try { const n = JSON.parse(localStorage.getItem('tape244.noises') || '{}'); return n[t] !== false; } catch (e) { return true; } };
+function setNoises(t, on) {
+  let n = {}; try { n = JSON.parse(localStorage.getItem('tape244.noises') || '{}'); } catch (e) {}
+  n[t] = on; localStorage.setItem('tape244.noises', JSON.stringify(n));
+  if ((song.cassette || 0) === t) send({ type: 'noises', on });
+}
 const ABOUT = [
   ['TYPE I, NORMAL BIAS.', 'WARM AND ROUND:', "THE TAPE-244'S OWN SOUND."],
   ['TYPE II, CHROME.', 'A TOUCH BRIGHTER', 'AND TIGHTER.'],
@@ -654,6 +661,9 @@ const ABOUT = [
   ['COFFEE-STAINED. MUFFLED,', 'IT WOBBLES AND DROPS', 'OUT NOW AND THEN. LO-FI.'],
   ['METAL. PUNCHY', 'AND CLEAR.'],
   ['NORMAL BIAS. DARK AND', 'VINTAGE, SATURATES', 'A LITTLE SOONER.'],
+  ['AN ENDLESS LOOP, 4 SECONDS.', 'LAYERS PILE UP AS IT GOES', 'ROUND, EACH WEARING A LITTLE.'],
+  ['AN ENDLESS LOOP, 10 SECONDS.', 'LAYERS PILE UP AS IT GOES', 'ROUND, EACH WEARING A LITTLE.'],
+  ['AN ENDLESS LOOP, 30 SECONDS.', 'LAYERS PILE UP AS IT GOES', 'ROUND, EACH WEARING A LITTLE.'],
 ];
 function drawRack(Pg) {
   const R = Pg.rack, a = R.area, loaded = song.cassette || 0;
@@ -670,23 +680,30 @@ function drawRack(Pg) {
   ctx.font = 'bold 22px "Old Standard", Georgia, serif'; ctx.fillText(look.name, 40, 134, 250);
   ctx.font = '11px "Old Standard", Georgia, serif';
   (ABOUT[lifted] || []).forEach((line, i) => ctx.fillText(line, 40, 163 + i * 16, 250));
+  if (isLoop(lifted)) {
+    ctx.fillStyle = 'rgba(233,225,195,0.7)'; ctx.font = '9px "Old Standard", Georgia, serif';
+    ctx.fillText('THE SPLICE TICKING, THE MOTOR', 40, 268, 250);
+  }
   for (const k of R.keys) {
+    if (k.id === 'noises' && !isLoop(lifted)) continue;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.beginPath(); ctx.roundRect(k.r[0] - 1.8, k.r[1] - 1.8, k.r[2] + 3.6, k.r[3] + 3.6, 5.5); ctx.fill();
-    const sp = img[`key-p4-${k.id}-${pointerKey === k.id ? 'down' : 'up'}.png`];
+    const down = k.id === 'noises' ? noisesOf(lifted) : pointerKey === k.id;
+    const sp = img[`key-p4-${k.id}-${down ? 'down' : 'up'}.png`];
     ctx.drawImage(sp, k.r[0] - k.pad, k.r[1] - k.pad, sp.width / 3, sp.height / 3);
   }
 }
 function rackTouch(pt, Pg) {
   const R = Pg.rack;
   if (lifted >= 0) {
-    const k = R.keys.find((k) => inRect(pt, k.r, 4));
+    const k = R.keys.find((k) => (k.id !== 'noises' || isLoop(lifted)) && inRect(pt, k.r, 4));
+    if (k && k.id === 'noises') { setNoises(lifted, !noisesOf(lifted)); return; }
     if (k) { pointerKey = k.id; setTimeout(() => { if (pointerKey === k.id) pointerKey = null; }, 160); }
     if (k && k.id === 'load') {
-      song.cassette = lifted; send({ type: 'cassette', index: lifted }); saveMeta();
+      song.cassette = lifted; send({ type: 'cassette', index: lifted }); send({ type: 'noises', on: noisesOf(lifted) }); saveMeta();
       setTimeout(() => { lifted = -1; page = 1; }, 180);
       return;
     }
-    if (k || !inRect(pt, R.big)) setTimeout(() => { lifted = -1; }, k ? 160 : 0);   // PUT IT BACK (or a tap beside it)
+    if (k || (!inRect(pt, R.big) && !inRect(pt, [30, 120, 260, 160]))) setTimeout(() => { lifted = -1; }, k ? 160 : 0);   // PUT IT BACK (or a tap beside it)
     return;
   }
   const t = R.cells.findIndex((c, i) => i !== (song.cassette || 0) && inRect(pt, c.cell));
@@ -755,28 +772,31 @@ async function share(files) {
   for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); }
 }
 // printing: the song through the whole machine, offline (the stereo mix, or one track alone for a stem with its EQ and FX)
+const loopSamples = () => { const lk = (layout.pages.p1.cassette.looks[song.cassette || 0] || {}).loop; return lk ? Math.round(lk * ac.sampleRate) : 0; };
 async function printOffline(tracks, only) {
   const n = Math.max(...tracks.map((t) => t.length));
-  const sr = ac.sampleRate, rate = speedOf(song.master.pitch);
-  const len = Math.ceil(n / rate) + sr * 3;   // (three seconds for the echoes and the plate to ring out)
+  const sr = ac.sampleRate, rate = speedOf(song.master.pitch), LL = loopSamples();
+  const once = Math.round(LL / rate);   // (a loop: one time round, at the speed it plays)
+  const len = LL ? 2 * once : Math.ceil(n / rate) + sr * 3;   // (three seconds for the echoes and the plate to ring out)
   const off = new OfflineAudioContext(2, len, sr);
   await off.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
   const nd = new AudioWorkletNode(off, 'tape-machine', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
-    processorOptions: { offline: true, play: true, only, song: { tracks, params: song.params, master: song.master, side: song.side, bRegions: [], cassette: song.cassette || 0 } } });
+    processorOptions: { offline: true, play: true, only, song: { tracks, params: song.params, master: song.master, side: song.side, bRegions: [], cassette: song.cassette || 0, noises: noisesOf(song.cassette || 0) } } });
   nd.connect(off.destination);
   const b = await off.startRendering();
+  if (LL) return [b.getChannelData(0).slice(once, 2 * once), b.getChannelData(1).slice(once, 2 * once)];   // exactly one loop, seamless
   return [b.getChannelData(0), b.getChannelData(1)];
 }
 const rawStems = () => localStorage.getItem('tape244.rawStems') === '1';
 async function exportStems() {
   await wakeAudio();
   const d = await requestDump([0, 1, 2, 3]);
-  const n = Math.max(...d.tracks.map((t) => t.length));
-  if (!n) { alert('Nothing on the tape yet.'); return; }
+  const n = loopSamples() || Math.max(...d.tracks.map((t) => t.length));
+  if (!Math.max(...d.tracks.map((t) => t.length))) { alert('Nothing on the tape yet.'); return; }
   const files = [];
   const name = (i, tag) => `${safe(song.name)} - ${i + 1} ${safe(song.names[i] || 'Track')}${tag}.wav`;
   if (rawStems()) {   // the takes as recorded: mono, dry, at the tape's own speed
-    d.tracks.forEach((t, i) => { if (!t.length) return; const full = new Int16Array(n); full.set(t); files.push(new File([wav([full], ac.sampleRate)], name(i, ' raw'), { type: 'audio/wav' })); });
+    d.tracks.forEach((t, i) => { if (!t.length) return; const full = new Int16Array(n); full.set(t.subarray(0, n)); files.push(new File([wav([full], ac.sampleRate)], name(i, ' raw'), { type: 'audio/wav' })); });
   } else {            // each track as you hear it: its EQ, Drive, Comp, Echo, its part of the plate, its pan and fader, the pitch
     for (let i = 0; i < 4; ++i) {
       if (!d.tracks[i].length) continue;

@@ -1187,7 +1187,7 @@ static Page page4 (int lifted)
         for (int i = 0; i < lines.size(); ++i) g.drawText (lines[i], Rectangle<float> (40.0f, 156.0f + (float) i * 16.0f, 250.0f, 14.0f), Justification::centredLeft);
         if (loop)   // its tape noises (the splice ticking past, the motor), on or off
         {
-            auto k = mk ("noises", { 40.0f, 222.0f, 150.0f, 34.0f }, "TAPE NOISES  ON", "", false, true);
+            auto k = mk ("noises", { 40.0f, 222.0f, 150.0f, 34.0f }, "TAPE NOISES", "", false, true);
             g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (k.r.expanded (1.8f), 5.5f);
             paintKey (g, k, true);
             g.setColour (Palette::cream.withAlpha (0.7f)); g.setFont (KintsugiFonts::serif (9.0f).withExtraKerningFactor (0.1f));
@@ -1481,7 +1481,7 @@ static void writeAssets (const File& out)
                 savePNG (sprite (ha, scale, [&] (Graphics& g) { paintHub (g, { 0.0f, 0.0f }, geo.hub, 0.0f); }), out.getChildFile ("hub-" + String (t) + ".png"));
                 const auto& st = cassetteStyle (t);
                 looks << (t ? "," : "") << "{\"name\":\"" << st.name << "\",\"packA\":\"#" << st.packA.toDisplayString (false) << "\",\"packB\":\"#" << st.packB.toDisplayString (false)
-                      << "\",\"ink\":\"#" << st.ink.toDisplayString (false) << "\"}";
+                      << "\",\"ink\":\"#" << st.ink.toDisplayString (false) << "\",\"loop\":" << st.loopSeconds << "}";
             }
             cassetteType = 0;
             json << ",\"cassette\":{\"win\":" << rectJ (win) << ",\"area\":" << rectJ (area) << ",\"rw\":" << rectJ (geo.rw) << ",\"lab\":" << rectJ (geo.lab)
@@ -1509,7 +1509,8 @@ static void writeAssets (const File& out)
             cassetteType = 0;
             json << "],\"keys\":[";
             int i = 0;
-            for (auto k : { mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true), mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false) })
+            for (auto k : { mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true), mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false),
+                            mk ("noises", { 40.0f, 222.0f, 150.0f, 34.0f }, "TAPE NOISES", "", false, true) })
             {
                 const float pad = keyPad (k);
                 for (int lit = 0; lit < 2; ++lit)

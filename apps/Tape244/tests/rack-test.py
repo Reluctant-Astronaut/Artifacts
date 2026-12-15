@@ -19,17 +19,17 @@ async def main():
         await pg.mouse.click(*P(272 + 43, 20 + 15)); await pg.wait_for_timeout(400)
         check(await pg.evaluate('__t244.page') == 4, 'CASSETTES opens the rack')
         await pg.screenshot(path='/tmp/rack-live.png')
-        await pg.mouse.click(*P(146 + 8 * 45.33 + 22, 98 + 120)); await pg.wait_for_timeout(300)
+        await pg.mouse.click(*P(106 + 8 * 39 + 19, 98 + 120)); await pg.wait_for_timeout(300)
         check(await pg.evaluate('__t244.lifted') == 8, 'tapping VEGA takes it out')
         await pg.screenshot(path='/tmp/rack-live-vega.png')
         await pg.mouse.click(*P(330 + 65, 312 + 21)); await pg.wait_for_timeout(400)
         check(await pg.evaluate('__t244.lifted') == -1, 'PUT IT BACK puts it back')
-        await pg.mouse.click(*P(146 + 8 * 45.33 + 22, 98 + 120)); await pg.wait_for_timeout(300)
+        await pg.mouse.click(*P(106 + 8 * 39 + 19, 98 + 120)); await pg.wait_for_timeout(300)
         await pg.mouse.click(*P(480 + 65, 312 + 21)); await pg.wait_for_timeout(500)
         check(await pg.evaluate('__t244.song.cassette') == 8 and await pg.evaluate('__t244.page') == 1, 'LOAD IT loads VEGA and goes back to the tape')
         await pg.screenshot(path='/tmp/p1-vega.png')
         await pg.mouse.click(*P(272 + 43, 20 + 15)); await pg.wait_for_timeout(300)
-        await pg.mouse.click(*P(146 + 8 * 45.33 + 22, 98 + 120)); await pg.wait_for_timeout(300)
+        await pg.mouse.click(*P(106 + 8 * 39 + 19, 98 + 120)); await pg.wait_for_timeout(300)
         check(await pg.evaluate('__t244.lifted') == -1, "VEGA's slot is empty while it is in the machine")
         await pg.mouse.click(*P(724 + 37, 18 + 16)); await pg.wait_for_timeout(300)
         # record a second with VEGA in, then print the mix through it
@@ -40,6 +40,26 @@ async def main():
             await pg.evaluate("document.getElementById('exportMix').click()")
         d = await dl.value
         check(d.suggested_filename.endswith('mix.wav'), 'a mix prints through VEGA: ' + d.suggested_filename)
+        # a loop cassette: LOOP 4, its noises off; the tape goes round; a mix prints exactly one loop long
+        await pg.mouse.click(*P(272 + 43, 20 + 15)); await pg.wait_for_timeout(300)
+        await pg.mouse.click(*P(106 + 11 * 39 + 19, 98 + 120)); await pg.wait_for_timeout(300)
+        check(await pg.evaluate('__t244.lifted') == 11, 'LOOP 4 taken out')
+        await pg.screenshot(path='/tmp/rack-live-loop.png')
+        await pg.mouse.click(*P(40 + 75, 222 + 17)); await pg.wait_for_timeout(200)
+        check(await pg.evaluate("JSON.parse(localStorage.getItem('tape244.noises'))['11']") is False, 'TAPE NOISES switched off for LOOP 4')
+        check(await pg.evaluate('__t244.lifted') == 11, '(and LOOP 4 is still in your hand)')
+        await pg.mouse.click(*P(480 + 65, 312 + 21)); await pg.wait_for_timeout(600)
+        check(await pg.evaluate('__t244.song.cassette') == 11 and await pg.evaluate('__t244.tape.loop') == 4, 'LOOP 4 loaded: the machine loops four seconds')
+        await pg.screenshot(path='/tmp/p1-loop.png')
+        await pg.mouse.click(*P(488 + 3 * 52 + 20, 230)); await pg.wait_for_timeout(5500)   # PLAY
+        check(await pg.evaluate('__t244.tape.pos') < 4 and await pg.evaluate('__t244.tape.passes') >= 1, 'round it goes: ' + str(await pg.evaluate('__t244.tape.pos')))
+        await pg.mouse.click(*P(488 + 2 * 52 + 20, 230)); await pg.wait_for_timeout(500)
+        async with pg.expect_download(timeout=20000) as dl:
+            await pg.evaluate("document.getElementById('exportMix').click()")
+        d = await dl.value
+        import wave as wv
+        with wv.open(str(await d.path())) as w: secs = w.getnframes() / w.getframerate()
+        check(abs(secs - 4.0) < 0.02, f'the mix is one loop long: {secs:.3f} s')
         check(not errs, 'no errors ' + str(errs))
         await b.close()
 asyncio.run(main()); srv.terminate()

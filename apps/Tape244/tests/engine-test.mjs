@@ -79,6 +79,38 @@ const after = [tr2.get(reg.start + reg.end - 1 - mid), tr2.get(reg.start + reg.e
 check('back on A it is reversed', m.side === 'A' && after[0] === before[0] && after[1] === before[1]);
 send({ type: 'undo' });
 check('undoing the flip puts B back as it was', m.side === 'B' && tr2.get(mid) === before[0] && tr2.get(mid + 100) === before[1]);
+// the loop cassettes: LOOP 4 goes round; recording lays layers on, the old one worn a little; undo takes back one pass
+send({ type: 'stop' }); run(0.2);
+for (let k = 0; k < 4; ++k) m.tracks[k].load(null);
+m.undo = [];
+send({ type: 'cassette', index: 11 }); send({ type: 'noises', on: false });
+send({ type: 'param', track: -1, name: 'pitch', value: 0.5 });
+send({ type: 'rtz' }); run(0.5);
+check('LOOP 4: the loop is four seconds', m.loopLen === 4 * sr);
+send({ type: 'arm', track: 2 }); send({ type: 'param', track: 2, name: 'gain', value: 0.25 });   // (0 dB in)
+let ph = 0;
+send({ type: 'rec' });
+run(4.6, () => { ph += 2 * Math.PI * 220 / sr; return 0.3 * Math.sin(ph); });   // a pass and a bit of a 220 Hz tone
+check('round and round: back near the start after 4.6 s', m.pos / sr < 1.0 && m.passes === 1, (m.pos / sr).toFixed(2) + ' s, ' + m.passes + ' pass');
+run(4.0, () => 0);                                                                // a pass of silence over it
+send({ type: 'stop' }); run(0.3);
+const trk = m.tracks[2], seg = (a, b) => { let t = 0; for (let i = a; i < b; ++i) t += (trk.get(i) / 32768) ** 2; return Math.sqrt(t / (b - a)); };
+const after2 = seg(2 * sr, 3 * sr);
+check('the first layer is still there after a pass over it, worn a little', after2 > 0.15 && after2 < 0.3 / Math.SQRT2, after2.toFixed(3) + ' rms (as recorded ' + (0.3 / Math.SQRT2).toFixed(3) + ')');
+check('each pass is its own undo step', m.undo.length >= 2, m.undo.length);
+send({ type: 'undo' });   // (the last, short pass: the 0.6 s after the second time round)
+const midU = seg(2 * sr, 3 * sr);
+send({ type: 'undo' });   // the pass of silence over the first layer
+const back = seg(2 * sr, 3 * sr);
+check('undo takes back one pass at a time', Math.abs(midU - after2) < 0.002 && back > after2 + 0.005, `${midU.toFixed(3)} after one, ${back.toFixed(3)} after two`);
+check('the counter tells the loop', m.songLength() === 4 * sr);
+// at the slowest speed the loop still plays (a crawl)
+send({ type: 'param', track: -1, name: 'pitch', value: 0 }); send({ type: 'arm', track: -1 }); send({ type: 'play' });
+run(1.5); const p0 = m.pos; run(1.0);
+check('slowest speed: about 4%', Math.abs((m.pos - p0) / sr - 0.04) < 0.01, ((m.pos - p0) / sr).toFixed(3));
+send({ type: 'stop' }); send({ type: 'param', track: -1, name: 'pitch', value: 0.5 }); send({ type: 'cassette', index: 0 }); run(0.3);
+check('back on an ordinary cassette: no loop', m.loopLen === 0);
+
 // time per second of audio
 const t0 = performance.now(); send({ type: 'play' }); run(5); const ms = performance.now() - t0;
 check('runs faster than real time', ms < 5000, (ms / 5).toFixed(1) + ' ms per second of audio');
