@@ -110,8 +110,8 @@ const CASSETTES = [
   { lp: 8000, q: 0.6, bump: [100, 1.8], pres: [1200, 0.6], hp: 0, sat: 1.05, wow: 1.2, fl: 1.2, drop: 0 },   // FERRO 60: dark, vintage
   // the endless loops: tape that has been round and round, a little worn; loop: its length in seconds
   // frag: how fragile the loop is: short ones are, going round so often (they drag, stall, jump and crinkle)
-  { lp: 10500, q: 0.6, bump: [90, 1.2], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 4, frag: 1.0 },     // LOOP 4
-  { lp: 10000, q: 0.6, bump: [85, 1.3], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 10, frag: 0.6 },    // LOOP 10
+  { lp: 10500, q: 0.6, bump: [90, 1.2], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 4, frag: 1.9 },     // LOOP 4
+  { lp: 10000, q: 0.6, bump: [85, 1.3], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 10, frag: 1.15 },    // LOOP 10
   { lp: 9500, q: 0.6, bump: [80, 1.4], pres: [0, 0], hp: 30, sat: 0.92, wow: 1.4, fl: 1.4, drop: 0, loop: 30, frag: 0.15 },   // LOOP 30
 ];
 // on a loop: each pass that is recorded over wears what was there a little (a touch duller, a touch quieter)
@@ -349,7 +349,7 @@ class TapeMachine extends AudioWorkletProcessor {
   mechanics() {
     const sr = this.sr;
     const f = this.cas.frag || 0;
-    if (Math.random() < (0.06 + 0.14 * f) / sr) { this.wobGoal = (0.4 + 0.6 * Math.random()) * (1 + 1.5 * f); this.wobT = Math.round((1 + 3 * Math.random()) * sr); }
+    if (Math.random() < (0.06 + 0.14 * f) / sr) { this.wobGoal = Math.min(3.2, (0.4 + 0.6 * Math.random()) * (1 + 1.5 * f)); this.wobT = Math.round((1 + 3 * Math.random()) * sr); }
     if (this.wobT > 0 && --this.wobT === 0) this.wobGoal = 0;
     this.wobEnv += (this.wobGoal - this.wobEnv) * (2 / sr);
     if (!this.noises) return 0;
@@ -381,14 +381,14 @@ class TapeMachine extends AudioWorkletProcessor {
       return 1 - this.dragDepth * (this.stall ? Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.6)), 0.5) : Math.sin(Math.PI * t));
     }
     const u = Math.random();
-    if (u < 0.08 * f / sr) { this.stall = false; this.dragLen = this.dragT = Math.round((0.08 + 0.42 * Math.random()) * sr); this.dragDepth = 0.15 + 0.45 * Math.random(); }
-    else if (u < 0.092 * f / sr) { this.stall = true; this.dragLen = this.dragT = Math.round((0.25 + 0.65 * Math.random()) * sr); this.dragDepth = 0.93; }
-    else if (u < 0.142 * f / sr) {   // a jump: over a guide, a little of the loop is skipped, with a tick
+    if (u < 0.11 * f / sr) { this.stall = false; this.dragLen = this.dragT = Math.round((0.08 + 0.42 * Math.random()) * sr); this.dragDepth = Math.min(0.85, (0.15 + 0.45 * Math.random()) * (0.8 + 0.25 * f)); }
+    else if (u < 0.126 * f / sr) { this.stall = true; this.dragLen = this.dragT = Math.round((0.25 + 0.65 * Math.random()) * sr); this.dragDepth = 0.93; }
+    else if (u < 0.186 * f / sr) {   // a jump: over a guide, a little of the loop is skipped, with a tick
       const j = Math.round((0.005 + 0.1 * Math.random() * Math.random()) * sr);
       this.pos += j; this.lastWp += j;
       this.tickEnv = Math.max(this.tickEnv, 0.008 + 0.02 * Math.random());
     }
-    if (Math.random() < 0.02 * f / sr && this.crinkles.length < Math.round(1 + 6 * f)) {   // a new crinkle, where the tape is now
+    if (Math.random() < 0.035 * f / sr && this.crinkles.length < Math.round(1 + 5 * f)) {   // a new crinkle, where the tape is now
       this.crinkles.push({ at: this.pos, w: (0.015 + 0.045 * Math.random()) * sr, depth: 0.2 + 0.35 * Math.random() });
     }
     return 1;
