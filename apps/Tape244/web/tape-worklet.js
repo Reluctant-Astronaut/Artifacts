@@ -694,7 +694,7 @@ class TapeMachine extends AudioWorkletProcessor {
       this.port.postMessage({
         type: 'state', pos: this.pos / sr, playing: this.playing, recording: this.recording, wind: this.wind,
         side: this.side, undo: this.undo.length, length: this.songLength() / sr, loop: this.loopLen / sr, passes: this.passes,
-        inPeak: this.inPeak, peaks: this.ch.map((c) => c.peak), master: this.mPeak.slice(), speed: this.speed,
+        inPeak: this.inPeak, smp: this.sampler.on && !!this.sampler.buf, peaks: this.ch.map((c) => c.peak), master: this.mPeak.slice(), speed: this.speed,
       });
       this.inPeak = 0; this.mPeak = [0, 0]; for (const c of this.ch) c.peak = 0;
     }
