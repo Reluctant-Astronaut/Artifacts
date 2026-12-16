@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tape-244 · Threading the loops</title>
+<style>
+  @font-face { font-family: "Old Standard"; src: url("assets/OldStandard-Bold.ttf"); font-weight: bold; }
+  @font-face { font-family: "Old Standard"; src: url("assets/OldStandard-Regular.ttf"); font-weight: normal; }
+  html, body { margin: 0; background: #22362a; color: #e9e1c3; font-family: "Old Standard", Georgia, serif; -webkit-tap-highlight-color: transparent; }
+  main { max-width: 980px; margin: 0 auto; padding: 14px 14px 40px; }
+  h1 { font-size: 22px; letter-spacing: 0.14em; margin: 4px 0 2px; }
+  p.lead { margin: 0 0 12px; font-size: 14px; line-height: 1.45; opacity: 0.85; }
+  .tabs, .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  button { font-family: inherit; font-weight: bold; font-size: 13px; letter-spacing: 0.1em; color: #2a2218; background: linear-gradient(#f6efd8, #b3a27b);
+           border: 1px solid #0b0f0c; border-radius: 6px; padding: 9px 13px; min-height: 40px; cursor: pointer; box-shadow: 0 2px 0 rgba(0,0,0,0.4); }
+  button.on { background: linear-gradient(#f3a85c, #b85f1c); color: #24160b; }
+  button.red { color: #eae1c4; background: linear-gradient(#8f3126, #2a0705); }
+  button:disabled { opacity: 0.35; }
+  #stage { position: relative; background: #1a2a20; border-radius: 10px; border: 1px solid #0b0f0c; touch-action: none; }
+  canvas { display: block; width: 100%; height: auto; touch-action: none; }
+  .panel { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; }
+  @media (max-width: 700px) { .panel { grid-template-columns: 1fr; } }
+  .box { background: #2f4636; border: 1px solid #0b0f0c; border-radius: 8px; padding: 10px 12px; }
+  .box h2 { font-size: 13px; letter-spacing: 0.16em; margin: 0 0 6px; opacity: 0.8; }
+  #path { font-size: 14px; line-height: 1.7; }
+  #path span.sel { background: #e9e1c3; color: #22362a; border-radius: 3px; padding: 0 4px; }
+  #path span.part { cursor: pointer; }
+  textarea { width: 100%; box-sizing: border-box; height: 120px; font-family: Menlo, monospace; font-size: 11px; background: #14201a; color: #e9e1c3; border: 1px solid #0b0f0c; border-radius: 6px; }
+  .note { font-size: 13px; opacity: 0.75; margin: 6px 0 0; line-height: 1.4; }
+  #msg { min-height: 18px; font-size: 13px; color: #f3c27a; }
+</style>
+</head>
+<body>
+<main>
+  <div class="row" style="justify-content:space-between"><h1>THREADING THE LOOPS</h1><button onclick="location.href='index.html'">&lt; BACK TO TAPE-244</button></div>
+  <p class="lead">Thread each loop cassette by eye. Drag the white rollers about; tap any part (a roller, a reel, a head post) and choose
+  how the tape goes round it. The tape runs left to right past the head along the bottom. Press <b>PLAY</b> to watch it run:
+  every part turns the way the tape wraps it, and only if the tape touches it.</p>
+
+  <div class="tabs" id="tabs"></div>
+  <div id="stage"><canvas id="c"></canvas></div>
+  <div class="row">
+    <button id="play">PLAY</button>
+    <button id="addRoller">ADD A ROLLER</button>
+    <button id="reset" class="red">START THIS ONE AGAIN</button>
+    <span id="msg"></span>
+  </div>
+
+  <div class="panel">
+    <div class="box">
+      <h2 id="selName">TAP A PART</h2>
+      <div class="row" id="wrapRow">
+        <button data-dir="1">CLOCKWISE ↻</button>
+        <button data-dir="-1">ANTICLOCKWISE ↺</button>
+        <button data-dir="0">NOT AT ALL</button>
+      </div>
+      <div class="row" id="orderRow">
+        <button id="earlier">EARLIER IN THE PATH</button>
+        <button id="later">LATER</button>
+      </div>
+      <div class="row" id="sizeRow">
+        <button id="smaller">SMALLER</button>
+        <button id="bigger">BIGGER</button>
+        <button id="remove" class="red">TAKE IT OUT</button>
+      </div>
+      <p class="note">Head posts and reels are moulded in: they stay put. Rollers move freely.</p>
+    </div>
+    <div class="box">
+      <h2>THE TAPE'S WAY ROUND</h2>
+      <div id="path"></div>
+      <p class="note">Tap a name to pick that part.</p>
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:14px">
+    <button id="try">TRY IT IN TAPE-244</button>
+    <button id="copy">COPY FOR CLAUDE</button>
+    <button id="useBuiltIn" class="red">GO BACK TO THE BUILT-IN THREADING</button>
+  </div>
+  <p class="note"><b>TRY IT IN TAPE-244</b> keeps your threading on this phone or computer, and Tape-244 uses it straight away
+  (open the app here to see it). <b>COPY FOR CLAUDE</b> copies all three as text: paste it into the chat and it is built in for good.</p>
+  <textarea id="out" readonly placeholder="(the text for Claude appears here as well)"></textarea>
+</main>
+<script src="threading.js"></script>
+<script src="threader.js"></script>
+</body>
+</html>
