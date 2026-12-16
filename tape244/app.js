@@ -165,16 +165,21 @@ function chooseInput(list) {
   return list.find((d) => d.kind === 'usb') || list.find((d) => d.kind === 'phone') || list.find((d) => d.kind !== 'headset') || list[0] || null;
 }
 const micOptions = (id) => ({ audio: Object.assign({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }, id ? { deviceId: { exact: id } } : {}) });
+// (Safari on iPhone often hides a USB sound device from web pages, but follows iPhone's own route to it once its
+// audio session is set to record: so it is set so, and when only 1 input is listed, iPhone's route is left as it is)
+const sessionTo = (type) => { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {} };
 async function openInput() {
+  sessionTo('play-and-record');
   let list = await listInputs(), want = chooseInput(list);
+  const named = (w, l) => w && w.label !== 'Microphone' && l.length > 1 && (w.kind !== 'phone' || l.some((d) => d.kind === 'headset'));
   let stream = null;
-  try { stream = await navigator.mediaDevices.getUserMedia(micOptions(want && want.label !== 'Microphone' ? want.id : null)); }
+  try { stream = await navigator.mediaDevices.getUserMedia(micOptions(named(want, list) ? want.id : null)); }
   catch (e) { if (e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia(micOptions(null)); }
   // (the first time, the inputs' names are only known once the microphone is allowed: look again, and switch if need be)
   if (!want || want.label === 'Microphone') {
     list = await listInputs(); want = chooseInput(list);
     const now = stream.getAudioTracks()[0].getSettings().deviceId;
-    if (want && now && want.id !== now) {
+    if (named(want, list) && now && want.id !== now) {
       try { const s2 = await navigator.mediaDevices.getUserMedia(micOptions(want.id)); stream.getTracks().forEach((t) => t.stop()); stream = s2; } catch (e) {}
     }
   }
@@ -584,6 +589,7 @@ function leaveTuner() {
 // the microphone off while nothing needs it (no armed track, not listening): the phone's sound goes back to its speaker
 function restMic() {
   if (armed >= 0 || !mic) return;
+  sessionTo('auto');
   try { if (micSource) micSource.disconnect(); } catch (e) {}
   try { mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
   mic = null; micSource = null; analysedSrc = null;
