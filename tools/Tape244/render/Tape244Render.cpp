@@ -1267,9 +1267,11 @@ static Page page5()
     L.keys.push_back (mk ("octup", { 262.0f, 196.0f, 42.0f, 34.0f }, "OCT +", "", false, true));
     // the sound: four knobs
     L.brackets.push_back ({ "SOUND", Rectangle<int> (322, 80, 258, 10) });
-    const char* names[] = { "Attack", "Release", "Tone", "Tune" };
-    for (int k = 0; k < 4; ++k)
-        P.knobs.push_back ({ names[k], { 356.0f + (float) k * 64.0f, 150.0f }, 46.0f, k == 1 ? 0.45f : k == 2 ? 0.7f : k == 3 ? 0.5f : 0.1f, k == 3 ? "cream" : "brass", {}, String (names[k]).toLowerCase() });
+    // (two rows: the sound itself; then its tuning and the track's own reverb and echo, which are not printed)
+    const char* names[] = { "Attack", "Release", "Tone", "Tune", "Reverb", "Echo" };
+    const float vals[] = { 0.1f, 0.45f, 0.7f, 0.5f, 0.35f, 0.25f };
+    for (int k = 0; k < 6; ++k)
+        P.knobs.push_back ({ names[k], { 382.0f + (float) (k % 3) * 70.0f, 124.0f + (float) (k / 3) * 70.0f }, 38.0f, vals[k], k == 3 ? "cream" : "brass", {}, String (names[k]).toLowerCase() });
     // the tape: which track to play onto, and the transport
     L.brackets.push_back ({ "TAPE", Rectangle<int> (596, 80, 220, 10) });
     for (int k = 0; k < 4; ++k)
