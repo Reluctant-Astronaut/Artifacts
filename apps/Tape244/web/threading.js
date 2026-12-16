@@ -1,5 +1,5 @@
 // Tape-244: how the endless loops are threaded, and the tape drawn round them.
-// Shared by the app and the threading workbench (threader.html).
+// Shared by the app and the threading workbench (kept, outside the app, in tools/Tape244/threader).
 //
 // A loop cassette's parts: the two head posts at the bottom (fixed), its two reels (fixed) and its rollers (free).
 // Positions are relative to the cassette's shell: x as a share of its width, y and r as shares of its height.
@@ -26,14 +26,9 @@ const THREADING_DEFAULT = {   // (threaded by Øivind on the workbench)
   13: {"rollers": [{"id": "r1", "x": 0.144, "y": 0.305, "r": 0.084}, {"id": "r2", "x": 0.856, "y": 0.305, "r": 0.084}, {"id": "r3", "x": 0.5, "y": 0.28, "r": 0.084}], "path": [["postL", -1], ["postR", -1], ["r2", -1], ["reelR", 1], ["r3", -1], ["reelL", 1], ["r1", -1]]},
 };
 
-// the threading in use: one tried out on the workbench (kept on this phone), else the built-in one
-function threadingFor(look) {
-  try {
-    const mine = JSON.parse(localStorage.getItem('tape244.threading') || 'null');
-    if (mine && mine[look]) return mine[look];
-  } catch (e) {}
-  return THREADING_DEFAULT[look] || null;
-}
+// the threading in use: the built-in one (a workbench try-out, from before it left the app, is let go)
+try { localStorage.removeItem('tape244.threading'); } catch (e) {}
+function threadingFor(look) { return THREADING_DEFAULT[look] || null; }
 
 function threadParts(th) { return [...FIXED_PARTS(), ...th.rollers.map((r) => Object.assign({ kind: 'roller' }, r))]; }
 

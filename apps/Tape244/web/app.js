@@ -20,19 +20,29 @@ let flipAnim = 0;                     // the cassette turning over (0..1)
 
 // ------------------------------------------------------------------ storage (IndexedDB)
 let db;
+// (the songs' store is closed whenever the page is left, and opened again when it is back: iPhone can keep a left
+// page alive with its store still open, and a fresh one then waits on it for ever. Should opening hang all the
+// same, the page loads once more, which frees it.)
 function openDB() {
   return new Promise((res, rej) => {
     const r = indexedDB.open('tape244', 1);
+    const guard = setTimeout(() => {
+      if (!sessionStorage.getItem('tape244.dbRetry')) { sessionStorage.setItem('tape244.dbRetry', '1'); location.reload(); }
+    }, 4000);
     r.onupgradeneeded = () => { r.result.createObjectStore('songs', { keyPath: 'id' }); r.result.createObjectStore('audio'); };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    r.onsuccess = () => { clearTimeout(guard); sessionStorage.removeItem('tape244.dbRetry'); res(r.result); };
+    r.onerror = () => { clearTimeout(guard); rej(r.error); };
+    r.onblocked = () => {};
   });
 }
-function tx(store, mode, fn) {
+async function tx(store, mode, fn) {
+  if (!db) db = await openDB();
   return new Promise((res, rej) => {
     const t = db.transaction(store, mode); const s = t.objectStore(store); const out = fn(s);
     t.oncomplete = () => res(out instanceof IDBRequest ? out.result : undefined); t.onerror = () => rej(t.error);
   });
 }
+window.addEventListener('pagehide', () => { try { if (db) db.close(); } catch (e) {} db = null; });
 const saveMeta = () => { song.modified = Date.now(); return tx('songs', 'readwrite', (s) => s.put(song)); };
 let metaTimer = 0;
 const saveMetaSoon = () => { clearTimeout(metaTimer); metaTimer = setTimeout(saveMeta, 800); };

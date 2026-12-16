@@ -1,4 +1,7 @@
 // Tape-244's threading workbench: thread the endless loops by eye (see threading.js for how a threading is held).
+// Kept here, outside the app, for future cassette builds. To use it: serve the repository's root over http
+// (python3 -m http.server, from the repo) and open /tools/Tape244/threader/threader.html. It starts from the
+// built-in threading (THREADING_DEFAULT in apps/Tape244/web/threading.js); COPY FOR CLAUDE gives the text to build in.
 const LOOKS = { 11: 'LOOP 4', 12: 'LOOP 10', 13: 'LOOP 30' };
 const NAMES = { postL: 'left head post', postR: 'right head post', reelL: 'left reel', reelR: 'right reel' };
 const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
@@ -7,8 +10,7 @@ let look = 11, work = {}, sel = null, playing = false, travel = 0, drag = null, 
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 function loadWork() {
-  let mine = null; try { mine = JSON.parse(localStorage.getItem('tape244.threading') || 'null'); } catch (e) {}
-  for (const t of Object.keys(LOOKS)) work[t] = clone((mine && mine[t]) || THREADING_DEFAULT[t]);
+  for (const t of Object.keys(LOOKS)) work[t] = clone(THREADING_DEFAULT[t]);
 }
 const th = () => work[look];
 const nameOf = (id) => NAMES[id] || ('roller ' + id.replace('r', ''));
@@ -118,8 +120,6 @@ document.getElementById('addRoller').onclick = () => {
 };
 document.getElementById('reset').onclick = () => { work[look] = clone(THREADING_DEFAULT[look]); sel = null; refresh(); say(LOOKS[look] + ' is back as it was built.'); };
 document.getElementById('play').onclick = () => { playing = !playing; refresh(); };
-document.getElementById('try').onclick = () => { localStorage.setItem('tape244.threading', JSON.stringify(work)); say('Saved here: open Tape-244 on this phone or computer to see it.'); };
-document.getElementById('useBuiltIn').onclick = () => { localStorage.removeItem('tape244.threading'); loadWork(); sel = null; refresh(); say('Back to the built-in threading, here and in the app.'); };
 document.getElementById('copy').onclick = async () => {
   const text = 'Tape-244 threading:\n' + JSON.stringify(work);
   document.getElementById('out').value = text;
@@ -139,7 +139,7 @@ function tabs() {
 (async () => {
   loadWork(); layoutStage(); tabs(); refresh();
   window.addEventListener('resize', layoutStage);
-  const load = (n) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = 'assets/' + n; });
+  const load = (n) => new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = '../../../apps/Tape244/web/assets/' + n; });
   for (const t of Object.keys(LOOKS)) { img['cassette-big-' + t] = await load(`cassette-big-${t}.webp`); img['hub-' + t] = await load(`hub-${t}.png`); }
   requestAnimationFrame(draw);
 })();

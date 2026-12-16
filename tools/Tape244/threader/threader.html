@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Tape-244 · Threading the loops</title>
 <style>
-  @font-face { font-family: "Old Standard"; src: url("assets/OldStandard-Bold.ttf"); font-weight: bold; }
-  @font-face { font-family: "Old Standard"; src: url("assets/OldStandard-Regular.ttf"); font-weight: normal; }
+  @font-face { font-family: "Old Standard"; src: url("../../../apps/Tape244/web/assets/OldStandard-Bold.ttf"); font-weight: bold; }
+  @font-face { font-family: "Old Standard"; src: url("../../../apps/Tape244/web/assets/OldStandard-Regular.ttf"); font-weight: normal; }
   html, body { margin: 0; background: #22362a; color: #e9e1c3; font-family: "Old Standard", Georgia, serif; -webkit-tap-highlight-color: transparent; }
   main { max-width: 980px; margin: 0 auto; padding: 14px 14px 40px; }
   h1 { font-size: 22px; letter-spacing: 0.14em; margin: 4px 0 2px; }
@@ -33,7 +33,7 @@
 </head>
 <body>
 <main>
-  <div class="row" style="justify-content:space-between"><h1>THREADING THE LOOPS</h1><button onclick="location.href='index.html'">&lt; BACK TO TAPE-244</button></div>
+  <div class="row" style="justify-content:space-between"><h1>THREADING THE LOOPS</h1></div>
   <p class="lead">Thread each loop cassette by eye. Drag the white rollers about; tap any part (a roller, a reel, a head post) and choose
   how the tape goes round it. The tape runs left to right past the head along the bottom. Press <b>PLAY</b> to watch it run:
   every part turns the way the tape wraps it, and only if the tape touches it.</p>
@@ -74,15 +74,12 @@
   </div>
 
   <div class="row" style="margin-top:14px">
-    <button id="try">TRY IT IN TAPE-244</button>
     <button id="copy">COPY FOR CLAUDE</button>
-    <button id="useBuiltIn" class="red">GO BACK TO THE BUILT-IN THREADING</button>
   </div>
-  <p class="note"><b>TRY IT IN TAPE-244</b> keeps your threading on this phone or computer, and Tape-244 uses it straight away
-  (open the app here to see it). <b>COPY FOR CLAUDE</b> copies all three as text: paste it into the chat and it is built in for good.</p>
+  <p class="note"><b>COPY FOR CLAUDE</b> copies all three as text: paste it into the chat and it is built in for good.</p>
   <textarea id="out" readonly placeholder="(the text for Claude appears here as well)"></textarea>
 </main>
-<script src="threading.js"></script>
+<script src="../../../apps/Tape244/web/threading.js"></script>
 <script src="threader.js"></script>
 </body>
 </html>
