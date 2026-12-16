@@ -175,7 +175,7 @@ class Channel {
     // the tape's own tone: the top rolled off from about 9 kHz (12 dB an octave), a little head bump at 90 Hz
     x = this.tapeC.process(this.tapeB.process(this.tapeA.process(x)));
     if (this.tapeHp) x = this.tapeH.process(x);
-    x = this.micTuck.process(x);
+    if (this.p.phoneMic !== false) x = this.micTuck.process(x);   // (only on what the phone's own microphone recorded)
     {   // the hiss reduction
       this.nrLp += this.nrK * (x - this.nrLp);
       const hf = x - this.nrLp, a = Math.abs(hf);
