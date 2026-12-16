@@ -146,11 +146,49 @@ async function loadIntoEngine(s) {
 let engineReady = false, waiting = [];
 const send = (m) => { if (node && engineReady) node.port.postMessage(m); else waiting.push(m); };
 let micPending = null, micError = '';
+// ---- which input records. On its own: anything plugged in over USB-C that sends sound (a synth, an interface) first,
+// else the phone's own microphone, never a headset's (it hears the singer's breath, not the guitar). In SONGS the
+// inputs are listed and one can be chosen instead (AUTO goes back to choosing on its own).
+let inputKind = 'phone', inputName = '';
+const kindOf = (label) => /iphone|built-?in|internal/i.test(label) ? 'phone'
+  : /headset|headphone|earpods|airpods|bluetooth|hands-?free|beats/i.test(label) ? 'headset' : 'usb';
+async function listInputs() {
+  try {
+    return (await navigator.mediaDevices.enumerateDevices())
+      .filter((d) => d.kind === 'audioinput' && d.deviceId && !/^(default|communications)$/.test(d.deviceId))
+      .map((d) => ({ id: d.deviceId, label: d.label || 'Microphone', kind: kindOf(d.label || '') }));
+  } catch (e) { return []; }
+}
+function chooseInput(list) {
+  const mine = localStorage.getItem('tape244.input') || 'auto';
+  if (mine !== 'auto') { const m = list.find((d) => d.label === mine); if (m) return m; }
+  return list.find((d) => d.kind === 'usb') || list.find((d) => d.kind === 'phone') || list.find((d) => d.kind !== 'headset') || list[0] || null;
+}
+const micOptions = (id) => ({ audio: Object.assign({ echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }, id ? { deviceId: { exact: id } } : {}) });
+async function openInput() {
+  let list = await listInputs(), want = chooseInput(list);
+  let stream = null;
+  try { stream = await navigator.mediaDevices.getUserMedia(micOptions(want && want.label !== 'Microphone' ? want.id : null)); }
+  catch (e) { if (e.name === 'NotAllowedError') throw e; stream = await navigator.mediaDevices.getUserMedia(micOptions(null)); }
+  // (the first time, the inputs' names are only known once the microphone is allowed: look again, and switch if need be)
+  if (!want || want.label === 'Microphone') {
+    list = await listInputs(); want = chooseInput(list);
+    const now = stream.getAudioTracks()[0].getSettings().deviceId;
+    if (want && now && want.id !== now) {
+      try { const s2 = await navigator.mediaDevices.getUserMedia(micOptions(want.id)); stream.getTracks().forEach((t) => t.stop()); stream = s2; } catch (e) {}
+    }
+  }
+  const got = stream.getAudioTracks()[0], lab = (got && got.label) || (want && want.label) || 'Microphone';
+  const kind = kindOf(lab);
+  if (lab !== inputName) flash = { text: 'INPUT: ' + (kind === 'phone' ? "THE PHONE'S MICROPHONE" : lab.toUpperCase()), until: performance.now() + 1800 };
+  inputName = lab; inputKind = kind;
+  return stream;
+}
 async function openMic(quiet) {
   if (micSource) return true;
   if (!micPending) micPending = (async () => {
     try {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      mic = await openInput();
       micSource = ac.createMediaStreamSource(mic);
       micSource.connect(node);
       micError = '';
@@ -243,6 +281,7 @@ async function pressKey(id) {
       else { flash = { text: 'ARM A TRACK FIRST', until: performance.now() + 1400 }; return; }
     }
     if (!(await openMic())) return;
+    if (armed >= 0 && (song.params[armed].phoneMic !== false) !== (inputKind === 'phone')) setParam(armed, 'phoneMic', inputKind === 'phone');
     send({ type: 'rec' }); return;
   }
   if (id === 'undo') { send({ type: 'undo' }); return; }
@@ -750,7 +789,32 @@ function rackTouch(pt, Pg) {
 
 // ------------------------------------------------------------------ songs
 const songsEl = document.getElementById('songs');
+async function showInputs() {
+  const row = document.getElementById('inputs'); if (!row) return;
+  row.innerHTML = '<span class="label">INPUT</span>';
+  const list = await listInputs(), mine = localStorage.getItem('tape244.input') || 'auto';
+  const add = (label, key, on) => {
+    const b = document.createElement('button'); b.textContent = label; if (on) b.className = 'on';
+    b.onclick = async () => {
+      localStorage.setItem('tape244.input', key);
+      if (mic) {   // (the new input straight away, and shown once it is open)
+        try { if (micSource) micSource.disconnect(); } catch (e) {}
+        try { mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
+        micSource = null; mic = null;
+        await openMic(true);
+      }
+      showInputs();
+    };
+    row.appendChild(b);
+  };
+  add('AUTO', 'auto', mine === 'auto');
+  for (const d of list) add(d.kind === 'phone' ? "PHONE'S MIC" : d.label.toUpperCase().slice(0, 28), d.label, mine === d.label);
+  const note = document.createElement('span'); note.className = 'label';
+  note.textContent = inputName ? ' NOW: ' + (inputKind === 'phone' ? "THE PHONE'S MIC" : inputName.toUpperCase()) : '';
+  row.appendChild(note);
+}
 async function openSongs() {
+  showInputs();
   await saveMeta();
   const list = (await allSongs()).sort((a, b) => b.modified - a.modified);
   const ul = document.getElementById('songList'); ul.innerHTML = '';
