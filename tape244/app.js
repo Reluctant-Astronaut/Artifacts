@@ -86,7 +86,8 @@ function rebuildAudio() {
   try { ac.close(); } catch (e) {}
   ac = null; node = null; starting = null; engineReady = false; waiting = []; mic = null; micSource = null; lastStateAt = 0;
   const wasArmed = armed; armed = -1;
-  if (wasArmed >= 0) setTimeout(() => pressKey('rec' + wasArmed), 50);   // (arm it again, with a fresh microphone)
+  if (page === 5) armed = wasArmed;   // (the sampler's track: armed again with the new machine, which is given the sound again)
+  else if (wasArmed >= 0) setTimeout(() => pressKey('rec' + wasArmed), 50);   // (arm it again, with a fresh microphone)
 }
 // the microphone can be taken away (the app in the background, a call, headphones in or out): then it is opened again
 function checkMic() {
@@ -110,6 +111,7 @@ async function startAudio() {
     node.port.onmessage = (e) => onEngine(e.data);
     await loadIntoEngine(song);
     node.port.postMessage({ type: 'latency', seconds: latencyGuess() });
+    restoreSampler(node.port);   // (a machine built again, after iOS took the sound away a moment, keeps the sampled sound)
     engineReady = true;
     for (const m of waiting.splice(0)) node.port.postMessage(m);
   })();
@@ -119,6 +121,7 @@ function onEngine(m) {
   if (m.type === 'sampled') { sampled(m); return; }
   if (m.type === 'state') {
     tape = m; lastStateAt = performance.now();
+    if (page === 5 && smpBuf && m.smp === false && performance.now() - smpResentAt > 500) restoreSampler();
     for (let t = 0; t < 4; ++t) meters[t] = Math.max(m.peaks[t], meters[t] * 0.82);
     if (armed >= 0) meters[armed] = Math.max(m.inPeak, meters[armed] * 0.82);
     meters[4] = Math.max(m.master[0], meters[4] * 0.82); meters[5] = Math.max(m.master[1], meters[5] * 0.82);
@@ -829,6 +832,13 @@ const saveSmp = () => localStorage.setItem('tape244.sampler', JSON.stringify(smp
 let smpBuf = null, smpPeaks = null, smpSr = 48000, sampling = false, samplingTimer = 0, smpMicOpened = false;
 const pressed = new Map();   // pointer id -> the note it holds
 let trimDrag = null;
+let smpResentAt = 0;
+function restoreSampler(port) {
+  smpResentAt = performance.now();
+  const post = port ? (m) => port.postMessage(m) : send;
+  if (smpBuf) post({ type: 'sample-buf', data: smpBuf, sr: smpSr });
+  if (page === 5) post({ type: 'sampler', on: true, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, attack: smp.attack, release: smp.release, tune: smp.tune });
+}
 const sendSmp = () => send({ type: 'sampler', on: page === 5, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, attack: smp.attack, release: smp.release, tune: smp.tune });
 function peaksOf(b) { const n = 200, out = new Float32Array(n), step = b.length / n; for (let i = 0; i < n; ++i) { let a = 0; for (let k = Math.floor(i * step); k < Math.floor((i + 1) * step); ++k) a = Math.max(a, Math.abs(b[k])); out[i] = a; } return out; }
 // the root: the pitch of the steady part of the sound, by the tuner's method (YIN), as the nearest note
@@ -898,6 +908,7 @@ function samplerDown(pt, e, Pg) {
     canvas.setPointerCapture(e.pointerId); samplerMove(pt, e, Pg); return true;
   }
   const n = pianoNote(pt, S); if (n === null) return false;
+  if (smpBuf && tape.smp === false) restoreSampler();   // (the machine lost the sound: given again, before the note)
   if (!smpBuf) { flash = { text: 'TAP SAMPLE FIRST', until: performance.now() + 1400 }; return true; }
   pressed.set(e.pointerId, n); send({ type: 'note-on', note: n }); canvas.setPointerCapture(e.pointerId); return true;
 }
@@ -1156,7 +1167,7 @@ async function keepAwake() {
 document.addEventListener('pointerdown', () => keepAwake(), { capture: true, passive: true });
 
 // (for the tests)
-window.__t244 = { get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
+window.__t244 = { rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {
