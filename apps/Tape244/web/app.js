@@ -15,7 +15,7 @@ let song = newSong();
 let page = 1, current = 0, armed = -1;
 let tape = { pos: 0, playing: false, recording: false, wind: 0, side: 'A', undo: 0, length: 0, peaks: [0, 0, 0, 0], master: [0, 0], inPeak: 0 };
 let meters = [0, 0, 0, 0, 0, 0];      // the four tracks and the master, falling slowly
-let reelAngle = 0, lastPos = 0;
+let reelAngle = 0, lastPos = 0, tapeTravel = 0;
 let flipAnim = 0;                     // the cassette turning over (0..1)
 
 // ------------------------------------------------------------------ storage (IndexedDB)
@@ -168,7 +168,6 @@ async function loadAssets() {
   const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png'];
   lay.pages.p1.cassette.looks.forEach((l, t) => {
     want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`);
-    (l.rollers || []).forEach((_, i) => want.push(`roller-${t}-${i}.png`));
   });
   for (const n of new Set(INSTRUMENTS.flatMap((i) => i.strings))) want.push(`skey-${noteName(n)}-up.png`, `skey-${noteName(n)}-down.png`);
   for (const p of ['p1', 'p2', 'p3']) {
@@ -337,19 +336,14 @@ function drawCassette(C) {
     for (let rr = R * 0.5; rr < R; rr += 1.6) { ctx.beginPath(); ctx.arc(h[0], h[1], rr, 0, Math.PI * 2); ctx.stroke(); }
   });
   ctx.restore();
-  // a loop's rollers turn too, as the tape passes them: the smaller, the faster
-  const hubR = C.hubArea[2] / 2 - 2;
-  (colours.rollers || []).forEach(([x, y, r], i) => {
-    const sp = img[`roller-${look}-${i}.png`]; if (!sp) return;
-    const w = sp.width / 3, h = sp.height / 3;
-    ctx.save(); ctx.translate(x, y); ctx.rotate(reelAngle * hubR / r + i);
-    ctx.drawImage(sp, -w / 2, -h / 2, w, h); ctx.restore();
-  });
-  const hub = img[`hub-${look}.png`], ha = C.hubArea;
-  C.hubs.forEach((h, i) => {
-    ctx.save(); ctx.translate(h[0], h[1]); ctx.rotate(reelAngle * (i === 0 ? 1 : 1) + i * 0.5);
-    ctx.drawImage(hub, ha[0], ha[1], ha[2], ha[3]); ctx.restore();
-  });
+  if (colours.loop) drawLoopThreading(look, C.sh, C.hubArea[2] / (2 * C.sh[3] * 0.123 + 4) || 1, tapeTravel);
+  else {
+    const hub = img[`hub-${look}.png`], ha = C.hubArea;
+    C.hubs.forEach((h, i) => {
+      ctx.save(); ctx.translate(h[0], h[1]); ctx.rotate(reelAngle + i * 0.5);
+      ctx.drawImage(hub, ha[0], ha[1], ha[2], ha[3]); ctx.restore();
+    });
+  }
   // the song, in pen on the label's line
   if (song.name) {
     const k = C.win[3] / 112;   // (the cassette's own scale)
@@ -365,11 +359,29 @@ function drawCassette(C) {
   ctx.restore();
 }
 
+// a loop cassette, as it is threaded (threading.js): the tape round its parts, each roller and reel turning the way
+// the tape wraps it and as fast as it passes (a part the tape does not touch stands still)
+function drawLoopThreading(look, S, hubScale, travel) {
+  const th = threadingFor(look); if (!th) return;
+  const geom = threadGeom(th, S);
+  drawLoopTape(ctx, geom, { width: 1.3 * S[3] / 143 });
+  const hub = img[`hub-${look}.png`];
+  for (const id of Object.keys(geom.parts)) {
+    const p = geom.parts[id], ang = partAngle(geom, id, travel);
+    if (p.kind === 'reel') {
+      const w = (p.R + 2 * S[3] / 143) * 2;
+      ctx.save(); ctx.translate(p.cx, p.cy); ctx.rotate((ang || 0) + (id === 'reelR' ? 0.5 : 0));
+      ctx.drawImage(hub, -w / 2, -w / 2, w, w); ctx.restore();
+    } else if (p.kind === 'roller') drawRoller(ctx, p.cx, p.cy, p.R, (ang || 0) + p.x * 7, ROLLER_TAB[look]);
+  }
+}
+
 function draw(now) {
   // the reels turn with the tape
   let dp = tape.pos - lastPos; lastPos = tape.pos;
   if (tape.loop && Math.abs(dp) > tape.loop / 2) dp -= Math.sign(dp) * tape.loop;   // (a loop coming round: no jump)
   reelAngle += dp * 2.4;
+  tapeTravel += dp * 2.4 * 17.65;   // (how far the tape has run, in the plate's units: as a reel's rim moves)
   if (flipAnim > 0) { flipAnim += 0.06; if (flipAnim >= 1) flipAnim = 0; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#0c0f0d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -687,6 +699,10 @@ function drawRack(Pg) {
   if (lifted < 0) return;
   ctx.fillStyle = 'rgba(12,16,13,0.72)'; ctx.fillRect(0, 70, 836, 307);
   const b = R.big; ctx.drawImage(img[`cassette-big-${lifted}.webp`], b[0], b[1], b[2], b[3]);
+  if (isLoop(lifted)) {   // (its shell: the cassette's own proportions within the picture's margin)
+    const wx = b[0] + 12, wy = b[1] + 12, ww = b[2] - 24, wh = b[3] - 24, k = wh / 112;
+    drawLoopThreading(lifted, [wx + 3 * k, wy + 2.5 * k, ww - 6 * k, wh - 5 * k], 1, 0);
+  }
   const look = layout.pages.p1.cassette.looks[lifted];
   ctx.fillStyle = '#e9e1c3'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   ctx.font = 'bold 22px "Old Standard", Georgia, serif'; ctx.fillText(look.name, 40, 134, 250);

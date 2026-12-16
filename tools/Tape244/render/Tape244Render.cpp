@@ -430,10 +430,12 @@ static void extraLooks (std::vector<CassetteStyle>& v)
 // none, and where each one sits is noted)
 struct RollerDef { Point<float> c; float rad; Colour tab; };
 static std::vector<RollerDef>* rollerSink = nullptr;
+static bool loopBare = false;   // (for the app: a loop cassette's shell alone; its tape and rollers are drawn live, as threaded)
 static AffineTransform rollerToPlate;   // (the cassette's reference size to the plate, as it is being drawn)
 static void paintRoller (Graphics& g, Point<float> c, float rad, Colour tab);
 static void loopRoller (Graphics& g, Point<float> c, float rad, Colour tab)
 {
+    if (loopBare) return;
     if (rollerSink != nullptr)
     {
         // (where it lands on the plate: the cassette is drawn scaled from its reference size)
@@ -465,6 +467,7 @@ static void arcPts (std::vector<Point<float>>& v, Point<float> c, float r, float
 }
 static void loopTape (Graphics& g, const std::vector<Point<float>>& pts, Colour c)
 {
+    if (loopBare) return;
     Path p; p.startNewSubPath (pts[0]);
     for (size_t i = 1; i < pts.size(); ++i) p.lineTo (pts[i]);
     g.setColour (Colours::black.withAlpha (0.2f)); g.strokePath (p, PathStrokeType (1.6f, PathStrokeType::curved, PathStrokeType::rounded), AffineTransform::translation (0.4f, 0.7f));
@@ -1397,7 +1400,9 @@ static String num (float v) { return String (v, 2); }
 static String rectJ (Rectangle<float> r) { return "[" + num (r.getX()) + "," + num (r.getY()) + "," + num (r.getWidth()) + "," + num (r.getHeight()) + "]"; }
 
 // everything the web app is drawn from: backgrounds, sprites, and where each thing sits (layout.json)
-static void writeAssets (const File& out)
+static void writeAssetsImpl (const File& out);
+static void writeAssets (const File& out) { loopBare = true; writeAssetsImpl (out); loopBare = false; }
+static void writeAssetsImpl (const File& out)
 {
     const float scale = 3.0f;
     out.createDirectory();
@@ -1535,7 +1540,7 @@ static void writeAssets (const File& out)
                 const auto sa = cell.expanded (3.0f);
                 savePNG (sprite (sa, scale, [&] (Graphics& g) { paintSpine (g, cell.reduced (3.4f, 4.0f), t, cassetteStyle (t).wear); }), out.getChildFile ("spine-" + String (t) + ".png"));
                 cassetteType = t;
-                savePNG (sprite (big.expanded (12.0f), scale, [&] (Graphics& g) { paintCassette (g, big, "", false, 0.6f, 0.4f); }), out.getChildFile ("cassette-big-" + String (t) + ".png"));
+                savePNG (sprite (big.expanded (12.0f), scale, [&] (Graphics& g) { paintCassette (g, big, "", false, 0.6f, 0.4f, cassetteStyle (t).loopSeconds > 0 ? 1 : 3); }), out.getChildFile ("cassette-big-" + String (t) + ".png"));
                 json << (t ? "," : "") << "{\"cell\":" << rectJ (cell) << ",\"area\":" << rectJ (sa) << "}";
             }
             cassetteType = 0;
