@@ -17,16 +17,13 @@ const FIXED_PARTS = () => [
   { id: 'reelR', kind: 'reel', x: 0.662, y: 0.554, r: 0.123 },
 ];
 
-const THREADING_DEFAULT = {
-  // LOOP 4: a triangle over one big roller
-  11: { rollers: [{ id: 'r1', x: 0.5, y: 0.224, r: 0.14 }],
-        path: [['postL', -1], ['postR', -1], ['r1', -1]] },
-  // LOOP 10: up from the head round the right reel, over two top rollers, down the left side
-  12: { rollers: [{ id: 'r1', x: 0.228, y: 0.28, r: 0.112 }, { id: 'r2', x: 0.772, y: 0.28, r: 0.112 }],
-        path: [['postL', -1], ['postR', -1], ['reelR', 1], ['r2', -1], ['r1', -1]] },
+const THREADING_DEFAULT = {   // (threaded by Øivind on the workbench)
+  // LOOP 4: up round the right reel, over the big roller, down round the left reel
+  11: {"rollers": [{"id": "r1", "x": 0.489, "y": 0.266, "r": 0.14}], "path": [["postL", -1], ["postR", -1], ["reelR", -1], ["r1", -1], ["reelL", 1]]},
+  // LOOP 10: round the right reel, over both top rollers, down past a little roller on the left
+  12: {"rollers": [{"id": "r1", "x": 0.228, "y": 0.28, "r": 0.112}, {"id": "r2", "x": 0.772, "y": 0.28, "r": 0.112}, {"id": "r3", "x": 0.122, "y": 0.559, "r": 0.051}], "path": [["postL", -1], ["postR", -1], ["reelR", 1], ["r2", -1], ["r1", -1], ["r3", 1]]},
   // LOOP 30: an M, over the corners and the top middle, under both reels
-  13: { rollers: [{ id: 'r1', x: 0.144, y: 0.305, r: 0.084 }, { id: 'r2', x: 0.856, y: 0.305, r: 0.084 }, { id: 'r3', x: 0.5, y: 0.28, r: 0.084 }],
-        path: [['postL', -1], ['postR', -1], ['r2', -1], ['reelR', 1], ['r3', -1], ['reelL', 1], ['r1', -1]] },
+  13: {"rollers": [{"id": "r1", "x": 0.144, "y": 0.305, "r": 0.084}, {"id": "r2", "x": 0.856, "y": 0.305, "r": 0.084}, {"id": "r3", "x": 0.5, "y": 0.28, "r": 0.084}], "path": [["postL", -1], ["postR", -1], ["r2", -1], ["reelR", 1], ["r3", -1], ["reelL", 1], ["r1", -1]]},
 };
 
 // the threading in use: one tried out on the workbench (kept on this phone), else the built-in one
