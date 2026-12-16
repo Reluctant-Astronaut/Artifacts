@@ -1013,8 +1013,9 @@ static Page page1()
     P.knobs.push_back ({ "Pitch", { 585.0f, 300.0f }, 42.0f, 0.5f, "cream", {}, "pitch" });
     P.knobs.push_back ({ "Plate", { 637.0f, 300.0f }, 42.0f, 0.42f, "brass", {}, "plate" });
     L.keys.push_back (mk ("songs", { rx, 314.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
-    L.keys.push_back (mk ("rack", { 272.0f, 20.0f, 86.0f, 30.0f }, "CASSETTES", "", false, true));
-    L.keys.push_back (mk ("tuner", { 368.0f, 20.0f, 86.0f, 30.0f }, "TUNER", "", false, true));
+    L.keys.push_back (mk ("rack", { 236.0f, 20.0f, 82.0f, 30.0f }, "CASSETTES", "", false, true));
+    L.keys.push_back (mk ("sampler", { 324.0f, 20.0f, 78.0f, 30.0f }, "SAMPLER", "", false, true));
+    L.keys.push_back (mk ("tuner", { 408.0f, 20.0f, 70.0f, 30.0f }, "TUNER", "", false, true));
     P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
     P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
     return P;
@@ -1172,6 +1173,114 @@ static Page page3()
     // the needle's damping and the sound: a small lever-like choice on the right
     P.knobs.push_back ({ "Volume", { 690.0f, 222.0f }, 50.0f, 0.4f, "brass", {}, "tone" });
     P.words.push_back ({ { 690.0f, 146.0f }, "REFERENCE TONE" });
+    return P;
+}
+
+// ---- the sampler (page 5): a sound sampled from the input, played on two octaves of keys, recorded to the tape
+// the sample's display: a cream face in a brass frame, the waveform, the trimmed start and end, the root note found
+static void paintSampleDisplay (Graphics& g, Rectangle<float> win, const String& note, float start, float end)
+{
+    Repair::plaque (g, win.expanded (7.0f), "", 43);
+    const auto face = win.reduced (4.0f);
+    g.setGradientFill (ColourGradient (Colour (0xfff2e8cb), face.getX(), face.getY(), Colour (0xffdccb9c), face.getRight(), face.getBottom(), false));
+    g.fillRoundedRectangle (face, 3.0f);
+    const auto wave = face.reduced (10.0f, 14.0f).withTrimmedBottom (10.0f);
+    const Colour ink (0xff2a2116);
+    g.setColour (ink.withAlpha (0.18f)); g.fillRect (wave.getX(), wave.getCentreY() - 0.3f, wave.getWidth(), 0.6f);
+    Path w; Random r (7);
+    for (int i = 0; i <= 160; ++i)   // a plucked string: a quick rise, a long fall
+    {
+        const float t = (float) i / 160.0f, env = std::min (1.0f, t * 40.0f) * std::exp (-t * 3.2f);
+        const float a = env * (0.55f + 0.45f * r.nextFloat()) * wave.getHeight() * 0.48f;
+        const float x = wave.getX() + t * wave.getWidth();
+        if (i == 0) w.startNewSubPath (x, wave.getCentreY()); w.lineTo (x, wave.getCentreY() - a); w.lineTo (x + wave.getWidth() / 320.0f, wave.getCentreY() + a);
+    }
+    g.setColour (ink.withAlpha (0.85f)); g.strokePath (w, PathStrokeType (0.7f));
+    // the part outside the trim, dimmed; the trim's two markers in orange
+    const float xs = wave.getX() + start * wave.getWidth(), xe = wave.getX() + end * wave.getWidth();
+    g.setColour (Colour (0xffdccb9c).withAlpha (0.7f)); g.fillRect (wave.getX(), wave.getY(), xs - wave.getX(), wave.getHeight()); g.fillRect (xe, wave.getY(), wave.getRight() - xe, wave.getHeight());
+    for (float x : { xs, xe })
+    {
+        g.setColour (Colour (0xffd2601e)); g.fillRect (x - 0.6f, wave.getY() - 4.0f, 1.2f, wave.getHeight() + 8.0f);
+        Path h; h.addTriangle (x - 4.0f, wave.getY() - 6.0f, x + 4.0f, wave.getY() - 6.0f, x, wave.getY() - 1.0f); g.fillPath (h);
+    }
+    g.setColour (ink); g.setFont (KintsugiFonts::serif (9.0f, true).withExtraKerningFactor (0.12f));
+    g.drawText ("ROOT " + note, face.withTrimmedLeft (10.0f).removeFromBottom (14.0f), Justification::centredLeft);
+    g.setFont (KintsugiFonts::serif (9.0f).withExtraKerningFactor (0.12f));
+    g.drawText ("1.8 S", face.withTrimmedRight (10.0f).removeFromBottom (14.0f), Justification::centredRight);
+    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.16f), face.getX(), face.getY(), Colours::white.withAlpha (0.0f), face.getCentreX(), face.getBottom(), false));
+    g.fillRoundedRectangle (face, 3.0f);
+}
+// two octaves of keys: aged ivory naturals, black sharps, the pressed ones a little sunk and warm
+static void paintPianoKeys (Graphics& g, Rectangle<float> r, int whites, const std::set<int>& down)
+{
+    g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (r.expanded (3.0f), 6.0f);
+    const float ww = r.getWidth() / (float) whites;
+    for (int k = 0; k < whites; ++k)
+    {
+        const auto kr = Rectangle<float> (r.getX() + (float) k * ww, r.getY(), ww, r.getHeight()).reduced (1.0f, 0.0f);
+        const bool d = down.count (k * 2) > 0;
+        g.setGradientFill (ColourGradient (d ? Colour (0xffe7d3a2) : Colour (0xfff4ead0), kr.getX(), kr.getY(), d ? Colour (0xffc8ad72) : Colour (0xffdccba0), kr.getX(), kr.getBottom(), false));
+        g.fillRoundedRectangle (kr.withTrimmedTop (-3.0f), 3.0f);
+        g.setColour (Colours::black.withAlpha (0.25f)); g.drawRoundedRectangle (kr.withTrimmedTop (-3.0f), 3.0f, 0.6f);
+        if (! d) { g.setColour (Colours::black.withAlpha (0.12f)); g.fillRect (kr.withTop (kr.getBottom() - 6.0f)); }
+        if (k % 7 == 0)   // the Cs named
+        {
+            g.setColour (Colour (0xff6b5a3c)); g.setFont (KintsugiFonts::serif (9.0f, true));
+            g.drawText ("C" + String (3 + k / 7), kr.withTop (kr.getBottom() - 20.0f), Justification::centred);
+        }
+    }
+    const int sharpsAfter[] = { 0, 1, 3, 4, 5 };   // (C# D#, F# G# A#)
+    for (int o = 0; o * 7 < whites - 1; ++o)
+        for (int si = 0; si < 5; ++si)
+        {
+            const int k = o * 7 + sharpsAfter[si]; if (k + 1 >= whites) continue;
+            const auto br = Rectangle<float> (ww * 0.6f, r.getHeight() * 0.6f).withCentre ({ r.getX() + (float) (k + 1) * ww, r.getY() + r.getHeight() * 0.3f });
+            const bool d = down.count (k * 2 + 1) > 0;
+            g.setColour (Colours::black.withAlpha (0.4f)); g.fillRoundedRectangle (br.translated (1.0f, 2.0f), 2.5f);
+            g.setGradientFill (ColourGradient (d ? Colour (0xff3a3128) : Colour (0xff2a2622), br.getX(), br.getY(), d ? Colour (0xff1a1510) : Colour (0xff0c0b0a), br.getX(), br.getBottom(), false));
+            g.fillRoundedRectangle (br, 2.5f);
+            g.setColour (Colours::white.withAlpha (d ? 0.05f : 0.14f)); g.fillRoundedRectangle (br.reduced (br.getWidth() * 0.2f, 2.0f).withHeight (br.getHeight() * 0.7f), 2.0f);
+        }
+}
+static Page page5()
+{
+    Page P;
+    auto& L = P.L;
+    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
+    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
+    L.grooveY = 66.0f; L.maker = {};
+    L.keys.push_back (mk ("back", { 724.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
+    // the sample: the display, SAMPLE to take a new one, LOOP, the octave
+    L.brackets.push_back ({ "SAMPLE", Rectangle<int> (60, 80, 246, 10) });
+    const Rectangle<float> win (68.0f, 100.0f, 230.0f, 82.0f);
+    P.extra = [win] (Graphics& g)
+    {
+        paintSampleDisplay (g, win, "A2", 0.04f, 0.82f);
+        paintPianoKeys (g, { 22.0f, 246.0f, 792.0f, 118.0f }, 15, { 10, 14, 18 });   // (an A minor chord held: A3, C4, E4)
+    };
+    L.keys.push_back (mk ("sample", { 62.0f, 196.0f, 88.0f, 34.0f }, "SAMPLE", "", false, false));
+    P.lit.insert ("sample");
+    L.keys.push_back (mk ("loop", { 156.0f, 196.0f, 52.0f, 34.0f }, "LOOP", "", false, true));
+    L.keys.push_back (mk ("octdn", { 214.0f, 196.0f, 42.0f, 34.0f }, "OCT -", "", false, true));
+    L.keys.push_back (mk ("octup", { 262.0f, 196.0f, 42.0f, 34.0f }, "OCT +", "", false, true));
+    // the sound: four knobs
+    L.brackets.push_back ({ "SOUND", Rectangle<int> (322, 80, 258, 10) });
+    const char* names[] = { "Attack", "Release", "Tone", "Tune" };
+    for (int k = 0; k < 4; ++k)
+        P.knobs.push_back ({ names[k], { 356.0f + (float) k * 64.0f, 150.0f }, 46.0f, k == 1 ? 0.45f : k == 2 ? 0.7f : k == 3 ? 0.5f : 0.1f, k == 3 ? "cream" : "brass", {}, String (names[k]).toLowerCase() });
+    // the tape: which track to play onto, and the transport
+    L.brackets.push_back ({ "TAPE", Rectangle<int> (596, 80, 220, 10) });
+    for (int k = 0; k < 4; ++k)
+        L.keys.push_back (mk ("t" + String (k), { 600.0f + (float) k * 54.0f, 100.0f, 48.0f, 30.0f }, String (k + 1), "", false, true));
+    P.lit.insert ("t1");
+    const char* ids[] = { "stop", "play", "rec" };
+    const char* labs[] = { "STOP", "PLAY", "REC" };
+    for (int k = 0; k < 3; ++k)
+        L.keys.push_back (mk (ids[k], { 600.0f + (float) k * 72.0f, 140.0f, 66.0f, 48.0f }, labs[k], ids[k], true, false));
+    P.counter = { 604.0f, 200.0f, 60.0f, 28.0f };
+    L.keys.push_back (mk ("rtz", { 676.0f, 198.0f, 62.0f, 32.0f }, "RTZ", "", false, true));
     return P;
 }
 
@@ -1634,6 +1743,7 @@ int main (int argc, char** argv)
         Tape::cassetteType = 0;
         Deck::savePNG (sheet, out.getChildFile ("Tape244-cassettes.png"));
     }
+    { auto p5 = Tape::page5(); Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p5, scale), scale), out.getChildFile ("Tape244-page5.png")); }
     { auto p4 = Tape::page4 (-1); Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p4, scale), scale), out.getChildFile ("Tape244-rack.png")); }
     { auto p4 = Tape::page4 (12); Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p4, scale), scale), out.getChildFile ("Tape244-rack-loop.png")); }
     { auto p4 = Tape::page4 (8);  Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p4, scale), scale), out.getChildFile ("Tape244-rack-vega.png")); }
