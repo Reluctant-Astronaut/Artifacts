@@ -121,6 +121,50 @@ const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.
 globalThis.speedOf = speedOf;
 const cassetteOf = (i) => CASSETTES[Math.max(0, Math.min(CASSETTES.length - 1, i | 0))];
 
+// ---- the sampler: a sound taken from the input, played on keys. Up to 8 notes at once; each with its own attack
+// and release; LOOP holds a note by going round the trimmed sound (with a short crossfade at its seam)
+class Sampler {
+  constructor(sr) {
+    this.sr = sr; this.on = false; this.track = 0; this.buf = null; this.bufSr = sr; this.root = 57;
+    this.start = 0; this.end = 1; this.loop = false; this.attack = 0.1; this.release = 0.45; this.tune = 0.5;
+    this.voices = []; this.cap = null;
+  }
+  set(m) { for (const k of ['start', 'end', 'loop', 'attack', 'release', 'tune', 'root', 'track', 'on']) if (m[k] !== undefined) this[k] = m[k]; }
+  noteOn(note) {
+    if (!this.buf) return;
+    if (this.voices.length >= 8) this.voices.shift();   // (the oldest note gives way)
+    const S = this.start * this.buf.length;
+    this.voices.push({ note, pos: S, env: 0, held: true });
+  }
+  noteOff(note) { for (const v of this.voices) if (v.note === note) v.held = false; }
+  allOff() { for (const v of this.voices) v.held = false; }
+  render() {
+    const b = this.buf; if (!b || !this.voices.length) return 0;
+    const sr = this.sr, len = b.length, S = Math.floor(this.start * len), E = Math.max(S + 64, Math.floor(this.end * len));
+    const aStep = 1 / (0.001 * Math.pow(1000, this.attack) * sr);                  // attack: 1 ms to 1 s
+    const rK = Math.exp(Math.log(0.001) / (0.02 * Math.pow(150, this.release) * sr));   // release: 20 ms to 3 s
+    const xf = Math.min(Math.floor(0.02 * this.bufSr), Math.floor((E - S) / 4));        // the loop's crossfade
+    const cents = (this.tune - 0.5) * 200;                                               // tune: a semitone either way
+    let out = 0;
+    for (let i = this.voices.length - 1; i >= 0; --i) {
+      const v = this.voices[i];
+      if (v.held) v.env = Math.min(1, v.env + aStep); else v.env *= rK;
+      if (!v.held && v.env < 0.0005) { this.voices.splice(i, 1); continue; }
+      const rate = Math.pow(2, (v.note - this.root + cents / 100) / 12) * this.bufSr / sr;
+      const at = (p) => { const k = Math.floor(p), f = p - k; return (b[k] || 0) * (1 - f) + (b[k + 1] || 0) * f; };
+      let x = at(v.pos);
+      if (this.loop && v.pos > E - xf) { const a = (v.pos - (E - xf)) / xf; x = x * (1 - a) + at(v.pos - (E - S - xf)) * a; }   // (into the start again, smoothly)
+      else if (!this.loop) x *= Math.min(1, (E - v.pos) / (0.005 * this.bufSr));   // (no click at the end)
+      out += x * v.env;
+      v.pos += rate;
+      if (v.pos >= E) { if (this.loop) v.pos -= E - S - xf; else { this.voices.splice(i, 1); continue; } }
+    }
+    return Math.tanh(out * 0.6);
+  }
+  // SAMPLE: the input taken in, up to 8 seconds
+  capture(x) { if (this.cap && this.cap.n < this.cap.data.length) this.cap.data[this.cap.n++] = x; }
+}
+
 // one track's channel: tape tone, EQ, then the output stage: drive and the one-knob compressor
 class Channel {
   constructor(sr) {
@@ -300,6 +344,7 @@ class TapeMachine extends AudioWorkletProcessor {
     this.plate = new Plate(this.sr);
     this.pos = 0; this.playing = false; this.recording = false; this.wind = 0; this.windTo = -1;
     this.armed = -1; this.side = 'A'; this.bRegions = [];
+    this.sampler = new Sampler(this.sr);
     this.latency = Math.round(0.03 * this.sr);
     this.recEnv = 0; this.take = null; this.undo = [];
     this.lastWp = 0; this.lastX = 0;
@@ -436,6 +481,24 @@ class TapeMachine extends AudioWorkletProcessor {
       case 'flip': this.flip(); break;
       case 'cassette': this.setCassette(m.index); break;
       case 'noises': this.noises = !!m.on; break;
+      // the sampler
+      case 'sampler': this.sampler.set(m); if (m.on === false) this.sampler.allOff(); break;
+      case 'note-on': this.sampler.noteOn(m.note); break;
+      case 'note-off': this.sampler.noteOff(m.note); break;
+      case 'sample-buf': this.sampler.buf = m.data; this.sampler.bufSr = m.sr || this.sr; this.sampler.voices = []; break;
+      case 'sample-rec':
+        if (m.on) this.sampler.cap = { data: new Float32Array(8 * this.sr), n: 0 };
+        else if (this.sampler.cap) {   // (the sound taken: its silence before trimmed, its level brought up, and sent to the app)
+          const c = this.sampler.cap; this.sampler.cap = null;
+          let a = 0; for (let i = 0; i < c.n; ++i) a = Math.max(a, Math.abs(c.data[i]));
+          let s0 = 0; while (s0 < c.n && Math.abs(c.data[s0]) < a * 0.05) ++s0;
+          s0 = Math.max(0, s0 - Math.floor(0.005 * this.sr));
+          const g = a > 1e-4 ? 0.7 / a : 1, data = new Float32Array(Math.max(0, c.n - s0));
+          for (let i = 0; i < data.length; ++i) data[i] = c.data[s0 + i] * g;
+          this.sampler.buf = data; this.sampler.bufSr = this.sr; this.sampler.voices = [];
+          this.port.postMessage({ type: 'sampled', data, sr: this.sr });
+        }
+        break;
       case 'undo': this.doUndo(); break;
       case 'dump': {
         const tracks = m.tracks.map((i) => this.tracks[i].dump());
@@ -543,6 +606,7 @@ class TapeMachine extends AudioWorkletProcessor {
       if (!this.playing && this.wind === 0 && Math.abs(this.speed) < 1e-4) this.speed = 0;
 
       let l = 0, r = 0, send = 0;
+      const smp = this.sampler.on ? this.sampler.render() : 0, st = this.sampler.track;
       const audible = this.wind === 0 && this.speed > 0.01;
       this.crinkleAmt = this.loopLen && this.noises && this.crinkles.length && audible ? this.crinkleAt(this.pos) : 0;
       if (this.crinkleAmt > 0) this.speed *= 1 + this.crinkleAmt * 0.004 * (Math.random() - 0.5);
@@ -551,10 +615,14 @@ class TapeMachine extends AudioWorkletProcessor {
           if (this.only >= 0 && t !== this.only) continue;
           let x = this.tracks[t].read(this.pos) * this.dropG * (1 - this.crinkleAmt);
           if (t === armed && this.recEnv > 0) x *= 1 - this.recEnv;   // the track being recorded is not played back
+          if (t === st) x += smp;   // (the sampler is heard through its track's channel)
           const y0 = this.ch[t].process(x), y = y0 + this.ch[t].echo(y0);
           l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
         }
-      } else for (let t = 0; t < TRACKS; ++t) { const y = this.ch[t].echo(this.ch[t].process(0)); l += y * this.ch[t].panL; r += y * this.ch[t].panR; }
+      } else for (let t = 0; t < TRACKS; ++t) {
+        const y0 = this.ch[t].process(t === st ? smp : 0), y = y0 + this.ch[t].echo(y0);
+        l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
+      }
       let mech = this.loopLen && audible ? this.mechanics() : 0;
       if (this.crinkleAmt > 0) mech += this.crinkleAmt * 0.006 * (Math.random() * 2 - 1) * (Math.random() < 0.3 ? 1 : 0.2);   // (the crinkle's crackle)
       l += mech; r += mech;
@@ -569,16 +637,18 @@ class TapeMachine extends AudioWorkletProcessor {
       if (al > this.mPeak[0]) this.mPeak[0] = al; if (ar > this.mPeak[1]) this.mPeak[1] = ar;
 
       // recording: the input to tape, through the gain only, the phone's delay taken out
-      const x = inp ? inp[i] * ig : 0;
+      if (inp && this.sampler.cap) this.sampler.capture(inp[i]);
+      const fromSampler = this.sampler.on && armed >= 0, lat = fromSampler ? 0 : this.latency;
+      const x = fromSampler ? smp : inp ? inp[i] * ig : 0;
       if (armed >= 0) { const a = Math.abs(x); if (a > this.inPeak) this.inPeak = a; }
       const recTarget = this.recording && audible ? 1 : 0;
-      if (recTarget > 0 && this.recEnv === 0) { this.lastWp = this.pos - this.latency * this.speed - this.speed; this.lastX = 0; }
+      if (recTarget > 0 && this.recEnv === 0) { this.lastWp = this.pos - lat * this.speed - this.speed; this.lastX = 0; }
       this.recEnv += (recTarget - this.recEnv) * 0.012; if (recTarget === 0 && this.recEnv < 0.001) this.recEnv = 0;
       if (this.recEnv > 0 && armed >= 0) {
         // nothing is printed but the gain: the signal goes to tape clean, with only a soft knee above -1 dBFS so it never clips
         const xm = x + mech * 0.6;   // (a loop's mechanics find their way onto the tape now and then)
         const ax = Math.abs(xm), xs = ax <= 0.89 ? xm : Math.sign(xm) * (0.89 + 0.11 * Math.tanh((ax - 0.89) / 0.11));
-        const wp = this.pos - this.latency * this.speed, LL = this.loopLen;
+        const wp = this.pos - lat * this.speed, LL = this.loopLen;
         if (LL) {   // the loop's gentle gate: it learns the hiss's level; near it, the input falls away (3:1, at most 20 dB)
           const a = Math.abs(xs); this.gateEnv += (a > this.gateEnv ? 0.02 : 0.0002) * (a - this.gateEnv);
           this.gateFloor = this.gateEnv < this.gateFloor ? this.gateFloor + 0.01 * (this.gateEnv - this.gateFloor) : this.gateFloor * this.gateRise;
@@ -591,7 +661,7 @@ class TapeMachine extends AudioWorkletProcessor {
           const f = (idx - this.lastWp) / Math.max(1e-6, wp - this.lastWp);
           let v = this.lastX + (xs - this.lastX) * f;
           if (LL) {   // a loop: sound on sound, what was there worn a little
-            v *= this.gateG;   // (and the quiet between phrases, which is only hiss, turned down: else it piles up pass after pass)
+            if (!fromSampler) v *= this.gateG;   // (and the quiet between phrases, which is only hiss, turned down: else it piles up pass after pass; the sampler is clean)
             const at = ((idx % LL) + LL) % LL;
             const old = this.tracks[armed].get(at) / 32768;
             this.wearLp += LOOP_WEAR * (old - this.wearLp);

@@ -116,6 +116,7 @@ async function startAudio() {
   return starting;
 }
 function onEngine(m) {
+  if (m.type === 'sampled') { sampled(m); return; }
   if (m.type === 'state') {
     tape = m; lastStateAt = performance.now();
     for (let t = 0; t < 4; ++t) meters[t] = Math.max(m.peaks[t], meters[t] * 0.82);
@@ -207,6 +208,7 @@ async function openMic(quiet) {
   return ok;
 }
 function setParam(track, name, value) {
+  if (track === -3) { smp[name] = value; sendSmp(); saveSmpSoon(); return; }
   if (track === -2) { tuner[name] = value; saveTuner(); if (name === 'tone' && tone) tone.gain.gain.setTargetAtTime(toneLevel(), ac.currentTime, 0.03); if (name === 'ref') flash = { text: `A = ${refHz()} HZ`, until: performance.now() + 700 }; return; }
   if (track >= 0) song.params[track][name] = value; else song.master[name] = value;
   send({ type: 'param', track, name, value });
@@ -218,16 +220,16 @@ const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onloa
 const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev';
 async function loadAssets() {
   const lay = await (await fetch('assets/layout.json?v=' + BUILD)).json();
-  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png'];
+  const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'bg-p5.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png', 'sample-face.png', 'piano-up.webp', 'piano-down.webp'];
   lay.pages.p1.cassette.looks.forEach((l, t) => {
     want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`);
   });
   for (const n of new Set(INSTRUMENTS.flatMap((i) => i.strings))) want.push(`skey-${noteName(n)}-up.png`, `skey-${noteName(n)}-down.png`);
-  for (const p of ['p1', 'p2', 'p3']) {
+  for (const p of ['p1', 'p2', 'p3', 'p5']) {
     const P = lay.pages[p];
     for (const k of P.keys) want.push(`key-${p}-${k.id}-up.png`, `key-${p}-${k.id}-down.png`);
     for (const k of P.knobs) want.push(k.strip + '.webp');
-    P.tapes.forEach((_, i) => want.push(`tape-${p}-${i}.png`));
+    (P.tapes || []).forEach((_, i) => want.push(`tape-${p}-${i}.png`));
     if (P.counter) want.push(`drum-strip-${p}.png`, `drum-shade-${p}.png`, `counter-${p}.png`);
   }
   await Promise.all([...new Set(want)].map(async (n) => { img[n] = await load(n); }));
@@ -244,6 +246,7 @@ async function loadAssets() {
 const P = () => layout.pages['p' + page];
 const knobParam = (id) => {
   if (page === 3) return [-2, id];
+  if (page === 5) return smpKnob(id) ? [-3, id] : [smp.track, id];   // (the sound's own; reverb, echo, time: its track's)
   if (page === 1) {
     if (id.startsWith('gain')) return [+id.slice(4), 'gain'];
     if (id === 'pitch' || id === 'plate') return [-1, id];
@@ -251,7 +254,7 @@ const knobParam = (id) => {
   return [current, id];
 };
 const faderParam = (id) => id === 'master' ? [-1, 'master'] : id === 'fader' ? [current, 'fader'] : [+id.slice(5), 'fader'];
-const getParam = ([t, n]) => t === -2 ? tuner[n] : t >= 0 ? song.params[t][n] : song.master[n];
+const getParam = ([t, n]) => t === -3 ? smp[n] : t === -2 ? tuner[n] : t >= 0 ? song.params[t][n] : song.master[n];
 
 function keyLit(id) {
   if (id.startsWith('rec') && id.length === 4) return armed === +id[3];
@@ -259,6 +262,11 @@ function keyLit(id) {
   if (id === 'rec') return tape.recording;
   if (id === 'rew') return tape.wind < 0;
   if (id === 'ffw') return tape.wind > 0;
+  if (page === 5) {
+    if (id === 'sample') return sampling;
+    if (id === 'loop') return smp.loop;
+    if (id[0] === 't' && id.length === 2) return smp.track === +id[1];
+  }
   if (id[0] === 't' && id.length === 2) return current === +id[1];
   if (id[0] === 'i' && id.length === 2) return tuner.inst === +id[1];
   if (id.startsWith('mute')) return song.params[+id.slice(4)].mute > 0;
@@ -275,9 +283,21 @@ async function pressKey(id) {
   }
   if (id.startsWith('eq')) { current = +id.slice(2); page = 2; return; }
   if (id.startsWith('mute')) { const t = +id.slice(4); setParam(t, 'mute', song.params[t].mute > 0 ? 0 : 1); return; }
-  if (id === 'back') { if (page === 3) leaveTuner(); lifted = -1; page = 1; return; }
+  if (id === 'back') { if (page === 3) leaveTuner(); if (page === 5) leaveSampler(); lifted = -1; page = 1; return; }
   if (id === 'rack') { if (!rackReady) { flash = { text: 'THE RACK IS STILL LOADING', until: performance.now() + 1200 }; return; } lifted = -1; page = 4; return; }
   if (id === 'tuner') { page = 3; enterTuner(); return; }
+  if (id === 'sampler') { page = 5; enterSampler(); return; }
+  if (page === 5) {
+    if (id === 'sample') { if (sampling) stopSampling(); else startSampling(); return; }
+    if (id === 'loop') { smp.loop = !smp.loop; saveSmp(); sendSmp(); return; }
+    if (id === 'octdn' || id === 'octup') { smp.octave = Math.max(-2, Math.min(2, smp.octave + (id === 'octup' ? 1 : -1))); saveSmp(); return; }
+    if (id[0] === 't' && id.length === 2) { smp.track = +id[1]; saveSmp(); sendSmp(); armed = smp.track; send({ type: 'arm', track: smp.track }); return; }
+    if (id === 'rec') {   // (straight from the sampler: no microphone needed)
+      if (armed !== smp.track) { armed = smp.track; send({ type: 'arm', track: smp.track }); }
+      if (song.params[armed].phoneMic !== false) setParam(armed, 'phoneMic', false);
+      send({ type: 'rec' }); return;
+    }
+  }
   if (id[0] === 'i' && id.length === 2) { stopTone(); tuner.inst = +id[1]; saveTuner(); reading = null; return; }
   if (id[0] === 't' && id.length === 2) { current = +id[1]; return; }
   if (id === 'rec') {
@@ -455,6 +475,8 @@ function draw(now) {
     drawCassette(Pg.cassette);
   } else if (page === 3) {
     drawTuner(Pg, now);
+  } else if (page === 5) {
+    drawSampler(Pg);
   } else if (page === 4) {
     drawRack(Pg);
   } else {
@@ -482,7 +504,8 @@ function draw(now) {
 // Drive, Comp and Reverb off, Pitch at normal speed
 // (the speed knob's curve, as the tape machine has it)
 const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.5 - v) / 0.5, 1.6);
-const home = { ref: 0.5, tone: 0.4, echo: 0, time: 0.4, gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
+let smpSaveT = 0; const saveSmpSoon = () => { clearTimeout(smpSaveT); smpSaveT = setTimeout(saveSmp, 400); };
+const home = { attack: 0.1, release: 0.45, ref: 0.5, tone: 0.4, echo: 0, time: 0.4, gain: 0.5, drive: 0, comp: 0, high: 0.5, mid: 0.5, freq: 0.5, low: 0.5, reverb: 0, pan: 0.5, fader: 0.82, plate: 0.5, pitch: 0.5, master: 0.82 };
 let lastTap = { key: '', t: 0 };
 function doubleTapped(key) {
   const now = performance.now(), hit = lastTap.key === key && now - lastTap.t < 320;
@@ -508,6 +531,7 @@ canvas.addEventListener('pointerdown', async (e) => {
     if (sk) { pointerKey = 's' + sk.i; setTimeout(() => { if (pointerKey === 's' + sk.i) pointerKey = null; }, 160); toggleTone(sk.i); return; }
   }
   if (page === 4) { rackTouch(pt, Pg); return; }
+  if (page === 5 && samplerDown(pt, e, Pg)) return;
   for (const k of Pg.knobs) if (Math.hypot(pt.x - k.c[0], pt.y - k.c[1]) < k.size * 0.62) {
     const pr = knobParam(k.id);
     if (doubleTapped('k' + page + k.id)) { setParam(pr[0], pr[1], home[pr[1]]); return; }
@@ -544,12 +568,13 @@ function renameTrack(i) {
   if (n !== null) { song.names[i] = n.trim().slice(0, 14); saveMetaSoon(); }
 }
 canvas.addEventListener('pointermove', (e) => {
+  if (page === 5 && layout) samplerMove(toPlate(e), e, P());
   if (!drag || e.pointerId !== drag.id) return;
   const dy = (drag.y - e.clientY) / scale;
   const v = Math.max(0, Math.min(1, drag.v + dy / (drag.kind === 'knob' ? 170 : drag.len)));
   setParam(drag.param[0], drag.param[1], v);
 });
-const endDrag = (e) => { if (drag && e.pointerId === drag.id) drag = null; releaseHeld(); };
+const endDrag = (e) => { samplerUp(e); if (drag && e.pointerId === drag.id) drag = null; releaseHeld(); };
 canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
 // ------------------------------------------------------------------ the tuner (page 3)
@@ -793,6 +818,139 @@ function rackTouch(pt, Pg) {
   if (t >= 0) lifted = t;
 }
 
+// ------------------------------------------------------------------ the sampler (page 5)
+// SAMPLE takes a few seconds from the input (the microphone it records with); its root note is found by the tuner's
+// pitch finder, so the keys play in tune. The keys play it (up to 8 notes); what is played is heard through the
+// chosen track's channel (so its reverb and echo too, which are that track's own and not printed), and REC puts it on
+// that track, straight from the sampler (no delay to take out). The sound is kept on this phone between visits.
+const smp = Object.assign({ attack: 0.1, release: 0.45, tune: 0.5, start: 0, end: 1, loop: false, octave: 0, root: 57, track: 0 },
+  (() => { try { return JSON.parse(localStorage.getItem('tape244.sampler')) || {}; } catch (e) { return {}; } })());
+const saveSmp = () => localStorage.setItem('tape244.sampler', JSON.stringify(smp));
+let smpBuf = null, smpPeaks = null, smpSr = 48000, sampling = false, samplingTimer = 0, smpMicOpened = false;
+const pressed = new Map();   // pointer id -> the note it holds
+let trimDrag = null;
+const sendSmp = () => send({ type: 'sampler', on: page === 5, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, attack: smp.attack, release: smp.release, tune: smp.tune });
+function peaksOf(b) { const n = 200, out = new Float32Array(n), step = b.length / n; for (let i = 0; i < n; ++i) { let a = 0; for (let k = Math.floor(i * step); k < Math.floor((i + 1) * step); ++k) a = Math.max(a, Math.abs(b[k])); out[i] = a; } return out; }
+// the root: the pitch of the steady part of the sound, by the tuner's method (YIN), as the nearest note
+function rootOf(b, sr) {
+  let loud = 0, at = 0; const w = 2048;
+  for (let i = Math.floor(0.05 * sr); i + w < b.length; i += w) { let e = 0; for (let k = 0; k < w; ++k) e += b[i + k] * b[i + k]; if (e > loud) { loud = e; at = i; } }
+  const n = 4096, x = b.subarray(at, Math.min(b.length, at + n)); if (x.length < n) return smp.root;
+  const tauMin = Math.floor(sr / 1500), tauMax = Math.floor(sr / 40), W = n - tauMax, d = new Float32Array(tauMax + 2);
+  let run = 0; d[0] = 1;
+  for (let t = 1; t <= tauMax; ++t) { let s = 0; for (let i = 0; i < W; ++i) { const e = x[i] - x[i + t]; s += e * e; } run += s; d[t] = run > 0 ? s * t / run : 1; }
+  let tau = -1; for (let t = tauMin; t < tauMax; ++t) if (d[t] < 0.15) { while (t + 1 < tauMax && d[t + 1] < d[t]) ++t; tau = t; break; }
+  if (tau < 0) return smp.root;
+  const f = sr / tau; return Math.round(69 + 12 * Math.log2(f / 440));
+}
+async function loadSample() {
+  if (smpBuf) return;
+  try {
+    const a = await tx('audio', 'readonly', (s) => s.get('sampler'));
+    if (a && a.data) { smpBuf = Float32Array.from(a.data, (v) => v / 32768); smpSr = a.sr; smpPeaks = peaksOf(smpBuf); send({ type: 'sample-buf', data: smpBuf, sr: smpSr }); }
+  } catch (e) {}
+}
+async function enterSampler() {
+  await loadSample(); sendSmp();
+  if (smp.track >= 0 && armed !== smp.track) { armed = smp.track; send({ type: 'arm', track: smp.track }); }
+}
+function leaveSampler() {
+  for (const n of pressed.values()) send({ type: 'note-off', note: n }); pressed.clear();
+  if (sampling) stopSampling();
+  send({ type: 'sampler', on: false });
+  if (smpMicOpened) { smpMicOpened = false; restMic(); }
+}
+async function startSampling() {
+  if (!(await openMic())) return;
+  smpMicOpened = true; sampling = true; send({ type: 'sample-rec', on: true });
+  samplingTimer = setTimeout(stopSampling, 8000);   // (8 seconds at most)
+}
+function stopSampling() { clearTimeout(samplingTimer); if (!sampling) return; sampling = false; send({ type: 'sample-rec', on: false }); }
+async function sampled(m) {
+  smpBuf = m.data; smpSr = m.sr; smpPeaks = peaksOf(smpBuf);
+  smp.root = rootOf(smpBuf, smpSr); smp.start = 0; smp.end = 1; saveSmp(); sendSmp();
+  flash = { text: 'SAMPLED: ROOT ' + noteName(smp.root), until: performance.now() + 1600 };
+  const q = Int16Array.from(smpBuf, (v) => Math.max(-32767, Math.min(32767, Math.round(v * 32767))));
+  try { await tx('audio', 'readwrite', (s) => s.put({ data: q, sr: smpSr }, 'sampler')); } catch (e) {}
+}
+// the keys: 15 white keys from C (C3, an octave up or down with OCT), the black ones over them
+function pianoNote(pt, S) {
+  const [x0, y0, w, h] = S.piano, ww = w / S.whites; if (pt.x < x0 || pt.x > x0 + w || pt.y < y0 || pt.y > y0 + h) return null;
+  const base = 48 + 12 * smp.octave, WHITE = [0, 2, 4, 5, 7, 9, 11], SHARP_AFTER = [0, 1, 3, 4, 5];
+  if (pt.y < y0 + h * 0.6) {   // a black key?
+    for (let k = 0; k < S.whites - 1; ++k) if (SHARP_AFTER.includes(k % 7)) {
+      const cx = x0 + (k + 1) * ww; if (Math.abs(pt.x - cx) < ww * 0.3) return base + 12 * Math.floor(k / 7) + WHITE[k % 7] + 1;
+    }
+  }
+  const k = Math.min(S.whites - 1, Math.floor((pt.x - x0) / ww)); return base + 12 * Math.floor(k / 7) + WHITE[k % 7];
+}
+function keyRect(note, S) {   // where a note's key is drawn, and whether it is black
+  const [x0, y0, w, h] = S.piano, ww = w / S.whites, rel = note - (48 + 12 * smp.octave), o = Math.floor(rel / 12), pc = ((rel % 12) + 12) % 12;
+  const WHITE = [0, 2, 4, 5, 7, 9, 11], wi = WHITE.indexOf(pc);
+  if (wi >= 0) return { black: false, r: [x0 + (o * 7 + wi) * ww, y0 - 3, ww, h + 3] };
+  const k = o * 7 + WHITE.indexOf(pc - 1); return { black: true, r: [x0 + (k + 1) * ww - ww * 0.3 - 1, y0 - 1, ww * 0.6 + 3, h * 0.6 + 4] };
+}
+function samplerDown(pt, e, Pg) {
+  const S = Pg.sampler, W = S.wave;
+  if (smpBuf && pt.y >= W[1] - 10 && pt.y <= W[1] + W[3] + 4 && pt.x >= W[0] - 8 && pt.x <= W[0] + W[2] + 8) {   // a trim marker
+    const xs = W[0] + smp.start * W[2], xe = W[0] + smp.end * W[2];
+    trimDrag = { which: Math.abs(pt.x - xs) < Math.abs(pt.x - xe) ? 'start' : 'end', id: e.pointerId };
+    canvas.setPointerCapture(e.pointerId); samplerMove(pt, e, Pg); return true;
+  }
+  const n = pianoNote(pt, S); if (n === null) return false;
+  if (!smpBuf) { flash = { text: 'TAP SAMPLE FIRST', until: performance.now() + 1400 }; return true; }
+  pressed.set(e.pointerId, n); send({ type: 'note-on', note: n }); canvas.setPointerCapture(e.pointerId); return true;
+}
+function samplerMove(pt, e, Pg) {
+  const S = Pg.sampler;
+  if (trimDrag && e.pointerId === trimDrag.id) {
+    const v = Math.max(0, Math.min(1, (pt.x - S.wave[0]) / S.wave[2]));
+    if (trimDrag.which === 'start') smp.start = Math.min(v, smp.end - 0.02); else smp.end = Math.max(v, smp.start + 0.02);
+    sendSmp(); return;
+  }
+  if (!pressed.has(e.pointerId)) return;
+  const n = pianoNote(pt, S), was = pressed.get(e.pointerId);   // (a finger sliding along the keys plays each one it reaches)
+  if (n !== null && n !== was) { send({ type: 'note-off', note: was }); send({ type: 'note-on', note: n }); pressed.set(e.pointerId, n); }
+}
+function samplerUp(e) {
+  if (trimDrag && e.pointerId === trimDrag.id) { trimDrag = null; saveSmp(); }
+  if (pressed.has(e.pointerId)) { send({ type: 'note-off', note: pressed.get(e.pointerId) }); pressed.delete(e.pointerId); }
+}
+function drawSampler(Pg) {
+  const S = Pg.sampler, a = S.area, f = S.face, W = S.wave, ink = '#2a2116';
+  ctx.drawImage(img['sample-face.png'], a[0], a[1], a[2], a[3]);
+  ctx.save(); ctx.beginPath(); ctx.rect(f[0], f[1], f[2], f[3]); ctx.clip();
+  ctx.fillStyle = 'rgba(42,33,22,0.18)'; ctx.fillRect(W[0], W[1] + W[3] / 2 - 0.3, W[2], 0.6);
+  if (smpPeaks) {
+    ctx.fillStyle = 'rgba(42,33,22,0.85)';
+    const bw = W[2] / smpPeaks.length;
+    smpPeaks.forEach((p, i) => { const hh = Math.max(0.6, p * W[3] * 0.62); ctx.fillRect(W[0] + i * bw, W[1] + W[3] / 2 - hh / 2, Math.max(0.6, bw * 0.8), hh); });
+    const xs = W[0] + smp.start * W[2], xe = W[0] + smp.end * W[2];
+    ctx.fillStyle = 'rgba(220,203,156,0.7)'; ctx.fillRect(W[0], W[1], xs - W[0], W[3]); ctx.fillRect(xe, W[1], W[0] + W[2] - xe, W[3]);
+    ctx.fillStyle = '#d2601e';
+    for (const x of [xs, xe]) { ctx.fillRect(x - 0.6, W[1] - 4, 1.2, W[3] + 8); ctx.beginPath(); ctx.moveTo(x - 4, W[1] - 6); ctx.lineTo(x + 4, W[1] - 6); ctx.lineTo(x, W[1] - 1); ctx.fill(); }
+  }
+  ctx.fillStyle = ink; ctx.textBaseline = 'middle';
+  ctx.font = 'bold 9px "Old Standard", Georgia, serif'; ctx.textAlign = 'left';
+  ctx.fillText(sampling ? 'SAMPLING…' : smpBuf ? 'ROOT ' + noteName(smp.root) : 'TAP SAMPLE TO TAKE A SOUND', f[0] + 10, f[1] + f[3] - 7);
+  ctx.font = '9px "Old Standard", Georgia, serif'; ctx.textAlign = 'right';
+  if (smpBuf) ctx.fillText(((smp.end - smp.start) * smpBuf.length / smpSr).toFixed(1) + ' S', f[0] + f[2] - 10, f[1] + f[3] - 7);
+  if (smp.octave) { ctx.textAlign = 'center'; ctx.fillText('OCTAVE ' + (smp.octave > 0 ? '+' : '') + smp.octave, f[0] + f[2] / 2, f[1] + f[3] - 7); }
+  ctx.textAlign = 'start';
+  const g = ctx.createLinearGradient(f[0], f[1], f[0] + f[2] / 2, f[1] + f[3]); g.addColorStop(0, 'rgba(255,255,255,0.16)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g; ctx.fillRect(f[0], f[1], f[2], f[3]);
+  ctx.restore();
+  // the keys: as they are, then each pressed one from the picture of them all pressed (white first, then the black over them)
+  const pa = S.pianoArea, up = img['piano-up.webp'], down = img['piano-down.webp'];
+  ctx.drawImage(up, pa[0], pa[1], pa[2], pa[3]);
+  const notes = [...new Set(pressed.values())].map((n) => ({ n, ...keyRect(n, S) })).filter((k) => k.r[0] >= S.piano[0] - 1 && k.r[0] < S.piano[0] + S.piano[2]);
+  const from = (pic, r) => { ctx.save(); ctx.beginPath(); ctx.rect(r[0], r[1], r[2], r[3]); ctx.clip(); ctx.drawImage(pic, pa[0], pa[1], pa[2], pa[3]); ctx.restore(); };
+  for (const k of notes) if (!k.black) from(down, k.r);
+  if (notes.some((k) => !k.black)) for (let n = 48 + 12 * smp.octave; n < 48 + 12 * smp.octave + 25; ++n) { const k = keyRect(n, S); if (k.black) from(notes.some((q) => q.n === n) ? down : up, k.r); }
+  for (const k of notes) if (k.black) from(down, k.r);
+}
+const smpKnob = (id) => ['attack', 'release', 'tune'].includes(id);
+
 // ------------------------------------------------------------------ songs
 const songsEl = document.getElementById('songs');
 async function showInputs() {
@@ -998,7 +1156,7 @@ async function keepAwake() {
 document.addEventListener('pointerdown', () => keepAwake(), { capture: true, passive: true });
 
 // (for the tests)
-window.__t244 = { get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
+window.__t244 = { get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {

@@ -111,6 +111,36 @@ check('slowest speed: about 4%', Math.abs((m.pos - p0) / sr - 0.04) < 0.01, ((m.
 send({ type: 'stop' }); send({ type: 'param', track: -1, name: 'pitch', value: 0.5 }); send({ type: 'cassette', index: 0 }); run(0.3);
 check('back on an ordinary cassette: no loop', m.loopLen === 0);
 
+// the sampler: a sound taken from the input; a key plays it at its pitch; played onto a track, on time
+send({ type: 'stop' }); run(0.2);
+for (let k = 0; k < 4; ++k) m.tracks[k].load(null);
+m.undo = [];
+send({ type: 'cassette', index: 0 }); send({ type: 'param', track: -1, name: 'pitch', value: 0.5 });
+for (let k = 0; k < 4; ++k) { send({ type: 'param', track: k, name: 'reverb', value: 0 }); send({ type: 'param', track: k, name: 'echo', value: 0 }); }
+let sph = 0;
+send({ type: 'sample-rec', on: true });
+run(1.0, () => { sph += 2 * Math.PI * 220 / sr; return 0.2 * Math.sin(sph); });   // an A3 into the input
+let sampled = null; const post0 = m.port.postMessage; m.port.postMessage = (msg) => { if (msg.type === 'sampled') sampled = msg; };
+send({ type: 'sample-rec', on: false }); m.port.postMessage = post0;
+check('SAMPLE takes the input in, its level brought up', sampled && sampled.data.length > 0.9 * sr && Math.max(...sampled.data.slice(1000, 5000)) > 0.6, sampled && sampled.data.length);
+send({ type: 'sampler', on: true, track: 1, root: 57, start: 0, end: 1, loop: true, attack: 0, release: 0.2, tune: 0.5 });
+send({ type: 'note-on', note: 69 });   // A4: an octave up
+const heard = run(0.5)[0];
+let zc = 0; for (let i = sr * 0.1 + 1; i < sr * 0.5; ++i) if ((heard[i - 1] < 0) !== (heard[i] < 0)) ++zc;
+const f0 = zc / 2 / 0.4;
+check('a key an octave above the root plays it an octave up', Math.abs(f0 - 440) < 8, f0.toFixed(1) + ' Hz');
+run(1.2);
+check('LOOP holds the note past the sound\'s end', Math.max(...run(0.2)[0].map(Math.abs)) > 0.05);
+send({ type: 'note-off', note: 69 }); run(1.0);
+check('let go, it fades away', Math.max(...run(0.2)[0].map(Math.abs)) < 0.01);
+// played onto track 2 while the tape runs: it lands where it was played (no delay taken out)
+send({ type: 'latency', seconds: 0.08 });
+send({ type: 'rtz' }); run(0.3); send({ type: 'arm', track: 1 });
+send({ type: 'rec' }); run(0.5); send({ type: 'note-on', note: 57 }); const at = m.pos; run(0.3); send({ type: 'note-off', note: 57 }); run(0.4); send({ type: 'stop' }); run(0.3);
+let first = -1; for (let i = 0; i < 2 * sr; ++i) if (Math.abs(m.tracks[1].get(i)) > 300) { first = i; break; }
+check('the sampler goes to tape on time', first >= 0 && Math.abs(first - at) < 0.006 * sr, ((first - at) / sr * 1000).toFixed(1) + ' ms');
+send({ type: 'sampler', on: false }); send({ type: 'arm', track: -1 }); send({ type: 'latency', seconds: 0 });
+
 // time per second of audio
 const t0 = performance.now(); send({ type: 'play' }); run(5); const ms = performance.now() - t0;
 check('runs faster than real time', ms < 5000, (ms / 5).toFixed(1) + ' ms per second of audio');

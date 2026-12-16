@@ -11,7 +11,7 @@ for f in sorted(os.listdir(src)):
     p = os.path.join(src, f)
     if f.startswith('bg-'):
         Image.open(p).convert('RGB').save(os.path.join(dst, f[:-4] + '.jpg'), quality=86, optimize=True, progressive=True)
-    elif f.startswith(('knob-', 'cassette-', 'spine-', 'rack')):
+    elif f.startswith(('knob-', 'cassette-', 'spine-', 'rack', 'piano-')):
         Image.open(p).save(os.path.join(dst, f[:-4] + '.webp'), quality=88, method=6)
     else:
         shutil.copy(p, os.path.join(dst, f))

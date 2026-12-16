@@ -1178,12 +1178,13 @@ static Page page3()
 
 // ---- the sampler (page 5): a sound sampled from the input, played on two octaves of keys, recorded to the tape
 // the sample's display: a cream face in a brass frame, the waveform, the trimmed start and end, the root note found
-static void paintSampleDisplay (Graphics& g, Rectangle<float> win, const String& note, float start, float end)
+static void paintSampleDisplay (Graphics& g, Rectangle<float> win, const String& note, float start, float end, bool live = false)
 {
     Repair::plaque (g, win.expanded (7.0f), "", 43);
     const auto face = win.reduced (4.0f);
     g.setGradientFill (ColourGradient (Colour (0xfff2e8cb), face.getX(), face.getY(), Colour (0xffdccb9c), face.getRight(), face.getBottom(), false));
     g.fillRoundedRectangle (face, 3.0f);
+    if (live) return;   // (the app draws the sound, its trim, its root and the glass itself)
     const auto wave = face.reduced (10.0f, 14.0f).withTrimmedBottom (10.0f);
     const Colour ink (0xff2a2116);
     g.setColour (ink.withAlpha (0.18f)); g.fillRect (wave.getX(), wave.getCentreY() - 0.3f, wave.getWidth(), 0.6f);
@@ -1258,7 +1259,7 @@ static Page page5()
     P.extra = [win] (Graphics& g)
     {
         paintSampleDisplay (g, win, "A2", 0.04f, 0.82f);
-        paintPianoKeys (g, { 22.0f, 246.0f, 792.0f, 118.0f }, 15, { 10, 14, 18 });   // (an A minor chord held: A3, C4, E4)
+        paintPianoKeys (g, { 22.0f, 252.0f, 792.0f, 112.0f }, 15, { 10, 14, 18 });   // (an A minor chord held: A3, C4, E4)
     };
     L.keys.push_back (mk ("sample", { 62.0f, 196.0f, 88.0f, 34.0f }, "SAMPLE", "", false, false));
     P.lit.insert ("sample");
@@ -1272,7 +1273,7 @@ static Page page5()
     const float vals[] = { 0.1f, 0.45f, 0.5f, 0.35f, 0.25f, 0.4f };
     for (int k = 0; k < 6; ++k)
         P.knobs.push_back ({ names[k], { 382.0f + (float) (k % 3) * 70.0f, 124.0f + (float) (k / 3) * 70.0f }, 38.0f, vals[k], k == 2 ? "cream" : "brass", {}, String (names[k]).toLowerCase() });
-    P.rings.push_back ({ 413.0f, 159.0f, 148.0f, 80.0f });   // Echo and its Time work together
+    P.rings.push_back ({ 415.0f, 162.0f, 144.0f, 72.0f });   // Echo and its Time work together
     // the tape: which track to play onto, and the transport
     L.brackets.push_back ({ "TAPE", Rectangle<int> (596, 80, 220, 10) });
     for (int k = 0; k < 4; ++k)
@@ -1521,7 +1522,7 @@ static void writeAssetsImpl (const File& out)
     String json = "{\"thumb\":" + String (::Layout::faderThumb) + ",\"pages\":{";
     std::set<String> knobStrips;
     int pn = 0;
-    for (auto P : { page1(), page2(), page3(), page4 (-1) })
+    for (auto P : { page1(), page2(), page3(), page4 (-1), page5() })
     {
         ++pn;
         auto& L = P.L;
@@ -1637,6 +1638,19 @@ static void writeAssetsImpl (const File& out)
                  << ",\"ly\":" << num (geo.ly) << ",\"hub\":" << num (geo.hub) << ",\"hubArea\":" << rectJ (ha)
                  << ",\"hubs\":[[" << num (geo.hubs[0].x) << "," << num (geo.hubs[0].y) << "],[" << num (geo.hubs[1].x) << "," << num (geo.hubs[1].y) << "]]"
                  << ",\"sh\":" << rectJ (geo.sh) << ",\"looks\":[" << looks << "]}";
+        }
+        if (pn == 5)
+        {
+            // the sampler: the display's frame and face, the keys up and all down (the app takes each pressed key from
+            // the second), and where all that is
+            const Rectangle<float> win (68.0f, 100.0f, 230.0f, 82.0f), piano (22.0f, 252.0f, 792.0f, 112.0f);
+            savePNG (sprite (win.expanded (12.0f), scale, [&] (Graphics& g) { paintSampleDisplay (g, win, "", 0, 1, true); }), out.getChildFile ("sample-face.png"));
+            std::set<int> all; for (int k = 0; k < 40; ++k) all.insert (k);
+            savePNG (sprite (piano.expanded (6.0f), scale, [&] (Graphics& g) { paintPianoKeys (g, piano, 15, {}); }), out.getChildFile ("piano-up.png"));
+            savePNG (sprite (piano.expanded (6.0f), scale, [&] (Graphics& g) { paintPianoKeys (g, piano, 15, all); }), out.getChildFile ("piano-down.png"));
+            const auto face = win.reduced (4.0f), wave = face.reduced (10.0f, 14.0f).withTrimmedBottom (10.0f);
+            json << ",\"sampler\":{\"area\":" << rectJ (win.expanded (12.0f)) << ",\"face\":" << rectJ (face) << ",\"wave\":" << rectJ (wave)
+                 << ",\"piano\":" << rectJ (piano) << ",\"pianoArea\":" << rectJ (piano.expanded (6.0f)) << ",\"whites\":15}";
         }
         if (pn == 4)
         {
