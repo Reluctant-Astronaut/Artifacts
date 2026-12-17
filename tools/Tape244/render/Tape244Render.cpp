@@ -821,6 +821,7 @@ struct Page
     std::function<void (Graphics&)> extra;                // drawn over the keys (cassette, counter)
     Rectangle<float> counter, cassette;                   // where they sit (for the web app)
     std::vector<Rectangle<float>> rings;                  // printed rings round controls that work together
+    std::vector<float> grooves;                           // more grooves across the plate (the iPad's band)
 };
 
 static KeyDef mk (const String& id, Rectangle<float> r, const String& label, const String& icon, bool big, bool cream)
@@ -968,12 +969,18 @@ static void paintRack (Graphics& g, Rectangle<float> rack, int loaded, int count
     }
 }
 
+// the iPad: every page as on the phone, with the same parts, but on a taller plate to the iPad's shape (held on its
+// side): faders longer, keys and knobs a little larger and further apart. IP switches all the geometry below
+static bool IP = false;
+static float plateH() { return IP ? 576.0f : 377.0f; }
+static int screenH() { return IP ? 592 : 393; }
+
 static Page page1()
 {
     Page P;
     auto& L = P.L;
-    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
-    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.name = "landscape"; L.screenW = 852; L.screenH = screenH();
+    L.plate = { 8.0f, 8.0f, 836.0f, plateH() }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f;
     L.maker = {};   // (the maker's name is on the cassette now)
@@ -983,41 +990,44 @@ static Page page1()
     for (int i = 0; i < 4; ++i)
     {
         const float x0 = 58.0f + (float) i * 104.0f, cx = x0 + 50.0f;
-        L.brackets.push_back ({ String (i + 1), Rectangle<int> ((int) x0 + 4, 82, 92, 10) });
-        P.knobs.push_back ({ "Gain", { cx, 122.0f }, 50.0f, gains[i], "cream", {}, "gain" + String (i) });
-        L.keys.push_back (mk ("eq" + String (i), { x0 + 14.0f, 166.0f, 72.0f, 26.0f }, "EQ / FX", "", false, true)); L.keys.back().aged = true;
-        P.tapes.push_back ({ { cx, 208.0f }, 70.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
-        L.keys.push_back (mk ("rec" + String (i), { x0 + 4.0f, 240.0f, 40.0f, 50.0f }, "REC", "", false, false));
-        L.keys.push_back (mk ("mute" + String (i), { x0 + 4.0f, 298.0f, 40.0f, 34.0f }, "MUTE", "", false, true));
+        L.brackets.push_back ({ String (i + 1), Rectangle<int> ((int) x0 + 4, IP ? 90 : 82, 92, 10) });
+        P.knobs.push_back ({ "Gain", { cx, IP ? 158.0f : 122.0f }, IP ? 60.0f : 50.0f, gains[i], "cream", {}, "gain" + String (i) });
+        L.keys.push_back (mk ("eq" + String (i), IP ? Rectangle<float> (x0 + 12.0f, 212.0f, 76.0f, 32.0f) : Rectangle<float> (x0 + 14.0f, 166.0f, 72.0f, 26.0f), "EQ / FX", "", false, true)); L.keys.back().aged = true;
+        P.tapes.push_back ({ { cx, IP ? 266.0f : 208.0f }, 70.0f, names[i], i == 0 ? -2.0f : i == 1 ? 1.5f : i == 2 ? -1.0f : 0.5f });
+        L.keys.push_back (mk ("rec" + String (i), IP ? Rectangle<float> (x0 + 2.0f, 342.0f, 44.0f, 62.0f) : Rectangle<float> (x0 + 4.0f, 240.0f, 40.0f, 50.0f), "REC", "", false, false));
+        L.keys.push_back (mk ("mute" + String (i), IP ? Rectangle<float> (x0 + 2.0f, 440.0f, 44.0f, 44.0f) : Rectangle<float> (x0 + 4.0f, 298.0f, 40.0f, 34.0f), "MUTE", "", false, true));
         if (i == 2) P.lit.insert ("rec2");
-        P.faders.push_back ({ { x0 + 70.0f, 222.0f }, 142.0f, fad[i], false, "", "fader" + String (i) });
+        P.faders.push_back ({ { x0 + 70.0f, IP ? 296.0f : 222.0f }, IP ? 254.0f : 142.0f, fad[i], false, "", "fader" + String (i) });
     }
     // the machine: cassette, counter, transport, and below them undo, pitch, plate, songs; the master on the right
     const float rx = 488.0f;
-    P.cassette = { rx + 9.5f, 36.0f, 231.0f, 150.0f };   // (a true C-60 shape, up past the groove)
-    P.counter = { 679.0f, 276.0f, 56.0f, 26.0f };
+    // (a true C-60 shape: on the phone up past the groove; on the iPad larger, below it)
+    const Rectangle<float> cas = IP ? Rectangle<float> (rx, 96.0f, 250.0f, 250.0f * 150.0f / 231.0f) : Rectangle<float> (rx + 9.5f, 36.0f, 231.0f, 150.0f);
+    const Rectangle<float> ctr = IP ? Rectangle<float> (677.0f, 414.0f, 60.0f, 30.0f) : Rectangle<float> (679.0f, 276.0f, 56.0f, 26.0f);
+    P.cassette = cas;
+    P.counter = ctr;
     P.extra = [=] (Graphics& g)
     {
-        paintCassette (g, { rx + 9.5f, 36.0f, 231.0f, 150.0f }, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
-        paintCounter (g, { 679.0f, 276.0f, 56.0f, 26.0f }, "042");
+        paintCassette (g, cas, "Sketch 07 - Tolia", false, 0.7f, 0.35f);
+        paintCounter (g, ctr, "042");
     };
-    L.keys.push_back (mk ("rtz", { 676.0f, 314.0f, 62.0f, 30.0f }, "RTZ", "", false, true));
+    L.keys.push_back (mk ("rtz", IP ? Rectangle<float> (676.0f, 488.0f, 62.0f, 36.0f) : Rectangle<float> (676.0f, 314.0f, 62.0f, 30.0f), "RTZ", "", false, true));
     const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
     const char* icons[] = { "rew", "ffw", "stop", "play", "rec" };
     const char* labs[] = { "REW", "FWD", "STOP", "PLAY", "REC" };
     const float tw = 250.0f, kw = (tw - 4 * 6.0f) / 5.0f;
     for (int k = 0; k < 5; ++k)
-        L.keys.push_back (mk (ids[k], { rx + (float) k * (kw + 6.0f), 206.0f, kw, 56.0f }, labs[k], icons[k], true, false));
+        L.keys.push_back (mk (ids[k], { rx + (float) k * (kw + 6.0f), IP ? 300.0f : 206.0f, kw, IP ? 66.0f : 56.0f }, labs[k], icons[k], true, false));
     P.lit.insert ("play");
-    L.keys.push_back (mk ("undo", { rx, 274.0f, 62.0f, 30.0f }, "UNDO", "", false, false));
-    P.knobs.push_back ({ "Pitch", { 585.0f, 300.0f }, 42.0f, 0.5f, "cream", {}, "pitch" });
-    P.knobs.push_back ({ "Plate", { 637.0f, 300.0f }, 42.0f, 0.42f, "brass", {}, "plate" });
-    L.keys.push_back (mk ("songs", { rx, 314.0f, 62.0f, 30.0f }, "SONGS", "", false, true));
+    L.keys.push_back (mk ("undo", IP ? Rectangle<float> (rx, 412.0f, 62.0f, 36.0f) : Rectangle<float> (rx, 274.0f, 62.0f, 30.0f), "UNDO", "", false, false));
+    P.knobs.push_back ({ "Pitch", { 585.0f, IP ? 462.0f : 300.0f }, IP ? 48.0f : 42.0f, 0.5f, "cream", {}, "pitch" });
+    P.knobs.push_back ({ "Plate", { 637.0f, IP ? 462.0f : 300.0f }, IP ? 48.0f : 42.0f, 0.42f, "brass", {}, "plate" });
+    L.keys.push_back (mk ("songs", IP ? Rectangle<float> (rx, 488.0f, 62.0f, 36.0f) : Rectangle<float> (rx, 314.0f, 62.0f, 30.0f), "SONGS", "", false, true));
     L.keys.push_back (mk ("rack", { 236.0f, 20.0f, 82.0f, 30.0f }, "CASSETTES", "", false, true));
     L.keys.push_back (mk ("sampler", { 324.0f, 20.0f, 78.0f, 30.0f }, "SAMPLER", "", false, true));
     L.keys.push_back (mk ("tuner", { 408.0f, 20.0f, 70.0f, 30.0f }, "TUNER", "", false, true));
-    P.faders.push_back ({ { 776.0f, 92.0f }, 272.0f, 0.78f, false, "", "master" });
-    P.words.push_back ({ { 776.0f, 80.0f }, "MASTER" });
+    P.faders.push_back ({ { 776.0f, IP ? 106.0f : 92.0f }, IP ? 444.0f : 272.0f, 0.78f, false, "", "master" });
+    P.words.push_back ({ { 776.0f, IP ? 92.0f : 80.0f }, "MASTER" });
     return P;
 }
 
@@ -1025,8 +1035,8 @@ static Page page2()
 {
     Page P;
     auto& L = P.L;
-    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
-    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.name = "landscape"; L.screenW = 852; L.screenH = screenH();
+    L.plate = { 8.0f, 8.0f, 836.0f, plateH() }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f;
     L.maker = {};
@@ -1038,34 +1048,37 @@ static Page page2()
     P.tapes.push_back ({ { 612.0f, 34.0f }, 84.0f, "Vox", -1.5f });
     // the strip in three sections, as on the plug-ins
     // EQ (Low, High; Mid with its Freq, ringed), FX (the brass: Drive, Comp, Reverb; Echo with its Time, ringed), Output (Pan, fader)
-    L.brackets.push_back ({ "EQ", Rectangle<int> (52, 82, 224, 10) });
-    L.brackets.push_back ({ "FX", Rectangle<int> (292, 82, 264, 10) });
-    L.brackets.push_back ({ "Output", Rectangle<int> (576, 82, 210, 10) });
-    const float ks = 60.0f;
-    P.knobs.push_back ({ "Low",    { 108.0f, 134.0f }, ks, 0.45f, "cream", { "-", "+" }, "low" });
-    P.knobs.push_back ({ "High",   { 220.0f, 134.0f }, ks, 0.56f, "cream", { "-", "+" }, "high" });
-    P.knobs.push_back ({ "Mid",    { 108.0f, 232.0f }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
-    P.knobs.push_back ({ "Freq",   { 220.0f, 232.0f }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
-    P.knobs.push_back ({ "Drive",  { 334.0f, 134.0f }, ks, 0.35f, "brass", {}, "drive" });
-    P.knobs.push_back ({ "Comp",   { 424.0f, 134.0f }, ks, 0.3f,  "brass", {}, "comp" });
-    P.knobs.push_back ({ "Reverb", { 514.0f, 134.0f }, ks, 0.3f,  "brass", {}, "reverb" });
-    P.knobs.push_back ({ "Echo",   { 379.0f, 232.0f }, ks, 0.3f,  "brass", {}, "echo" });
-    P.knobs.push_back ({ "Time",   { 469.0f, 232.0f }, ks, 0.4f,  "cream", {}, "time" });
-    P.knobs.push_back ({ "Pan",    { 636.0f, 134.0f }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
-    P.rings.push_back ({ 60.0f, 190.0f, 208.0f, 98.0f });    // Mid and its Freq work together
-    P.rings.push_back ({ 331.0f, 190.0f, 186.0f, 98.0f });   // Echo and its Time
-    P.faders.push_back ({ { 738.0f, 100.0f }, 258.0f, 0.78f, true, "", "fader" });
+    const int by = IP ? 92 : 82;
+    L.brackets.push_back ({ "EQ", Rectangle<int> (52, by, 224, 10) });
+    L.brackets.push_back ({ "FX", Rectangle<int> (292, by, 264, 10) });
+    L.brackets.push_back ({ "Output", Rectangle<int> (576, by, 210, 10) });
+    const float ks = IP ? 68.0f : 60.0f, r1 = IP ? 172.0f : 134.0f, r2 = IP ? 320.0f : 232.0f;
+    P.knobs.push_back ({ "Low",    { 108.0f, r1 }, ks, 0.45f, "cream", { "-", "+" }, "low" });
+    P.knobs.push_back ({ "High",   { 220.0f, r1 }, ks, 0.56f, "cream", { "-", "+" }, "high" });
+    P.knobs.push_back ({ "Mid",    { 108.0f, r2 }, ks, 0.6f,  "cream", { "-", "+" }, "mid" });
+    P.knobs.push_back ({ "Freq",   { 220.0f, r2 }, ks, 0.5f,  "cream", { ".2", "6k" }, "freq" });
+    P.knobs.push_back ({ "Drive",  { 334.0f, r1 }, ks, 0.35f, "brass", {}, "drive" });
+    P.knobs.push_back ({ "Comp",   { 424.0f, r1 }, ks, 0.3f,  "brass", {}, "comp" });
+    P.knobs.push_back ({ "Reverb", { 514.0f, r1 }, ks, 0.3f,  "brass", {}, "reverb" });
+    P.knobs.push_back ({ "Echo",   { 379.0f, r2 }, ks, 0.3f,  "brass", {}, "echo" });
+    P.knobs.push_back ({ "Time",   { 469.0f, r2 }, ks, 0.4f,  "cream", {}, "time" });
+    P.knobs.push_back ({ "Pan",    { 636.0f, r1 }, ks, 0.5f,  "cream", { "L", "R" }, "pan" });
+    const float rh = IP ? 112.0f : 98.0f;
+    P.rings.push_back ({ 60.0f, IP ? r2 - 48.0f : 190.0f, 208.0f, rh });    // Mid and its Freq work together
+    P.rings.push_back ({ 331.0f, IP ? r2 - 48.0f : 190.0f, 186.0f, rh });   // Echo and its Time
+    P.faders.push_back ({ { 738.0f, IP ? 112.0f : 100.0f }, IP ? 420.0f : 258.0f, 0.78f, true, "", "fader" });
     // the full transport, centred along the bottom, larger; the counter under Pan with RTZ below it
     {
         const char* ids[] = { "rew", "ffw", "stop", "play", "rec" };
-        const float kw = 66.0f, gap = 8.0f, total = 5 * kw + 4 * gap;
-        const float x = (836.0f - total) * 0.5f;
+        const float kw = IP ? 76.0f : 66.0f, gap = IP ? 10.0f : 8.0f, total = 5 * kw + 4 * gap;
+        const float x = IP ? 60.0f + (620.0f - total) * 0.5f : (836.0f - total) * 0.5f;   // (on the iPad: under EQ and FX, clear of the fader)
         for (int k = 0; k < 5; ++k)
-            L.keys.push_back (mk (ids[k], { x + (float) k * (kw + gap), 302.0f, kw, 50.0f }, "", ids[k], false, false));
-        P.counter = { 605.0f, 204.0f, 62.0f, 28.0f };
-        P.words.push_back ({ { 636.0f, 193.0f }, "COUNTER" });
-        L.keys.push_back (mk ("rtz", { 602.0f, 244.0f, 68.0f, 28.0f }, "RTZ", "", false, true));
-        P.extra = [] (Graphics& g) { paintCounter (g, { 605.0f, 204.0f, 62.0f, 28.0f }, "042"); };
+            L.keys.push_back (mk (ids[k], { x + (float) k * (kw + gap), IP ? 466.0f : 302.0f, kw, IP ? 62.0f : 50.0f }, "", ids[k], false, false));
+        const Rectangle<float> ctr = IP ? Rectangle<float> (603.0f, 256.0f, 66.0f, 30.0f) : Rectangle<float> (605.0f, 204.0f, 62.0f, 28.0f);
+        P.counter = ctr;
+        P.words.push_back ({ { 636.0f, IP ? 244.0f : 193.0f }, "COUNTER" });
+        L.keys.push_back (mk ("rtz", IP ? Rectangle<float> (602.0f, 300.0f, 68.0f, 34.0f) : Rectangle<float> (602.0f, 244.0f, 68.0f, 28.0f), "RTZ", "", false, true));
+        P.extra = [ctr] (Graphics& g) { paintCounter (g, ctr, "042"); };
     }
     P.lit.insert ("play");
     return P;
@@ -1140,12 +1153,20 @@ static void paintTunerMeter (Graphics& g, Rectangle<float> win, float cents, con
 }
 
 // page 3: the tuner (guitar, bass, ukulele, violin): the instrument, the meter, the strings
+struct TunerGeo { Rectangle<float> win; Point<float> lamp; float lampScale, kw, kh, gap, sy; Point<float> ref, vol, inTune, refWord, strWord; float knob; };
+static TunerGeo tunerGeo()
+{
+    if (IP) return { { 198.0f, 100.0f, 440.0f, 256.0f }, { 110.0f, 166.0f }, 2.7f, 76.0f, 60.0f, 12.0f, 444.0f,
+                     { 110.0f, 312.0f }, { 726.0f, 312.0f }, { 110.0f, 226.0f }, { 726.0f, 226.0f }, { 418.0f, 426.0f }, 58.0f };
+    return { { 258.0f, 88.0f, 320.0f, 186.0f }, { 148.0f, 118.0f }, 2.4f, 62.0f, 44.0f, 10.0f, 304.0f,
+             { 148.0f, 222.0f }, { 690.0f, 222.0f }, { 148.0f, 162.0f }, { 690.0f, 146.0f }, { 418.0f, 292.0f }, 50.0f };
+}
 static Page page3()
 {
     Page P;
     auto& L = P.L;
-    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
-    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.name = "landscape"; L.screenW = 852; L.screenH = screenH();
+    L.plate = { 8.0f, 8.0f, 836.0f, plateH() }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f;
     L.maker = {};
@@ -1155,24 +1176,26 @@ static Page page3()
         L.keys.push_back (mk ("i" + String (k), { 237.0f + (float) k * 92.0f, 18.0f, 86.0f, 32.0f }, inst[k], "", false, true));
     P.lit.insert ("i0");
     // the meter, centred; the in-tune lamp and the reference pitch to its left
-    const Rectangle<float> win (258.0f, 88.0f, 320.0f, 186.0f);
-    P.extra = [win] (Graphics& g)
+    const auto T = tunerGeo();
+    const Rectangle<float> win = T.win;
+    P.extra = [T] (Graphics& g)
     {
-        paintTunerMeter (g, win, 3.0f, "A", "2", "110.2 HZ");
-        { Graphics::ScopedSaveState ls (g); g.addTransform (AffineTransform::scale (2.4f, 2.4f, 148.0f, 118.0f)); paintLamp (g, { 148.0f, 118.0f }, "amber", 1.0f); }
+        paintTunerMeter (g, T.win, 3.0f, "A", "2", "110.2 HZ");
+        { Graphics::ScopedSaveState ls (g); g.addTransform (AffineTransform::scale (T.lampScale, T.lampScale, T.lamp.x, T.lamp.y)); paintLamp (g, T.lamp, "amber", 1.0f); }
     };
-    P.words.push_back ({ { 148.0f, 162.0f }, "IN TUNE" });
-    P.knobs.push_back ({ "Concert A", { 148.0f, 222.0f }, 50.0f, 0.5f, "cream", {}, "ref" });
+    P.words.push_back ({ T.inTune, "IN TUNE" });
+    P.knobs.push_back ({ "Concert A", T.ref, T.knob, 0.5f, "cream", {}, "ref" });
     // the strings: tap one to hear it; the one being tuned lights by itself
     const char* strings[] = { "E2", "A2", "D3", "G3", "B3", "E4" };
-    const float kw = 62.0f, gap = 10.0f, total = 6 * kw + 5 * gap, x = (836.0f - total) * 0.5f;
+    const float kw = T.kw, gap = T.gap, total = 6 * kw + 5 * gap, x = (836.0f - total) * 0.5f;
     for (int k = 0; k < 6; ++k)
-        L.keys.push_back (mk ("s" + String (k), { x + (float) k * (kw + gap), 304.0f, kw, 44.0f }, strings[k], "", false, false));
+        L.keys.push_back (mk ("s" + String (k), { x + (float) k * (kw + gap), T.sy, kw, T.kh }, strings[k], "", false, false));
     P.lit.insert ("s1");
-    P.words.push_back ({ { 418.0f, 292.0f }, "STRINGS" });
+    P.words.push_back ({ T.strWord, "STRINGS" });
+    (void) win;
     // the needle's damping and the sound: a small lever-like choice on the right
-    P.knobs.push_back ({ "Volume", { 690.0f, 222.0f }, 50.0f, 0.4f, "brass", {}, "tone" });
-    P.words.push_back ({ { 690.0f, 146.0f }, "REFERENCE TONE" });
+    P.knobs.push_back ({ "Volume", T.vol, T.knob, 0.4f, "brass", {}, "tone" });
+    P.words.push_back ({ T.refWord, "REFERENCE TONE" });
     return P;
 }
 
@@ -1244,62 +1267,74 @@ static void paintPianoKeys (Graphics& g, Rectangle<float> r, int whites, const s
             g.setColour (Colours::white.withAlpha (d ? 0.05f : 0.14f)); g.fillRoundedRectangle (br.reduced (br.getWidth() * 0.2f, 2.0f).withHeight (br.getHeight() * 0.7f), 2.0f);
         }
 }
+static Rectangle<float> sampleWin() { return IP ? Rectangle<float> (68.0f, 112.0f, 230.0f, 100.0f) : Rectangle<float> (68.0f, 100.0f, 230.0f, 82.0f); }
+static Rectangle<float> pianoRect() { return IP ? Rectangle<float> (22.0f, 384.0f, 792.0f, 166.0f) : Rectangle<float> (22.0f, 252.0f, 792.0f, 112.0f); }
 static Page page5()
 {
     Page P;
     auto& L = P.L;
-    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
-    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.name = "landscape"; L.screenW = 852; L.screenH = screenH();
+    L.plate = { 8.0f, 8.0f, 836.0f, plateH() }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f; L.maker = {};
     L.keys.push_back (mk ("back", { 724.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
     // the sample: the display, SAMPLE to take a new one, LOOP, the octave
-    L.brackets.push_back ({ "SAMPLE", Rectangle<int> (60, 80, 246, 10) });
-    const Rectangle<float> win (68.0f, 100.0f, 230.0f, 82.0f);
-    P.extra = [win] (Graphics& g)
+    const int by = IP ? 92 : 80;
+    L.brackets.push_back ({ "SAMPLE", Rectangle<int> (60, by, 246, 10) });
+    const Rectangle<float> win = sampleWin(), piano = pianoRect();
+    P.extra = [win, piano] (Graphics& g)
     {
         paintSampleDisplay (g, win, "A2", 0.04f, 0.82f);
-        paintPianoKeys (g, { 22.0f, 252.0f, 792.0f, 112.0f }, 15, { 10, 14, 18 });   // (an A minor chord held: A3, C4, E4)
+        paintPianoKeys (g, piano, 15, { 10, 14, 18 });   // (an A minor chord held: A3, C4, E4)
     };
-    L.keys.push_back (mk ("sample", { 62.0f, 196.0f, 62.0f, 34.0f }, "SAMPLE", "", false, false));
+    const float ky = IP ? 236.0f : 196.0f, kh = IP ? 40.0f : 34.0f;
+    L.keys.push_back (mk ("sample", { 62.0f, ky, 62.0f, kh }, "SAMPLE", "", false, false));
     P.lit.insert ("sample");
-    L.keys.push_back (mk ("loop", { 128.5f, 196.0f, 50.0f, 34.0f }, "LOOP", "", false, true));
+    L.keys.push_back (mk ("loop", { 128.5f, ky, 50.0f, kh }, "LOOP", "", false, true));
     P.lit.insert ("loop");
     // the direction: one key, its label the mode it is in (FWD, REV, ALT); each press the next. The three are
     // the same key, drawn as the mode it is in (the app shows one)
     for (auto [id, lab] : { std::pair<const char*, const char*> { "dir-fwd", "FWD" }, { "dir-rev", "REV" }, { "dir-alt", "ALT" } })
-        L.keys.push_back (mk (id, { 183.0f, 196.0f, 50.0f, 34.0f }, lab, "", false, true));
-    L.keys.push_back (mk ("octdn", { 237.5f, 196.0f, 31.0f, 34.0f }, "OCT-", "", false, true));
-    L.keys.push_back (mk ("octup", { 273.0f, 196.0f, 31.0f, 34.0f }, "OCT+", "", false, true));
+        L.keys.push_back (mk (id, { 183.0f, ky, 50.0f, kh }, lab, "", false, true));
+    L.keys.push_back (mk ("octdn", { 237.5f, ky, 31.0f, kh }, "OCT-", "", false, true));
+    L.keys.push_back (mk ("octup", { 273.0f, ky, 31.0f, kh }, "OCT+", "", false, true));
     // the sound: four knobs
-    L.brackets.push_back ({ "SOUND", Rectangle<int> (322, 80, 258, 10) });
+    L.brackets.push_back ({ "SOUND", Rectangle<int> (322, by, 258, 10) });
     // (two rows: the sound itself; then its tuning and the track's own reverb and echo, which are not printed)
     const char* names[] = { "Attack", "Release", "Tune", "Reverb", "Echo", "Time" };
     const float vals[] = { 0.1f, 0.45f, 0.5f, 0.35f, 0.25f, 0.4f };
     for (int k = 0; k < 6; ++k)
-        P.knobs.push_back ({ names[k], { 382.0f + (float) (k % 3) * 70.0f, 124.0f + (float) (k / 3) * 70.0f }, 38.0f, vals[k], k == 2 ? "cream" : "brass", {}, String (names[k]).toLowerCase() });
-    P.rings.push_back ({ 415.0f, 162.0f, 144.0f, 72.0f });   // Echo and its Time work together
+        P.knobs.push_back ({ names[k], { 382.0f + (float) (k % 3) * 70.0f, (IP ? 146.0f : 124.0f) + (float) (k / 3) * (IP ? 92.0f : 70.0f) }, IP ? 46.0f : 38.0f, vals[k], k == 2 ? "cream" : "brass", {}, String (names[k]).toLowerCase() });
+    P.rings.push_back (IP ? Rectangle<float> (411.0f, 196.0f, 152.0f, 88.0f) : Rectangle<float> (415.0f, 162.0f, 144.0f, 72.0f));   // Echo and its Time work together
     // the tape: which track to play onto, and the transport
-    L.brackets.push_back ({ "TAPE", Rectangle<int> (596, 80, 220, 10) });
+    L.brackets.push_back ({ "TAPE", Rectangle<int> (596, by, 220, 10) });
     for (int k = 0; k < 4; ++k)
-        L.keys.push_back (mk ("t" + String (k), { 600.0f + (float) k * 54.0f, 100.0f, 48.0f, 30.0f }, String (k + 1), "", false, true));
+        L.keys.push_back (mk ("t" + String (k), { 600.0f + (float) k * 54.0f, IP ? 114.0f : 100.0f, 48.0f, IP ? 36.0f : 30.0f }, String (k + 1), "", false, true));
     P.lit.insert ("t1");
     const char* ids[] = { "stop", "play", "rec" };
     const char* labs[] = { "STOP", "PLAY", "REC" };
     for (int k = 0; k < 3; ++k)
-        L.keys.push_back (mk (ids[k], { 600.0f + (float) k * 72.0f, 140.0f, 66.0f, 48.0f }, labs[k], ids[k], true, false));
-    P.counter = { 604.0f, 200.0f, 60.0f, 28.0f };
-    L.keys.push_back (mk ("rtz", { 676.0f, 198.0f, 62.0f, 32.0f }, "RTZ", "", false, true));
+        L.keys.push_back (mk (ids[k], { 600.0f + (float) k * 72.0f, IP ? 164.0f : 140.0f, 66.0f, IP ? 56.0f : 48.0f }, labs[k], ids[k], true, false));
+    P.counter = IP ? Rectangle<float> (604.0f, 240.0f, 62.0f, 32.0f) : Rectangle<float> (604.0f, 200.0f, 60.0f, 28.0f);
+    L.keys.push_back (mk ("rtz", IP ? Rectangle<float> (676.0f, 238.0f, 62.0f, 36.0f) : Rectangle<float> (676.0f, 198.0f, 62.0f, 32.0f), "RTZ", "", false, true));
     return P;
 }
 
-static const Rectangle<float> rackArea (88.0f, 80.0f, 660.0f, 274.0f);
+static Rectangle<float> rackAreaFn() { return IP ? Rectangle<float> (38.0f, 150.0f, 760.0f, 316.0f) : Rectangle<float> (88.0f, 80.0f, 660.0f, 274.0f); }
+#define rackArea rackAreaFn()
+// the cassette taken out, big, and what is beside it
+struct LiftGeo { Rectangle<float> big; float tx, ty; Rectangle<float> noises, putback, load; };
+static LiftGeo liftGeo()
+{
+    if (IP) return { { 300.0f, 112.0f, 440.0f, 440.0f * 150.0f / 231.0f }, 40.0f, 170.0f, { 40.0f, 270.0f, 170.0f, 40.0f }, { 360.0f, 440.0f, 140.0f, 48.0f }, { 520.0f, 440.0f, 140.0f, 48.0f } };
+    return { { 300.0f, 76.0f, 340.0f, 340.0f * 150.0f / 231.0f }, 40.0f, 120.0f, { 40.0f, 222.0f, 150.0f, 34.0f }, { 330.0f, 312.0f, 130.0f, 42.0f }, { 480.0f, 312.0f, 130.0f, 42.0f } };
+}
 static Page page4 (int lifted)
 {
     Page P;
     auto& L = P.L;
-    L.name = "landscape"; L.screenW = 852; L.screenH = 393;
-    L.plate = { 8.0f, 8.0f, 836.0f, 377.0f }; L.fullScreen = true;
+    L.name = "landscape"; L.screenW = 852; L.screenH = screenH();
+    L.plate = { 8.0f, 8.0f, 836.0f, plateH() }; L.fullScreen = true;
     L.title = { 66.0f, 16.0f }; L.titleSize = 27.0f;
     L.grooveY = 66.0f; L.maker = {};
     L.keys.push_back (mk ("back", { 724.0f, 18.0f, 74.0f, 32.0f }, "< TAPE", "", false, true));
@@ -1310,30 +1345,31 @@ static Page page4 (int lifted)
         paintRack (g, rackArea, loaded, cassetteCount(), lifted);
         if (lifted < 0) return;
         // taken out: the rack dims, the cassette lies big in front of it, what it sounds like beside it
-        g.setColour (Colour (0xff0c100d).withAlpha (0.72f)); g.fillRect (Rectangle<float> (0.0f, 70.0f, 836.0f, 307.0f));
+        g.setColour (Colour (0xff0c100d).withAlpha (0.72f)); g.fillRect (Rectangle<float> (0.0f, 70.0f, 836.0f, plateH() - 70.0f));
         cassetteType = lifted;
-        const Rectangle<float> win (300.0f, 76.0f, 340.0f, 340.0f * 150.0f / 231.0f);
+        const auto G = liftGeo();
+        const Rectangle<float> win = G.big;
         paintCassette (g, win, "", false, 0.7f, 0.35f);
         cassetteType = 0;
         const auto& st = cassetteStyle (lifted);
         g.setColour (Palette::cream);
         g.setFont (KintsugiFonts::serif (22.0f, true).withExtraKerningFactor (0.1f));
-        g.drawText (st.name, Rectangle<float> (40.0f, 120.0f, 250.0f, 28.0f), Justification::centredLeft);
+        g.drawText (st.name, Rectangle<float> (G.tx, G.ty, 250.0f, 28.0f), Justification::centredLeft);
         g.setFont (KintsugiFonts::serif (11.0f).withExtraKerningFactor (0.12f));
         const bool loop = st.loopSeconds > 0;
         StringArray lines;
         if (loop) lines = { "AN ENDLESS LOOP, " + String (st.loopSeconds) + " SECONDS.", "LAYERS PILE UP AS IT GOES", "ROUND, EACH WEARING A LITTLE." };
         else lines = { "COFFEE-STAINED. MUFFLED,", "IT WOBBLES AND DROPS OUT NOW", "AND THEN. LO-FI." };
-        for (int i = 0; i < lines.size(); ++i) g.drawText (lines[i], Rectangle<float> (40.0f, 156.0f + (float) i * 16.0f, 250.0f, 14.0f), Justification::centredLeft);
+        for (int i = 0; i < lines.size(); ++i) g.drawText (lines[i], Rectangle<float> (G.tx, G.ty + 36.0f + (float) i * 16.0f, 250.0f, 14.0f), Justification::centredLeft);
         if (loop)   // its tape noises (the splice ticking past, the motor), on or off
         {
-            auto k = mk ("noises", { 40.0f, 222.0f, 150.0f, 34.0f }, "TAPE NOISES", "", false, true);
+            auto k = mk ("noises", G.noises, "TAPE NOISES", "", false, true);
             g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (k.r.expanded (1.8f), 5.5f);
             paintKey (g, k, true);
             g.setColour (Palette::cream.withAlpha (0.7f)); g.setFont (KintsugiFonts::serif (9.0f).withExtraKerningFactor (0.1f));
-            g.drawText ("THE SPLICE TICKING, THE MOTOR", Rectangle<float> (40.0f, 262.0f, 250.0f, 12.0f), Justification::centredLeft);
+            g.drawText ("THE SPLICE TICKING, THE MOTOR", Rectangle<float> (G.noises.getX(), G.noises.getBottom() + 6.0f, 250.0f, 12.0f), Justification::centredLeft);
         }
-        for (auto k : { mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true), mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false) })
+        for (auto k : { mk ("putback", G.putback, "PUT IT BACK", "", false, true), mk ("load", G.load, "LOAD IT", "", false, false) })
         {
             g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (k.r.expanded (1.8f), 5.5f);
             paintKey (g, k, false);
@@ -1341,8 +1377,8 @@ static Page page4 (int lifted)
     };
     if (lifted >= 0)
     {
-        L.keys.push_back (mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true));
-        L.keys.push_back (mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false));
+        L.keys.push_back (mk ("putback", liftGeo().putback, "PUT IT BACK", "", false, true));
+        L.keys.push_back (mk ("load", liftGeo().load, "LOAD IT", "", false, false));
     }
     return P;
 }
@@ -1361,6 +1397,11 @@ static Image renderBackground (Page& P, float scale)
             g.addTransform (AffineTransform::scale (scale));
             g.setColour (Colours::black.withAlpha (0.45f)); g.fillRect (14.0f, L.grooveY, (float) W - 28.0f, 1.6f);
             g.setColour (Colours::white.withAlpha (0.18f)); g.fillRect (14.0f, L.grooveY + 1.6f, (float) W - 28.0f, 1.0f);
+            for (float gy : P.grooves)
+            {
+                g.setColour (Colours::black.withAlpha (0.45f)); g.fillRect (14.0f, gy, (float) W - 28.0f, 1.6f);
+                g.setColour (Colours::white.withAlpha (0.18f)); g.fillRect (14.0f, gy + 1.6f, (float) W - 28.0f, 1.0f);
+            }
         }
         Image print (Image::ARGB, plate.getWidth(), plate.getHeight(), true);
         {
@@ -1469,7 +1510,7 @@ static Image renderPage (Page& P, float scale)
     // the phone's own parts, so the safe areas show
     g.addTransform (AffineTransform::translation (-L.plate.getX(), -L.plate.getY()));
     g.setColour (Colours::black);
-    g.fillRoundedRectangle (Rectangle<float> (37.0f, 126.0f).withCentre ({ 29.5f, L.screenH * 0.5f }), 18.5f);
+    if (! IP) g.fillRoundedRectangle (Rectangle<float> (37.0f, 126.0f).withCentre ({ 29.5f, L.screenH * 0.5f }), 18.5f);   // (the iPad has no island)
     g.setColour (Colours::white);
     g.fillRoundedRectangle (Rectangle<float> (134.0f, 5.0f).withCentre ({ L.screenW * 0.5f, (float) L.screenH - 8.0f }), 2.5f);
     return img;
@@ -1648,7 +1689,7 @@ static void writeAssetsImpl (const File& out)
         {
             // the sampler: the display's frame and face, the keys up and all down (the app takes each pressed key from
             // the second), and where all that is
-            const Rectangle<float> win (68.0f, 100.0f, 230.0f, 82.0f), piano (22.0f, 252.0f, 792.0f, 112.0f);
+            const Rectangle<float> win = sampleWin(), piano = pianoRect();
             savePNG (sprite (win.expanded (12.0f), scale, [&] (Graphics& g) { paintSampleDisplay (g, win, "", 0, 1, true); }), out.getChildFile ("sample-face.png"));
             std::set<int> all; for (int k = 0; k < 40; ++k) all.insert (k);
             savePNG (sprite (piano.expanded (6.0f), scale, [&] (Graphics& g) { paintPianoKeys (g, piano, 15, {}); }), out.getChildFile ("piano-up.png"));
@@ -1663,8 +1704,9 @@ static void writeAssetsImpl (const File& out)
             const auto ra = rackArea.expanded (16.0f);
             savePNG (sprite (ra, scale, [&] (Graphics& g) { paintRack (g, rackArea, -1, 0); }), out.getChildFile ("rack.png"));
             const auto well = rackArea.reduced (18.0f); const float sw = well.getWidth() / 16.0f;
-            const Rectangle<float> big (300.0f, 76.0f, 340.0f, 340.0f * 150.0f / 231.0f);
-            json << ",\"rack\":{\"area\":" << rectJ (ra) << ",\"big\":" << rectJ (big.expanded (12.0f)) << ",\"cells\":[";
+            const auto G = liftGeo();
+            const Rectangle<float> big = G.big;
+            json << ",\"rack\":{\"area\":" << rectJ (ra) << ",\"big\":" << rectJ (big.expanded (12.0f)) << ",\"text\":[" << num (G.tx) << "," << num (G.ty) << "],\"cells\":[";
             for (int t = 0; t < cassetteCount(); ++t)
             {
                 const Rectangle<float> cell (well.getX() + (float) t * sw, well.getY(), sw, well.getHeight());
@@ -1677,8 +1719,8 @@ static void writeAssetsImpl (const File& out)
             cassetteType = 0;
             json << "],\"keys\":[";
             int i = 0;
-            for (auto k : { mk ("putback", { 330.0f, 312.0f, 130.0f, 42.0f }, "PUT IT BACK", "", false, true), mk ("load", { 480.0f, 312.0f, 130.0f, 42.0f }, "LOAD IT", "", false, false),
-                            mk ("noises", { 40.0f, 222.0f, 150.0f, 34.0f }, "TAPE NOISES", "", false, true) })
+            for (auto k : { mk ("putback", G.putback, "PUT IT BACK", "", false, true), mk ("load", G.load, "LOAD IT", "", false, false),
+                            mk ("noises", G.noises, "TAPE NOISES", "", false, true) })
             {
                 const float pad = keyPad (k);
                 for (int lit = 0; lit < 2; ++lit)
@@ -1690,28 +1732,30 @@ static void writeAssetsImpl (const File& out)
         if (pn == 3)
         {
             // the meter's face (no needle, no note), the in-tune lamp off and on, and a string key for every note
-            const Rectangle<float> win (258.0f, 88.0f, 320.0f, 186.0f);
+            const auto T = tunerGeo();
+            const Rectangle<float> win = T.win;
             const auto area = win.expanded (12.0f);
             savePNG (sprite (area, scale, [&] (Graphics& g) { paintTunerMeter (g, win, 0.0f, "", "", "", true); }), out.getChildFile ("tuner-face.png"));
-            const Point<float> lc (148.0f, 118.0f);
-            const auto la = Rectangle<float> (116.0f, 116.0f).withCentre (lc);
+            const Point<float> lc = T.lamp;
+            const float ls = IP ? 130.0f : 116.0f;
+            const auto la = Rectangle<float> (ls, ls).withCentre (lc);
             for (int on = 0; on < 2; ++on)
-                savePNG (sprite (la, scale, [&] (Graphics& g) { g.addTransform (AffineTransform::scale (2.4f, 2.4f, lc.x, lc.y)); paintLamp (g, lc, "amber", on ? 1.0f : 0.0f); }), out.getChildFile (String ("lamp-") + (on ? "on" : "off") + ".png"));
+                savePNG (sprite (la, scale, [&] (Graphics& g) { g.addTransform (AffineTransform::scale (T.lampScale, T.lampScale, lc.x, lc.y)); paintLamp (g, lc, "amber", on ? 1.0f : 0.0f); }), out.getChildFile (String ("lamp-") + (on ? "on" : "off") + ".png"));
             const auto face = win.reduced (5.0f);
             json << ",\"tuner\":{\"area\":" << rectJ (area) << ",\"face\":" << rectJ (face) << ",\"lamp\":" << rectJ (la)
                  << ",\"pivot\":[" << num (face.getCentreX()) << "," << num (face.getBottom() + face.getHeight() * 0.55f) << "],\"R\":" << num (face.getHeight() * 1.18f)
                  << ",\"span\":0.62}";
             const char* notes[] = { "E1", "A1", "D2", "G2", "E2", "A2", "D3", "G3", "B3", "E4", "G4", "C4", "A4", "D4", "E5" };
-            KeyDef sk = mk ("s", { 0.0f, 0.0f, 62.0f, 44.0f }, "", "", false, false);
+            KeyDef sk = mk ("s", { 0.0f, 0.0f, T.kw, T.kh }, "", "", false, false);
             const float pad = keyPad (sk);
             for (auto n : notes)
                 for (int lit = 0; lit < 2; ++lit)
                 {
-                    KeyDef k = mk ("s", { 0.0f, 0.0f, 62.0f, 44.0f }, n, "", false, false);
+                    KeyDef k = mk ("s", { 0.0f, 0.0f, T.kw, T.kh }, n, "", false, false);
                     savePNG (sprite (k.r.expanded (pad), scale, [&] (Graphics& g) { paintKey (g, k, lit == 1); }),
                              out.getChildFile (String ("skey-") + n + (lit ? "-down" : "-up") + ".png"));
                 }
-            json << ",\"strings\":{\"y\":304,\"w\":62,\"h\":44,\"gap\":10,\"pad\":" << num (pad) << ",\"plateW\":836}";
+            json << ",\"strings\":{\"y\":" << num (T.sy) << ",\"w\":" << num (T.kw) << ",\"h\":" << num (T.kh) << ",\"gap\":" << num (T.gap) << ",\"pad\":" << num (pad) << ",\"plateW\":836}";
         }
         json << "}";
     }
@@ -1738,7 +1782,19 @@ int main (int argc, char** argv)
     const juce::String mode = argc > 1 ? juce::String (argv[1]) : "mock";
     const juce::File out (argc > 2 ? juce::String (argv[2]) : juce::File::getCurrentWorkingDirectory().getFullPathName());
     out.createDirectory();
-    if (mode == "assets") { Tape::writeAssets (out); std::cout << "written" << std::endl; return 0; }
+    if (mode == "assets") { Tape::writeAssets (out); Tape::IP = true; Tape::writeAssets (out.getChildFile ("ipad")); std::cout << "written" << std::endl; return 0; }
+    if (mode == "ipad")   // the iPad's pages, as mock-ups
+    {
+        Tape::IP = true;
+        const float sc = 3.0f;
+        auto a = Tape::page1(); Deck::savePNG (Tape::renderPage (a, sc), out.getChildFile ("iPad-1-tape.png"));
+        auto b = Tape::page2(); Deck::savePNG (Tape::renderPage (b, sc), out.getChildFile ("iPad-2-eqfx.png"));
+        auto c = Tape::page3(); Deck::savePNG (Tape::renderPage (c, sc), out.getChildFile ("iPad-3-tuner.png"));
+        auto d = Tape::page4 (-1); Deck::savePNG (Tape::renderPage (d, sc), out.getChildFile ("iPad-4-cassettes.png"));
+        auto d2 = Tape::page4 (12); Deck::savePNG (Tape::renderPage (d2, sc), out.getChildFile ("iPad-4b-cassette-out.png"));
+        auto e = Tape::page5(); Deck::savePNG (Tape::renderPage (e, sc), out.getChildFile ("iPad-5-sampler.png"));
+        return 0;
+    }
     const float scale = 3.0f;
     auto p1 = Tape::page1(); auto p2 = Tape::page2();
     Deck::savePNG (Deck::phoneFrame (Tape::renderPage (p1, scale), scale), out.getChildFile ("Tape244-page1.png"));

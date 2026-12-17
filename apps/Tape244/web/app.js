@@ -1,6 +1,13 @@
 // Tape-244: the panel (two pages drawn from the suite's own renders), the songs, and the bridge to the tape machine.
 
-const W = 852, H = 393;               // the design, in points (an iPhone 15 on its side)
+// the design, in points: an iPhone 15 on its side; on an iPad (a squarer screen) the same pages on a taller plate,
+// drawn from their own set of pictures (assets/ipad). ?ipad=1 or ?ipad=0 to choose by hand
+const IPAD = (() => {
+  const q = new URLSearchParams(location.search).get('ipad'); if (q !== null) return q === '1';
+  return Math.max(innerWidth, innerHeight) / Math.min(innerWidth, innerHeight) < 1.75;
+})();
+const W = 852, H = IPAD ? 592 : 393;
+const ASSETS = IPAD ? 'assets/ipad/' : 'assets/';
 const PLATE = 8;                      // the plate's offset in the screen
 const canvas = document.getElementById('panel');
 const ctx = canvas.getContext('2d');
@@ -257,7 +264,7 @@ const loadOnce = (url, ms) => new Promise((res) => {
   const i = new Image(); const t = setTimeout(() => res(null), ms);
   i.onload = () => { clearTimeout(t); res(i); }; i.onerror = () => { clearTimeout(t); res(null); }; i.src = url;
 });
-const load = async (src) => (await loadOnce('assets/' + src + '?v=' + BUILD, 4000)) || (await loadOnce('assets/' + src + '?v=' + BUILD + '&r=' + Date.now(), 5000)) || blank;
+const load = async (src) => (await loadOnce(ASSETS + src + '?v=' + BUILD, 4000)) || (await loadOnce(ASSETS + src + '?v=' + BUILD + '&r=' + Date.now(), 5000)) || blank;
 async function fetchJSON(url) {
   for (let k = 0; k < 3; ++k) {
     try {
@@ -270,7 +277,7 @@ async function fetchJSON(url) {
 }
 const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev';
 async function loadAssets() {
-  const lay = await fetchJSON('assets/layout.json?v=' + BUILD);
+  const lay = await fetchJSON(ASSETS + 'layout.json?v=' + BUILD);
   const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'bg-p5.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png', 'sample-face.png', 'piano-up.webp', 'piano-down.webp'];
   lay.pages.p1.cassette.looks.forEach((l, t) => {
     want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`);
@@ -374,7 +381,11 @@ let flash = null, held = null;
 function releaseHeld() { if (held) { send({ type: 'windstop', play: held.play }); held = null; } pointerKey = null; }
 
 // ------------------------------------------------------------------ drawing
+let wasIpad = IPAD;
 function resize() {
+  // (the screen changed shape, from a phone's to an iPad's or back, as in Split View: start again, with the other set)
+  const nowIpad = new URLSearchParams(location.search).get('ipad') !== null ? IPAD : Math.max(innerWidth, innerHeight) / Math.min(innerWidth, innerHeight) < 1.75;
+  if (nowIpad !== wasIpad && started && !(tape && tape.recording)) { wasIpad = nowIpad; location.reload(); return; }
   dpr = Math.min(window.devicePixelRatio || 1, 3);
   canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
   scale = Math.min(innerWidth / W, innerHeight / H);
@@ -553,7 +564,7 @@ function drawFrame(now) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = 'rgba(10,12,10,0.92)'; ctx.fillRect(0, 0, innerWidth, innerHeight);
     ctx.fillStyle = '#e9e1c3'; ctx.font = 'bold 17px "Old Standard", Georgia, serif'; ctx.textAlign = 'center';
-    ctx.fillText('TURN THE PHONE ON ITS SIDE', innerWidth / 2, innerHeight / 2); ctx.textAlign = 'start';
+    ctx.fillText(IPAD ? 'TURN THE IPAD ON ITS SIDE' : 'TURN THE PHONE ON ITS SIDE', innerWidth / 2, innerHeight / 2); ctx.textAlign = 'start';
   }
 }
 
@@ -835,7 +846,7 @@ function drawRack(Pg) {
     ctx.drawImage(img[`spine-${t}.webp`], c.area[0], c.area[1], c.area[2], c.area[3]);
   });
   if (lifted < 0) return;
-  ctx.fillStyle = 'rgba(12,16,13,0.72)'; ctx.fillRect(0, 70, 836, 307);
+  ctx.fillStyle = 'rgba(12,16,13,0.72)'; ctx.fillRect(0, 70, 836, H - 2 * PLATE - 70);
   const b = R.big; ctx.drawImage(img[`cassette-big-${lifted}.webp`], b[0], b[1], b[2], b[3]);
   if (isLoop(lifted)) {   // (its shell: the cassette's own proportions within the picture's margin)
     const wx = b[0] + 12, wy = b[1] + 12, ww = b[2] - 24, wh = b[3] - 24, k = wh / 112;
@@ -843,12 +854,13 @@ function drawRack(Pg) {
   }
   const look = layout.pages.p1.cassette.looks[lifted];
   ctx.fillStyle = '#e9e1c3'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  ctx.font = 'bold 22px "Old Standard", Georgia, serif'; ctx.fillText(look.name, 40, 134, 250);
+  const [tx, ty] = R.text || [40, 120], nk = R.keys.find((k) => k.id === 'noises');
+  ctx.font = 'bold 22px "Old Standard", Georgia, serif'; ctx.fillText(look.name, tx, ty + 14, 250);
   ctx.font = '11px "Old Standard", Georgia, serif';
-  (ABOUT[lifted] || []).forEach((line, i) => ctx.fillText(line, 40, 163 + i * 16, 250));
+  (ABOUT[lifted] || []).forEach((line, i) => ctx.fillText(line, tx, ty + 43 + i * 16, 250));
   if (isLoop(lifted)) {
     ctx.fillStyle = 'rgba(233,225,195,0.7)'; ctx.font = '9px "Old Standard", Georgia, serif';
-    ctx.fillText('THE SPLICE TICKING, THE MOTOR', 40, 268, 250);
+    ctx.fillText('THE SPLICE TICKING, THE MOTOR', tx, nk ? nk.r[1] + nk.r[3] + 12 : 268, 250);
   }
   for (const k of R.keys) {
     if (k.id === 'noises' && !isLoop(lifted)) continue;
@@ -1232,7 +1244,7 @@ async function keepAwake() {
 document.addEventListener('pointerdown', () => keepAwake(), { capture: true, passive: true });
 
 // (for the tests)
-window.__t244 = { get engineId() { return engineGen; }, soundMoved: () => soundMoved(), get started() { return started; }, rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
+window.__t244 = { ipad: IPAD, get engineId() { return engineGen; }, soundMoved: () => soundMoved(), get started() { return started; }, rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {
