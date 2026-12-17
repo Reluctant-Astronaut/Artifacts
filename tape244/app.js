@@ -84,6 +84,13 @@ function latencyGuess() {
 function wakeAudio() {
   // a machine that has stopped answering (iOS can leave the sound dead after an interruption): built again, here in the touch
   if (ac && node && ac.state === 'running' && lastStateAt && performance.now() - lastStateAt > 1500) rebuildAudio();
+  // the sound went elsewhere (Bluetooth on or off, headphones in or out): iOS can leave a running machine playing
+  // to where the sound no longer goes. Built again here, in the touch, so it plays where the sound is now; the tape
+  // stays where it was, and keeps playing if it was (not while recording: that waits for STOP)
+  else if (routeMoved && ac && node && !tape.recording) {
+    routeMoved = false; resumeAt = { pos: tape.pos, playing: tape.playing };
+    rebuildAudio();
+  }
   if (!ac) {
     ac = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
   }
@@ -95,7 +102,14 @@ function wakeAudio() {
   checkMic();
   return startAudio();
 }
-let wakeTimer = 0, lastStateAt = 0;
+let engineGen = 0, wakeTimer = 0, lastStateAt = 0, routeMoved = false, resumeAt = null;
+function soundMoved() {
+  routeMoved = true;
+  if (mic) dropMic();
+  if (armed < 0) sessionTo('playback');   // (nothing being recorded: the speaker, not the earpiece)
+  if (ac) ac.resume().catch(() => {});
+  if (started && !tape.recording) flash = { text: 'TAP ANYWHERE FOR SOUND', until: performance.now() + 3000 };
+}
 function rebuildAudio() {
   try { if (mic) mic.getTracks().forEach((t) => t.stop()); } catch (e) {}
   try { ac.close(); } catch (e) {}
@@ -121,12 +135,14 @@ async function startAudio() {
   if (!ac) return wakeAudio();
   starting = (async () => {
     await ac.audioWorklet.addModule('tape-worklet.js?v=' + BUILD);
+    ++engineGen;
     node = new AudioWorkletNode(ac, 'tape-machine', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
     node.connect(ac.destination);
     node.port.onmessage = (e) => onEngine(e.data);
     await loadIntoEngine(song);
     node.port.postMessage({ type: 'latency', seconds: latencyGuess() });
-    restoreSampler(node.port);   // (a machine built again, after iOS took the sound away a moment, keeps the sampled sound)
+    restoreSampler(node.port);
+    if (resumeAt) { node.port.postMessage({ type: 'locate', pos: resumeAt.pos }); if (resumeAt.playing) node.port.postMessage({ type: 'play' }); resumeAt = null; }   // (a machine built again, after iOS took the sound away a moment, keeps the sampled sound)
     engineReady = true;
     for (const m of waiting.splice(0)) node.port.postMessage(m);
   })();
@@ -1203,7 +1219,7 @@ async function keepAwake() {
 document.addEventListener('pointerdown', () => keepAwake(), { capture: true, passive: true });
 
 // (for the tests)
-window.__t244 = { get started() { return started; }, rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
+window.__t244 = { get engineId() { return engineGen; }, soundMoved: () => soundMoved(), get started() { return started; }, rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {
@@ -1226,6 +1242,10 @@ window.__t244 = { get started() { return started; }, rebuild: () => rebuildAudio
     if (document.visibilityState === 'hidden') { send({ type: 'stop' }); stopTone(); saveMeta(); }
     else if (ac) { ac.resume().catch(() => {}); checkMic(); }
   });
-  if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', () => { if (mic) dropMic(); });
+  if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', soundMoved);
+  if (navigator.audioSession) {   // (iOS 17+: the sound taken away and given back, a route change among them)
+    let was = navigator.audioSession.state;
+    navigator.audioSession.addEventListener('statechange', () => { const now = navigator.audioSession.state; if (was === 'interrupted' && now !== 'interrupted') soundMoved(); was = now; });
+  }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
