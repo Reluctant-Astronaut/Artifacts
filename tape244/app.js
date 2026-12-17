@@ -23,17 +23,32 @@ let db;
 // (the songs' store is closed whenever the page is left, and opened again when it is back: iPhone can keep a left
 // page alive with its store still open, and a fresh one then waits on it for ever. Should opening hang all the
 // same, the page loads once more, which frees it.)
+// iOS sometimes leaves the first opening of the phone's storage hanging, just after the app is opened. So it
+// asks again, every second and a half (the first to answer wins; the others are closed), and only if none has
+// answered after eight seconds does the page start again (at most twice in two minutes)
 function openDB() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('tape244', 1);
-    const guard = setTimeout(() => {
-      if (!sessionStorage.getItem('tape244.dbRetry')) { sessionStorage.setItem('tape244.dbRetry', '1'); location.reload(); }
-    }, 4000);
-    r.onupgradeneeded = () => { r.result.createObjectStore('songs', { keyPath: 'id' }); r.result.createObjectStore('audio'); };
-    r.onsuccess = () => { clearTimeout(guard); sessionStorage.removeItem('tape244.dbRetry'); res(r.result); };
-    r.onerror = () => { clearTimeout(guard); rej(r.error); };
-    r.onblocked = () => {};
+    let done = false, tries = 0, timer = 0;
+    const attempt = () => {
+      ++tries;
+      let r; try { r = indexedDB.open('tape244', 1); } catch (e) { return; }
+      r.onupgradeneeded = () => { const d = r.result; if (!d.objectStoreNames.contains('songs')) d.createObjectStore('songs', { keyPath: 'id' }); if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio'); };
+      r.onsuccess = () => { if (done) { try { r.result.close(); } catch (e) {} return; } done = true; clearInterval(timer); res(r.result); };
+      r.onerror = () => { if (!done && tries >= 5) { done = true; clearInterval(timer); rej(r.error); } };
+      r.onblocked = () => {};
+    };
+    attempt();
+    timer = setInterval(() => {
+      if (done) return clearInterval(timer);
+      if (tries < 5) attempt(); else { clearInterval(timer); startAgain('storage'); }
+    }, 1500);
   });
+}
+function startAgain(why) {
+  const now = Date.now(), recent = JSON.parse(localStorage.getItem('tape244.restarts') || '[]').filter((t) => now - t < 120000);
+  if (recent.length >= 2) { flash = { text: 'TAP TO WAKE THE TAPE', until: performance.now() + 4000 }; return; }
+  localStorage.setItem('tape244.restarts', JSON.stringify([...recent, now]));
+  console.warn('Tape-244 starting again:', why); location.reload();
 }
 async function tx(store, mode, fn) {
   if (!db) db = await openDB();
@@ -219,10 +234,27 @@ function setParam(track, name, value) {
 }
 
 // ------------------------------------------------------------------ assets
-const load = (src) => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = 'assets/' + src + '?v=' + BUILD; });
+// a picture: if it doesn't come within four seconds (or fails), asked for once more, past the phone's cache; if it
+// still doesn't come, an empty one stands in, so the machine starts all the same
+const blank = (() => { const c = document.createElement('canvas'); c.width = c.height = 1; return c; })();
+const loadOnce = (url, ms) => new Promise((res) => {
+  const i = new Image(); const t = setTimeout(() => res(null), ms);
+  i.onload = () => { clearTimeout(t); res(i); }; i.onerror = () => { clearTimeout(t); res(null); }; i.src = url;
+});
+const load = async (src) => (await loadOnce('assets/' + src + '?v=' + BUILD, 4000)) || (await loadOnce('assets/' + src + '?v=' + BUILD + '&r=' + Date.now(), 5000)) || blank;
+async function fetchJSON(url) {
+  for (let k = 0; k < 3; ++k) {
+    try {
+      const c = new AbortController(), t = setTimeout(() => c.abort(), 5000);
+      const r = await fetch(url + (k ? '&r=' + Date.now() : ''), { signal: c.signal }); clearTimeout(t);
+      if (r.ok) return await r.json();
+    } catch (e) {}
+  }
+  throw new Error('layout');
+}
 const BUILD = (document.querySelector('meta[name=build]') || {}).content || 'dev';
 async function loadAssets() {
-  const lay = await (await fetch('assets/layout.json?v=' + BUILD)).json();
+  const lay = await fetchJSON('assets/layout.json?v=' + BUILD);
   const want = ['bg-p1.jpg', 'bg-p2.jpg', 'bg-p3.jpg', 'bg-p5.jpg', 'fadercap.png', 'tuner-face.png', 'lamp-on.png', 'lamp-off.png', 'sample-face.png', 'piano-up.webp', 'piano-down.webp'];
   lay.pages.p1.cassette.looks.forEach((l, t) => {
     want.push(`cassette-${t}-A.webp`, `cassette-${t}-B.webp`, `hub-${t}.png`);
@@ -454,6 +486,11 @@ function drawLoopThreading(look, S, hubScale, travel) {
 }
 
 function draw(now) {
+  requestAnimationFrame(draw);   // (first: whatever happens in one picture, the next one comes)
+  try { drawFrame(now); } catch (e) { if (!drawErr) { drawErr = true; console.error(e); } }
+}
+let drawErr = false, started = false;
+function drawFrame(now) {
   // the reels turn with the tape
   let dp = tape.pos - lastPos; lastPos = tape.pos;
   if (tape.loop && Math.abs(dp) > tape.loop / 2) dp -= Math.sign(dp) * tape.loop;   // (a loop coming round: no jump)
@@ -462,7 +499,7 @@ function draw(now) {
   if (flipAnim > 0) { flipAnim += 0.06; if (flipAnim >= 1) flipAnim = 0; }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#0c0f0d'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  if (!layout) { requestAnimationFrame(draw); return; }
+  if (!layout) return;
   ctx.setTransform(dpr * scale, 0, 0, dpr * scale, ox * dpr, oy * dpr);
   const p = 'p' + page, Pg = P();
   ctx.drawImage(img[`bg-${p}.jpg`], 0, 0, W, H);
@@ -499,7 +536,6 @@ function draw(now) {
     ctx.fillStyle = '#e9e1c3'; ctx.font = 'bold 17px "Old Standard", Georgia, serif'; ctx.textAlign = 'center';
     ctx.fillText('TURN THE PHONE ON ITS SIDE', innerWidth / 2, innerHeight / 2); ctx.textAlign = 'start';
   }
-  requestAnimationFrame(draw);
 }
 
 // ------------------------------------------------------------------ touch
@@ -520,7 +556,7 @@ let cassetteTap = 0, cassetteTimer = 0;
 const inRect = (pt, r, m = 0) => pt.x >= r[0] - m && pt.x <= r[0] + r[2] + m && pt.y >= r[1] - m && pt.y <= r[1] + r[3] + m;
 canvas.addEventListener('pointerdown', async (e) => {
   e.preventDefault();
-  if (!layout) return;
+  if (!layout || !started) return;
   const pt = toPlate(e), Pg = P();
   wakeAudio();
   for (const k of Pg.keys) if (inRect(pt, k.r, 4)) {
@@ -1167,20 +1203,24 @@ async function keepAwake() {
 document.addEventListener('pointerdown', () => keepAwake(), { capture: true, passive: true });
 
 // (for the tests)
-window.__t244 = { rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
+window.__t244 = { get started() { return started; }, rebuild: () => rebuildAudio(), get held() { return [...pressed.values()]; }, get smp() { return smp; }, get sampleLen() { return smpBuf ? smpBuf.length : 0; }, get awake() { return !!(wakeSentinel && !wakeSentinel.released) || !!(wakeVideo && !wakeVideo.paused); }, get lifted() { return lifted; }, get rackReady() { return rackReady; }, get reading() { return reading; }, get page() { return page; }, get toneOn() { return tone ? tone.i : -1; }, get audio() { return ac ? ac.state : 'none'; }, get song() { return song; }, get tape() { return tape; }, get armed() { return armed; }, dump: (t) => requestDump([t]).then((d) => Array.from(d.tracks[0].slice(0, d.tracks[0].length))) };
 
 // ------------------------------------------------------------------ start
 (async () => {
   resize(); addEventListener('resize', resize);
   requestAnimationFrame(draw);
+  // the storage and the pictures at the same time; and if the machine isn't up after twenty seconds, start again
+  const watchdog = setTimeout(() => { if (!layout || !started) startAgain(layout ? 'songs' : 'pictures'); }, 20000);
+  const assets = loadAssets().catch(() => startAgain('layout'));
   db = await openDB();
-  await loadAssets();
+  await assets;
   const id = localStorage.getItem('tape244.song');
   const songs = await allSongs();
   const s = songs.find((x) => x.id === id) || songs.sort((a, b) => b.modified - a.modified)[0];
   if (s) song = Object.assign(newSong(), s); else await saveMeta();
   song.params = song.params.map((p) => Object.assign(defaultTrack(), p));
   localStorage.setItem('tape244.song', song.id);
+  started = true; clearTimeout(watchdog);
   keepAwake(); document.addEventListener('visibilitychange', () => {
     keepAwake();
     if (document.visibilityState === 'hidden') { send({ type: 'stop' }); stopTone(); saveMeta(); }
