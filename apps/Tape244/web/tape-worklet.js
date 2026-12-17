@@ -258,11 +258,11 @@ class LoopTape {
   noises(speed) {
     const sr = this.sr, mood = this.moodV, f = this.f, c = this.c, run = Math.min(1, speed), lvl = 0.75 + 0.25 * f;
     if (!this.nz) this.nz = { s1: 0, s2: 0, sw: new Wander(0.6, sr), mw: new Wander(0.25, sr), dw: new Wander(0.15, sr), b1: 0, b2: 0, rot: 0,
-      d: [], hum: 0 };
+      d: [], hum: 0, tl: 0, tr: 0, o: new Float32Array(6) };
     const N = this.nz;
     let y = 0, ev = 0;
     // the surface: band-limited noise, about 250 Hz to 4 kHz, breathing; more over thin oxide and creases
-    const w = Math.random() * 2 - 1; N.s1 += 0.42 * (w - N.s1); N.s2 += 0.032 * (N.s1 - N.s2);
+    const w = Math.random() * 2 - 1; N.s1 += 0.3 * (w - N.s1); N.s2 += 0.032 * (N.s1 - N.s2);
     const cr = this.crease[Math.floor(this.lastPos / this.perMs) % this.crease.length] || 0;
     y += (N.s1 - N.s2) * 0.0075 * lvl * run * (0.55 + 0.6 * mood) * (0.75 + 0.35 * N.sw.get()) * (1 + 1.8 * (1 - c) + 0.8 * cr);
     // the rumble of the transport
@@ -285,7 +285,7 @@ class LoopTape {
       const r = Math.random(), big = Math.pow(r, 6);
       const amp = (cr > 0.3 && Math.random() < 0.7 ? 0.0012 * cr : 0.0016 * (1 + 10 * big)) * lvl;
       const pan = Math.random();
-      N.d.push({ v: (Math.random() < 0.5 ? -1 : 1) * amp, k: 0.15 + 0.8 * Math.random(), dec: 0.55 + 0.4 * Math.random(), lp: 0,
+      N.d.push({ v: (Math.random() < 0.5 ? -1 : 1) * amp, k: 0.06 + 0.3 * Math.random(), dec: 0.55 + 0.4 * Math.random(), lp: 0,
         n: 2 + Math.floor(Math.random() * Math.random() * 90), gl: Math.sqrt(1 - pan), gr: Math.sqrt(pan) });
     }
     let dl = 0, dr = 0;
@@ -294,14 +294,20 @@ class LoopTape {
       dl += d.lp * d.gl; dr += d.lp * d.gr;
       if (--d.n <= 0 || Math.abs(d.v) < 1e-6) N.d.splice(k, 1);
     }
+    // (and the dust's top rolled off once more, gently, around 3 kHz: a soft crackle, not a sharp one)
+    N.tl += 0.33 * (dl - N.tl); N.tr += 0.33 * (dr - N.tr); dl = N.tl * 1.3; dr = N.tr * 1.3;
     ev += (dl + dr) * 0.5;
     // the splice going past
     let t = 0;
-    if (this.tick > 1e-6) { const v = this.tick * (Math.random() * 2 - 1); this.tickLp += 0.35 * (v - this.tickLp); t = this.tickLp; this.tick *= 0.992; }
+    if (this.tick > 1e-6) { const v = this.tick * (Math.random() * 2 - 1); this.tickLp += 0.18 * (v - this.tickLp); t = this.tickLp; this.tick *= 0.992; }
     ev += t;
     this.printed = ev;
-    const B = 1.8;   // (how present the bed is, all of it: about 50 dB under a full level, rising and falling)
-    return [B * (y + dl * 1.2) + t, B * (y + dr * 1.2) + t];
+    const B = 2.1;   // (how present the bed is, all of it: about 50 dB under a full level, rising and falling)
+    // all of it through a gentle, steeper roll-off above about 4 kHz (three soft poles): no fizz, nothing to dip
+    const o = N.o, k = 0.42;
+    o[0] += k * (B * (y + dl * 1.2) + t - o[0]); o[1] += k * (o[0] - o[1]); o[2] += k * (o[1] - o[2]);
+    o[3] += k * (B * (y + dr * 1.2) + t - o[3]); o[4] += k * (o[3] - o[4]); o[5] += k * (o[4] - o[5]);
+    return [o[2] * 1.15, o[5] * 1.15];
   }
 }
 
