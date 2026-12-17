@@ -609,6 +609,10 @@ class TapeMachine extends AudioWorkletProcessor {
       case 'flip': this.flip(); break;
       case 'cassette': this.setCassette(m.index); break;
       case 'noises': this.noises = !!m.on; break;
+      case 'locate': {   // (the tape put back where it was, after the machine was built again)
+        let q = Math.max(0, Math.round(m.pos * this.sr)); if (this.loopLen) q %= this.loopLen;
+        this.pos = q; this.lastWp = q; break;
+      }
       // the sampler
       case 'sampler': this.sampler.set(m); if (m.on === false) this.sampler.allOff(); break;
       case 'note-on': this.sampler.noteOn(m.note); break;
