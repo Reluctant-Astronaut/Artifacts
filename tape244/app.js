@@ -995,7 +995,7 @@ function drawSampler(Pg) {
     ctx.fillStyle = 'rgba(220,203,156,0.7)'; ctx.fillRect(W[0], W[1], xs - W[0], W[3]); ctx.fillRect(xe, W[1], W[0] + W[2] - xe, W[3]);
     ctx.fillStyle = '#d2601e';
     for (const x of [xs, xe]) { ctx.fillRect(x - 0.6, W[1] - 4, 1.2, W[3] + 8); ctx.beginPath(); ctx.moveTo(x - 4, W[1] - 6); ctx.lineTo(x + 4, W[1] - 6); ctx.lineTo(x, W[1] - 1); ctx.fill(); }
-    // the playheads: one for each note sounding, moving the way it plays (a small arrow on top shows which way),
+    // the playheads: one for each note sounding, moving the way it plays,
     // fading as the note fades. Between the engine's reports (30 a second) each moves on by its own speed, kept
     // within the markers
     if (tape.smpV && tape.smpV.length) {
@@ -1003,8 +1003,6 @@ function drawSampler(Pg) {
       for (const [p0, v, env] of tape.smpV) {
         const p = Math.max(smp.start, Math.min(smp.end, p0 + v * dt)), x = W[0] + p * W[2], a = Math.min(1, env * 1.4);
         ctx.fillStyle = `rgba(42,33,22,${0.9 * a})`; ctx.fillRect(x - 0.7, W[1] - 2, 1.4, W[3] + 4);
-        const d = v < 0 ? -1 : 1, y = W[1] + W[3] + 5;
-        ctx.beginPath(); ctx.moveTo(x + d * 4, y); ctx.lineTo(x - d * 2, y - 3.2); ctx.lineTo(x - d * 2, y + 3.2); ctx.fill();
       }
     }
   }
