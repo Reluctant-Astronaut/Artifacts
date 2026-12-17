@@ -111,6 +111,16 @@ check('slowest speed: about 4%', Math.abs((m.pos - p0) / sr - 0.04) < 0.01, ((m.
 send({ type: 'stop' }); send({ type: 'param', track: -1, name: 'pitch', value: 0.5 }); send({ type: 'cassette', index: 0 }); run(0.3);
 check('back on an ordinary cassette: no loop', m.loopLen === 0);
 
+// a loop's faults: many and small, never a big gesture. Its speed moves (wow, flutter, small catches), but gently;
+// with TAPE NOISES off it only floats
+for (const [cas, noisy] of [[11, true], [11, false], [13, true]]) {
+  send({ type: 'stop' }); run(0.1); send({ type: 'cassette', index: cas }); send({ type: 'noises', on: noisy }); send({ type: 'play' }); run(0.5);
+  let dev = 0, deepest = 0, n = 0; const base = speedOf(0.5);
+  for (let k = 0; k < 40 * sr / 128; ++k) { run(128 / sr); const d = 1 - m.speed / base; dev += d * d; ++n; deepest = Math.max(deepest, d); }
+  const rmsDev = Math.sqrt(dev / n);
+  check(`LOOP ${({ 11: 4, 12: 10, 13: 30 })[cas]}${noisy ? '' : ', noises off'}: the speed moves, gently`, rmsDev > 0.0004 && rmsDev < 0.008 && deepest < (noisy ? 0.06 : 0.012), `rms ${(rmsDev * 100).toFixed(2)}%, deepest ${(deepest * 100).toFixed(1)}%`);
+}
+send({ type: 'stop' }); run(0.1); send({ type: 'noises', on: true }); send({ type: 'cassette', index: 0 }); m.pos = 0; m.lastWp = 0; run(0.1);
 // the sampler: a sound taken from the input; a key plays it at its pitch; played onto a track, on time
 send({ type: 'stop' }); run(0.2);
 for (let k = 0; k < 4; ++k) m.tracks[k].load(null);

@@ -109,7 +109,7 @@ const CASSETTES = [
   { lp: 14500, q: 0.7, bump: [65, 1.4], pres: [3000, 0.8], hp: 0, sat: 0.7, wow: 0.8, fl: 0.8, drop: 0 },    // NEBULA HX: punchy, clear
   { lp: 8000, q: 0.6, bump: [100, 1.8], pres: [1200, 0.6], hp: 0, sat: 1.05, wow: 1.2, fl: 1.2, drop: 0 },   // FERRO 60: dark, vintage
   // the endless loops: tape that has been round and round, a little worn; loop: its length in seconds
-  // frag: how fragile the loop is: short ones are, going round so often (they drag, stall, jump and crinkle)
+  // frag: how fragile the loop is: short ones are, going round so often (more small faults, more often; see LoopTape)
   { lp: 10500, q: 0.6, bump: [90, 1.2], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 4, frag: 1.9 },     // LOOP 4
   { lp: 10000, q: 0.6, bump: [85, 1.3], pres: [0, 0], hp: 30, sat: 0.9, wow: 1.3, fl: 1.3, drop: 0, loop: 10, frag: 1.15 },    // LOOP 10
   { lp: 9500, q: 0.6, bump: [80, 1.4], pres: [0, 0], hp: 30, sat: 0.92, wow: 1.4, fl: 1.4, drop: 0, loop: 30, frag: 0.15 },   // LOOP 30
@@ -120,6 +120,157 @@ const LOOP_KEEP = 0.93, LOOP_WEAR = 1 - Math.exp(-2 * Math.PI * 9000 / 48000);
 const speedOf = (v) => v >= 0.5 ? 1 + 0.24 * (v - 0.5) : 1 - 0.96 * Math.pow((0.5 - v) / 0.5, 1.6);
 globalThis.speedOf = speedOf;
 const cassetteOf = (i) => CASSETTES[Math.max(0, Math.min(CASSETTES.length - 1, i | 0))];
+
+// ---- a tape loop, as a thing: not effects laid on, but a strip of tape with its own small faults, going round.
+// Each loop gets its own tape when it goes in: along it, the oxide touches the head well or a little less well
+// (shed spots, creases, the splice), which mostly takes a little of the highs and barely any level, and creases
+// that nudge the speed as they cross the capstan. The same spots come round each pass, never quite the same (the
+// contact differs a little each time), and a fragile loop picks up new ones as it wears. Over that: wow and flutter
+// as smooth, never-repeating random movement; scrape flutter and modulation noise (a fine grain that follows the
+// music); a "mood" that drifts over half a minute or so, so a loop is calmer for a while, then rougher; small
+// hesitations, nearly all under 1% and each its own shape; and the machine's own quiet sounds (TAPE NOISES).
+
+// smooth random movement between -1 and 1, changing about f times a second, never quite regularly
+class Wander {
+  constructor(f, sr) { this.sr = sr; this.f = f; this.a = 0; this.b = Math.random() * 2 - 1; this.t = 1; this.step = 1; this.v = 0; }
+  get() {
+    this.t += this.step;
+    if (this.t >= 1) { this.a = this.b; this.b = Math.random() * 2 - 1; this.t = 0; this.step = this.f * (0.55 + 0.9 * Math.random()) / this.sr; }
+    return (this.v = this.a + (this.b - this.a) * (0.5 - 0.5 * Math.cos(Math.PI * this.t)));
+  }
+}
+const TONE_K = (f, sr) => 1 - Math.exp(-2 * Math.PI * f / sr);
+
+class LoopTape {
+  constructor(sr, len, frag) {
+    this.sr = sr; this.len = len; this.f = frag;
+    this.rough = 0.35 + 0.65 * frag;              // LOOP 30 0.45, LOOP 10 1.1, LOOP 4 1.6
+    const n = Math.ceil(len / sr * 1000) + 1; this.perMs = sr / 1000;
+    this.contact = new Float32Array(n).fill(1);   // how well each millisecond of the tape meets the head
+    this.crease = new Float32Array(n);            // and how creased it is there
+    const spots = Math.round(n / 1000 * (2.5 + 5 * frag));
+    for (let k = 0; k < spots; ++k) this.spot();
+    this.mark(0, 4 + 4 * Math.random(), 0.25 + 0.2 * Math.random(), 0.35 + 0.3 * frag);   // the splice
+    this.passJit = 0;
+    this.mood = new Wander(1 / 25, sr);           // calmer for a while, then rougher
+    this.wow1 = new Wander(0.45, sr); this.wow2 = new Wander(1.6, sr);
+    this.fl1 = new Wander(7, sr); this.fl2 = new Wander(13, sr);
+    this.breath = new Wander(3, sr);              // the head contact breathing
+    this.capPh = Math.random() * 6.28; this.capF = new Wander(0.2, sr);   // the capstan's own turn, a little out of round
+    this.cr = 0;                                  // a crease under the head: its jitter
+    this.hes = null;                              // a hesitation now
+    this.hesWait = this.nextWait(0.5);
+    this.g1 = 0; this.g2 = 0;                     // the grain's noise
+    this.sc1 = 0; this.sc2 = 0;                   // scrape flutter
+    this.lp = new Float32Array(8);                // per track: the highs the head loses
+    this.kHi = TONE_K(2600, sr); this.kWear = TONE_K(9000, sr);
+    this.crk = 0; this.crkLp = 0; this.bed1 = 0; this.bed2 = 0; this.tick = 0; this.tickLp = 0;
+    this.motor = 0; this.motorGoal = 0; this.motorT = 0; this.motorPh = 0;
+    this.c = 1; this.moodV = 0.5; this.speedV = 1;
+  }
+  // a fault on the tape: mostly tiny and shallow, now and then a wider or deeper one
+  spot(at) {
+    const n = this.contact.length, r = Math.random();
+    const c = at === undefined ? Math.floor(Math.random() * n) : at;
+    const w = 1.5 + 30 * r * r + (Math.random() < 0.08 ? 40 * Math.random() : 0);
+    const d = Math.min(0.75, (0.04 + 0.4 * Math.pow(Math.random(), 3)) * (0.6 + 0.4 * this.f));
+    const crease = Math.random() < 0.25 + 0.2 * this.f ? 0.2 + 0.8 * Math.random() : 0;
+    this.mark(c, w, d, crease);
+  }
+  mark(c, w, d, crease) {
+    const n = this.contact.length;
+    for (let i = -Math.ceil(w); i <= Math.ceil(w); ++i) {
+      const q = Math.cos(0.5 * Math.PI * Math.min(1, Math.abs(i) / w)), j = ((c + i) % n + n) % n;
+      this.contact[j] = Math.min(this.contact[j], 1 - d * q * q);
+      if (crease) this.crease[j] = Math.max(this.crease[j], crease * q);
+    }
+  }
+  nextWait(mood) {   // how long until the tape hesitates again (a rough loop, a rough mood: sooner)
+    const rate = (0.05 + 0.35 * this.f) * (0.3 + 1.4 * mood);
+    return Math.round(-Math.log(1 - Math.random()) / rate * this.sr);
+  }
+  // round once more: the contact a little different this pass, and a fragile loop wears a new spot or two
+  wrapped() {
+    this.passJit = Math.random() * 2 - 1;
+    if (Math.random() < 0.35 * this.f) this.spot();
+    if (Math.random() < 0.6) this.tick = (0.0006 + 0.0022 * Math.random() * Math.random()) * (0.5 + 0.5 * this.f);   // the splice going past
+  }
+  // one sample of the transport: the speed, as a factor around 1; and how well the head meets the tape here
+  step(pos, noises) {
+    const sr = this.sr, i = Math.floor(pos / this.perMs) % this.contact.length;
+    const mood = this.moodV = 0.5 + 0.5 * this.mood.get(), rough = this.rough;
+    // the contact: the tape's own spots (a little different each pass), and the breathing of the head
+    const c0 = this.contact[i], deep = 1 - c0;
+    let c = 1 - deep * (1 + 0.45 * this.passJit) * (0.75 + 0.5 * mood);
+    c -= 0.012 * rough * (0.5 + mood) * (0.5 + 0.5 * this.breath.get());
+    this.c = c = Math.max(0.15, Math.min(1, c));
+    // wow and flutter: smooth random movement, deeper when the mood is rough
+    const m = 0.55 + 0.9 * mood;
+    let s = (0.0016 * this.wow1.get() + 0.0006 * this.wow2.get()) * m * (0.8 + 0.5 * this.f)
+          + (0.00028 * this.fl1.get() + 0.00014 * this.fl2.get()) * m * rough;
+    this.capPh += 2 * Math.PI * (4.1 + 0.3 * this.capF.get()) / sr; if (this.capPh > 6.2832) this.capPh -= 6.2832;
+    s += 0.00018 * rough * Math.sin(this.capPh);
+    // scrape flutter: very fast, very small: the tape's grain rubbing on the head
+    const w = Math.random() * 2 - 1; this.sc1 += 0.08 * (w - this.sc1); this.sc2 += 0.01 * (this.sc1 - this.sc2);
+    s += (this.sc1 - this.sc2) * 0.0009 * rough;
+    // a crease crossing the capstan: a brief, uneven jitter
+    const cr = this.crease[i];
+    if (cr > 0) { this.cr += 0.02 * ((Math.random() * 2 - 1) - this.cr); s += cr * this.cr * 0.006 * (0.6 + 0.4 * this.f); }
+    // a hesitation: the tape catching for a moment. Nearly all tiny; each its own depth, length and shape
+    if (noises) {
+      if (this.hes) {
+        const h = this.hes, t = h.t++ / h.n;
+        const e = t < h.a ? Math.pow(Math.sin(0.5 * Math.PI * t / h.a), h.p) : Math.pow(Math.cos(0.5 * Math.PI * (t - h.a) / (1 - h.a)), h.q);
+        s -= h.d * e * (1 + h.wob * Math.sin(h.ph += h.wf));
+        if (h.t >= h.n) { this.hes = null; this.hesWait = this.nextWait(mood); }
+      } else if (--this.hesWait <= 0) {
+        const r = Math.random(), big = Math.random() < 0.05 * this.f;
+        this.hes = {
+          t: 0, n: Math.round((big ? 0.15 + 0.5 * Math.random() : 0.03 + 0.25 * Math.random() * Math.random()) * sr),
+          d: big ? (0.008 + 0.02 * Math.random()) * Math.min(1.3, this.f) : (0.0012 + 0.009 * r * r * r) * rough,
+          a: 0.1 + 0.6 * Math.random(), p: 0.6 + 1.6 * Math.random(), q: 0.6 + 1.6 * Math.random(),
+          wob: Math.random() < 0.4 ? 0.3 * Math.random() : 0, ph: 0, wf: 2 * Math.PI * (8 + 20 * Math.random()) / sr,
+        };
+      }
+    }
+    return (this.speedV = 1 + s);
+  }
+  // one track's sound off the tape: the highs follow the contact (a dropout takes the highs first, the level
+  // barely), and a fine grain rides on the music (modulation noise): more where the oxide is thin
+  play(t, x) {
+    const lp = (this.lp[t] += this.kHi * (x - this.lp[t])), c = this.c;
+    const y = lp + (x - lp) * c * c;
+    return y * (0.82 + 0.18 * c) * (1 + this.grain * (1 + 4 * (1 - c)));
+  }
+  // the grain for this sample (the same for all four tracks): band-limited noise, around 300 Hz to 3 kHz
+  grainStep() {
+    const w = Math.random() * 2 - 1; this.g1 += 0.33 * (w - this.g1); this.g2 += 0.04 * (this.g1 - this.g2);
+    this.grain = (this.g1 - this.g2) * 0.02 * this.rough * (0.5 + this.moodV);
+  }
+  // the wear on what is already on the loop, as it is recorded over: dulled a little, more where the oxide is thin
+  wearK() { return this.kWear * (0.45 + 0.55 * this.c); }
+  // the machine's own sounds (TAPE NOISES), all quiet: a bed of rumble, faint dust, the splice, now and then the motor
+  noises(speed) {
+    const sr = this.sr, mood = this.moodV, f = this.f;
+    let y = 0;
+    const w = Math.random() * 2 - 1; this.bed1 += 0.02 * (w - this.bed1); this.bed2 += 0.002 * (this.bed1 - this.bed2);
+    y += (this.bed1 - this.bed2) * 0.0035 * Math.min(1, speed) * (0.6 + 0.8 * mood);
+    // dust and crackle: faint, sparse, more over thin oxide
+    if (Math.random() < ((0.6 + 2.5 * f) * (0.3 + mood) * (1 + 6 * (1 - this.c))) / sr)
+      this.crk = (Math.random() < 0.5 ? -1 : 1) * 0.0007 * (1 + 4 * Math.pow(Math.random(), 4)) * (0.6 + 0.4 * f);
+    if (this.crk !== 0) { this.crkLp += 0.5 * (this.crk - this.crkLp); y += this.crkLp; this.crk *= 0.35; if (Math.abs(this.crk) < 1e-6) this.crk = 0; }
+    else this.crkLp *= 0.5;
+    if (this.tick > 1e-6) { const v = this.tick * (Math.random() * 2 - 1); this.tickLp += 0.35 * (v - this.tickLp); y += this.tickLp; this.tick *= 0.992; }
+    if (this.motorT <= 0 && Math.random() < 0.02 * (0.5 + mood) / sr) { this.motorGoal = 0.0004 + 0.0012 * Math.random(); this.motorT = Math.round((1 + 3 * Math.random()) * sr); }
+    if (this.motorT > 0 && --this.motorT === 0) this.motorGoal = 0;
+    this.motor += (this.motorGoal - this.motor) * (1 / sr);
+    if (this.motor > 1e-6) {
+      this.motorPh += 2 * Math.PI * 41 * Math.max(0.2, speed) / sr; if (this.motorPh > 6.2832) this.motorPh -= 6.2832;
+      y += this.motor * (Math.sin(this.motorPh) + 0.4 * Math.sin(2 * this.motorPh));
+    }
+    return y;
+  }
+}
 
 // ---- the sampler: a sound taken from the input, played on keys. Up to 8 notes at once; each with its own attack
 // and release; LOOP holds a note by going round the trimmed sound (with a short crossfade at its seam)
@@ -351,12 +502,7 @@ class TapeMachine extends AudioWorkletProcessor {
     this.wowPh = 0; this.flPh = 0; this.flNoise = 0;
     this.loopLen = 0; this.passes = 0; this.noises = true; this.wearLp = 0; this.gateEnv = 0; this.gateG = 1;
     this.gateFloor = 1e-4; this.gateRise = Math.pow(10, 2 / 20 / this.sr);
-    // a loop's mechanics, at random: wobbly patches, the splice ticking past, clicks, the motor swelling, a scrape
-    this.wobEnv = 0; this.wobGoal = 0; this.wobT = 0;
-    this.tickEnv = 0; this.clickEnv = 0; this.scrapeT = 0; this.scrapeLen = 1; this.scrapeAmp = 0; this.sLp1 = 0; this.sLp2 = 0;
-    this.motorEnv = 0; this.motorGoal = 0; this.motorT = 0; this.motorPh = 0;
-    // a loop misbehaving: drags (the tape catches), stalls (it all but stops), jumps (it slips over a guide), crinkles
-    this.dragT = 0; this.dragLen = 1; this.dragDepth = 0; this.stall = false; this.crinkles = []; this.crinkleAmt = 0;
+    this.lt = null;   // a loop's tape (see LoopTape)
     this.cassette = 0; this.cas = CASSETTES[0]; this.dropT = 0; this.dropLen = 0; this.dropDepth = 0; this.dropG = 1;
     this.speed = 0; this.lp = [0, 0]; this.windT = 0;
     this.inPeak = 0; this.mPeak = [0, 0];
@@ -388,69 +534,12 @@ class TapeMachine extends AudioWorkletProcessor {
     for (const c of this.ch) c.setTape(this.cas);
     this.loopLen = this.cas.loop ? Math.round(this.cas.loop * this.sr) : 0;
     if (this.loopLen) { this.pos = ((this.pos % this.loopLen) + this.loopLen) % this.loopLen; this.passes = 0; }
-    this.crinkles = []; this.dragT = 0; this.crinkleAmt = 0;   // (a fresh loop: no damage yet)
-  }
-  // the loop's mechanical sounds (and its wobbly patches), one sample: mostly silence, now and then something
-  mechanics() {
-    const sr = this.sr;
-    const f = this.cas.frag || 0;
-    if (Math.random() < (0.06 + 0.14 * f) / sr) { this.wobGoal = Math.min(3.2, (0.4 + 0.6 * Math.random()) * (1 + 1.5 * f)); this.wobT = Math.round((1 + 3 * Math.random()) * sr); }
-    if (this.wobT > 0 && --this.wobT === 0) this.wobGoal = 0;
-    this.wobEnv += (this.wobGoal - this.wobEnv) * (2 / sr);
-    if (!this.noises) return 0;
-    let y = 0;
-    if (Math.random() < 0.12 / sr) this.clickEnv = 0.002 + 0.008 * Math.random() * Math.random();   // a small click
-    if (this.clickEnv > 1e-5) { y += this.clickEnv * (Math.random() * 2 - 1); this.clickEnv *= 0.97; }
-    if (this.tickEnv > 1e-5) { y += this.tickEnv * (Math.random() * 2 - 1); this.tickEnv *= 0.985; }   // the splice
-    if (this.scrapeT <= 0 && Math.random() < 0.03 / sr) { this.scrapeLen = this.scrapeT = Math.round((0.05 + 0.1 * Math.random()) * sr); this.scrapeAmp = 0.002 + 0.004 * Math.random(); }
-    if (this.scrapeT > 0) {   // the tape catching a roller: a short, band-limited rasp
-      const w = Math.random() * 2 - 1; this.sLp1 += 0.3 * (w - this.sLp1); this.sLp2 += 0.1 * (w - this.sLp2);
-      y += (this.sLp1 - this.sLp2) * this.scrapeAmp * Math.sin(Math.PI * this.scrapeT / this.scrapeLen) * 3; --this.scrapeT;
-    }
-    if (this.motorT <= 0 && Math.random() < 0.05 / sr) { this.motorGoal = 0.0015 + 0.004 * Math.random(); this.motorT = Math.round((0.6 + 1.5 * Math.random()) * sr); }
-    if (this.motorT > 0 && --this.motorT === 0) this.motorGoal = 0;
-    this.motorEnv += (this.motorGoal - this.motorEnv) * (1.5 / sr);
-    if (this.motorEnv > 1e-5) {   // the motor swelling, low and soft
-      this.motorPh += 2 * Math.PI * 41 * Math.max(0.2, this.speed) / sr; if (this.motorPh > 6.2832) this.motorPh -= 6.2832;
-      y += this.motorEnv * (Math.sin(this.motorPh) + 0.5 * Math.sin(2 * this.motorPh) + 0.25 * Math.sin(3 * this.motorPh));
-    }
-    return y;
-  }
-  // a loop's misbehaviour, one sample: returns what the speed is held to (1: running freely). Drags and stalls
-  // come and go; a jump moves the tape on at once; crinkles form now and then, and stay where they are on the loop
-  misbehave(f) {
-    const sr = this.sr;
-    if (this.dragT > 0) {
-      const t = 1 - this.dragT / this.dragLen; --this.dragT;
-      // (a drag sags and recovers; a stall falls away fast and lurches back)
-      return 1 - this.dragDepth * (this.stall ? Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.6)), 0.5) : Math.sin(Math.PI * t));
-    }
-    const u = Math.random();
-    if (u < 0.11 * f / sr) { this.stall = false; this.dragLen = this.dragT = Math.round((0.08 + 0.42 * Math.random()) * sr); this.dragDepth = Math.min(0.85, (0.15 + 0.45 * Math.random()) * (0.8 + 0.25 * f)); }
-    else if (u < 0.126 * f / sr) { this.stall = true; this.dragLen = this.dragT = Math.round((0.25 + 0.65 * Math.random()) * sr); this.dragDepth = 0.93; }
-    else if (u < 0.186 * f / sr) {   // a jump: over a guide, a little of the loop is skipped, with a tick
-      const j = Math.round((0.005 + 0.1 * Math.random() * Math.random()) * sr);
-      this.pos += j; this.lastWp += j;
-      this.tickEnv = Math.max(this.tickEnv, 0.008 + 0.02 * Math.random());
-    }
-    if (Math.random() < 0.035 * f / sr && this.crinkles.length < Math.round(1 + 5 * f)) {   // a new crinkle, where the tape is now
-      this.crinkles.push({ at: this.pos, w: (0.015 + 0.045 * Math.random()) * sr, depth: 0.2 + 0.35 * Math.random() });
-    }
-    return 1;
-  }
-  // how much a crinkle is under the head just now (0: none)
-  crinkleAt(pos) {
-    let a = 0; const L = this.loopLen;
-    for (const c of this.crinkles) {
-      let d = Math.abs(pos - c.at); if (d > L / 2) d = L - d;
-      if (d < c.w / 2) { const q = Math.cos(Math.PI * d / c.w); a = Math.max(a, c.depth * q * q); }
-    }
-    return a;
+    this.lt = this.loopLen ? new LoopTape(this.sr, this.loopLen, this.cas.frag || 0) : null;   // (a fresh loop: a tape of its own)
   }
   // round once more: the splice goes past the head; while recording, each pass is its own take (undo takes back one)
   wrapped() {
     ++this.passes;
-    if (this.noises) this.tickEnv = Math.random() < 0.25 ? 0 : 0.004 + 0.02 * Math.random() * Math.random();
+    if (this.lt) this.lt.wrapped();
     if (this.recording) { this.endTake(); this.startTake(); }
   }
 
@@ -587,9 +676,8 @@ class TapeMachine extends AudioWorkletProcessor {
         if (this.wowPh > 6.2832) this.wowPh -= 6.2832; if (this.flPh > 6.2832) this.flPh -= 6.2832;
         this.flNoise += 0.0005 * ((Math.random() - 0.5) - this.flNoise);
         const cs = this.cas;
-        const wob = this.loopLen && this.noises ? this.wobEnv : 0;   // (a loop's wobbly patches come and go)
-        target = rate * (1 + cs.wow * (1 + 3 * wob) * 0.0011 * Math.sin(this.wowPh) + cs.fl * (1 + 2.5 * wob) * (0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise));
-        if (this.loopLen && this.noises && cs.frag) target *= this.misbehave(cs.frag);
+        if (this.lt) target = rate * this.lt.step(this.pos, this.noises);   // a loop: its own tape, going round
+        else target = rate * (1 + cs.wow * 0.0011 * Math.sin(this.wowPh) + cs.fl * (0.00035 * Math.sin(this.flPh) + 0.002 * this.flNoise));
         // a worn tape drops out now and then: the level dips for a moment where the oxide has gone thin
         if (this.dropT > 0) {
           this.dropT -= 1;
@@ -608,12 +696,13 @@ class TapeMachine extends AudioWorkletProcessor {
       let l = 0, r = 0, send = 0;
       const smp = this.sampler.on ? this.sampler.render() : 0, st = this.sampler.track;
       const audible = this.wind === 0 && this.speed > 0.01;
-      this.crinkleAmt = this.loopLen && this.noises && this.crinkles.length && audible ? this.crinkleAt(this.pos) : 0;
-      if (this.crinkleAmt > 0) this.speed *= 1 + this.crinkleAmt * 0.004 * (Math.random() - 0.5);
+      const lt = audible ? this.lt : null;
+      if (lt) lt.grainStep();
       if (audible) {
         for (let t = 0; t < TRACKS; ++t) {
           if (this.only >= 0 && t !== this.only) continue;
-          let x = this.tracks[t].read(this.pos) * this.dropG * (1 - this.crinkleAmt);
+          let x = this.tracks[t].read(this.pos) * this.dropG;
+          if (lt) x = lt.play(t, x);
           if (t === armed && this.recEnv > 0) x *= 1 - this.recEnv;   // the track being recorded is not played back
           if (t === st) x += smp;   // (the sampler is heard through its track's channel)
           const y0 = this.ch[t].process(x), y = y0 + this.ch[t].echo(y0);
@@ -623,8 +712,7 @@ class TapeMachine extends AudioWorkletProcessor {
         const y0 = this.ch[t].process(t === st ? smp : 0), y = y0 + this.ch[t].echo(y0);
         l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
       }
-      let mech = this.loopLen && audible ? this.mechanics() : 0;
-      if (this.crinkleAmt > 0) mech += this.crinkleAmt * 0.006 * (Math.random() * 2 - 1) * (Math.random() < 0.3 ? 1 : 0.2);   // (the crinkle's crackle)
+      const mech = lt && this.noises ? lt.noises(this.speed) : 0;
       l += mech; r += mech;
       // the plate on the master
       const [pl, pr] = this.plate.process(send);
@@ -664,7 +752,7 @@ class TapeMachine extends AudioWorkletProcessor {
             if (!fromSampler) v *= this.gateG;   // (and the quiet between phrases, which is only hiss, turned down: else it piles up pass after pass; the sampler is clean)
             const at = ((idx % LL) + LL) % LL;
             const old = this.tracks[armed].get(at) / 32768;
-            this.wearLp += LOOP_WEAR * (old - this.wearLp);
+            this.wearLp += (this.lt ? this.lt.wearK() : LOOP_WEAR) * (old - this.wearLp);   // (dulled more where the oxide is thin: faults gather at their spots, pass on pass)
             const sum = this.wearLp * LOOP_KEEP + v, as = Math.abs(sum);
             const ov = as <= 0.89 ? sum : Math.sign(sum) * (0.89 + 0.11 * Math.tanh((as - 0.89) / 0.11));
             const w = old * (1 - this.recEnv) + ov * this.recEnv;
