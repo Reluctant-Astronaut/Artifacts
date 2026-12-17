@@ -16,12 +16,19 @@ self.addEventListener('fetch', (e) => {
       const hit = await cache.match(e.request);
       if (hit) return hit;
     }
+    // the network first (so updates arrive), but not for long: a slow or half-there connection (a ferry, a forest)
+    // would leave the screen black. After three seconds what is kept on the phone is used, and the network's
+    // answer, when it comes, is kept for next time
+    const net = fetch(e.request).then((r) => { if (r.ok) cache.put(e.request, r.clone()); return r; });
+    const kept = () => cache.match(e.request, { ignoreSearch: !isAsset });
     try {
-      const r = await fetch(e.request);
-      if (r.ok) cache.put(e.request, r.clone());
-      return r;
+      const r = await Promise.race([net, new Promise((res) => setTimeout(() => res(null), isAsset ? 8000 : 3000))]);
+      if (r) return r;
+      const hit = await kept();
+      if (hit) { e.waitUntil(net.catch(() => {})); return hit; }
+      return await net;
     } catch (err) {
-      const hit = await cache.match(e.request, { ignoreSearch: !isAsset });
+      const hit = await kept();
       if (hit) return hit;
       throw err;
     }
