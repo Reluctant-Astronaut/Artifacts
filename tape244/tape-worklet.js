@@ -166,7 +166,7 @@ class LoopTape {
     this.kHi = TONE_K(2600, sr); this.kWear = TONE_K(9000, sr);
     this.crk = 0; this.crkLp = 0; this.bed1 = 0; this.bed2 = 0; this.tick = 0; this.tickLp = 0;
     this.motor = 0; this.motorGoal = 0; this.motorT = 0; this.motorPh = 0;
-    this.c = 1; this.moodV = 0.5; this.speedV = 1;
+    this.c = 1; this.moodV = 0.5; this.speedV = 1; this.lastPos = 0; this.printed = 0; this.nz = null;
   }
   // a fault on the tape: mostly tiny and shallow, now and then a wider or deeper one
   spot(at) {
@@ -197,7 +197,7 @@ class LoopTape {
   }
   // one sample of the transport: the speed, as a factor around 1; and how well the head meets the tape here
   step(pos, noises) {
-    const sr = this.sr, i = Math.floor(pos / this.perMs) % this.contact.length;
+    const sr = this.sr, i = Math.floor(pos / this.perMs) % this.contact.length; this.lastPos = pos;
     const mood = this.moodV = 0.5 + 0.5 * this.mood.get(), rough = this.rough;
     // the contact: the tape's own spots (a little different each pass), and the breathing of the head
     const c0 = this.contact[i], deep = 1 - c0;
@@ -249,26 +249,59 @@ class LoopTape {
   }
   // the wear on what is already on the loop, as it is recorded over: dulled a little, more where the oxide is thin
   wearK() { return this.kWear * (0.45 + 0.55 * this.c); }
-  // the machine's own sounds (TAPE NOISES), all quiet: a bed of rumble, faint dust, the splice, now and then the motor
+  // the machine's own sounds (TAPE NOISES): a bed that is always there and never the same, under the music, not
+  // over it. The tape's surface (a soft, breathing noise, rougher over thin oxide); dust (small ticks and pops,
+  // each its own size and colour, here and there in the stereo); the creases crinkling as they pass, at the same
+  // places each time round; the motor's whirr and its brushes; a low rumble; the splice. Returns [left, right];
+  // this.printed is the part that, while recording over the loop, finds its way onto the tape (only the events:
+  // the bed itself would pile up, pass on pass, into hiss)
   noises(speed) {
-    const sr = this.sr, mood = this.moodV, f = this.f;
-    let y = 0;
-    const w = Math.random() * 2 - 1; this.bed1 += 0.02 * (w - this.bed1); this.bed2 += 0.002 * (this.bed1 - this.bed2);
-    y += (this.bed1 - this.bed2) * 0.0035 * Math.min(1, speed) * (0.6 + 0.8 * mood);
-    // dust and crackle: faint, sparse, more over thin oxide
-    if (Math.random() < ((0.6 + 2.5 * f) * (0.3 + mood) * (1 + 6 * (1 - this.c))) / sr)
-      this.crk = (Math.random() < 0.5 ? -1 : 1) * 0.0007 * (1 + 4 * Math.pow(Math.random(), 4)) * (0.6 + 0.4 * f);
-    if (this.crk !== 0) { this.crkLp += 0.5 * (this.crk - this.crkLp); y += this.crkLp; this.crk *= 0.35; if (Math.abs(this.crk) < 1e-6) this.crk = 0; }
-    else this.crkLp *= 0.5;
-    if (this.tick > 1e-6) { const v = this.tick * (Math.random() * 2 - 1); this.tickLp += 0.35 * (v - this.tickLp); y += this.tickLp; this.tick *= 0.992; }
-    if (this.motorT <= 0 && Math.random() < 0.02 * (0.5 + mood) / sr) { this.motorGoal = 0.0004 + 0.0012 * Math.random(); this.motorT = Math.round((1 + 3 * Math.random()) * sr); }
+    const sr = this.sr, mood = this.moodV, f = this.f, c = this.c, run = Math.min(1, speed), lvl = 0.75 + 0.25 * f;
+    if (!this.nz) this.nz = { s1: 0, s2: 0, sw: new Wander(0.6, sr), mw: new Wander(0.25, sr), dw: new Wander(0.15, sr), b1: 0, b2: 0, rot: 0,
+      d: [], hum: 0 };
+    const N = this.nz;
+    let y = 0, ev = 0;
+    // the surface: band-limited noise, about 250 Hz to 4 kHz, breathing; more over thin oxide and creases
+    const w = Math.random() * 2 - 1; N.s1 += 0.42 * (w - N.s1); N.s2 += 0.032 * (N.s1 - N.s2);
+    const cr = this.crease[Math.floor(this.lastPos / this.perMs) % this.crease.length] || 0;
+    y += (N.s1 - N.s2) * 0.0075 * lvl * run * (0.55 + 0.6 * mood) * (0.75 + 0.35 * N.sw.get()) * (1 + 1.8 * (1 - c) + 0.8 * cr);
+    // the rumble of the transport
+    const w2 = Math.random() * 2 - 1; this.bed1 += 0.02 * (w2 - this.bed1); this.bed2 += 0.002 * (this.bed1 - this.bed2);
+    y += (this.bed1 - this.bed2) * 0.012 * run * (0.6 + 0.8 * mood);
+    // the motor: a low whirr, always, and its brushes' faint scratch, turning
+    N.hum += 2 * Math.PI * 41 * Math.max(0.2, speed) / sr; if (N.hum > 6.2832) N.hum -= 6.2832;
+    const mw = 0.5 + 0.5 * N.mw.get();
+    y += (0.00045 + 0.0005 * mw) * run * (Math.sin(N.hum) + 0.5 * Math.sin(2 * N.hum + 0.7) + 0.3 * Math.sin(3 * N.hum + 1.9));
+    N.rot += 2 * Math.PI * 8.2 * Math.max(0.2, speed) / sr; if (N.rot > 6.2832) N.rot -= 6.2832;
+    const w3 = Math.random() * 2 - 1; N.b1 += 0.25 * (w3 - N.b1); N.b2 += 0.06 * (N.b1 - N.b2);
+    y += (N.b1 - N.b2) * 0.0022 * run * (0.4 + 0.6 * mw) * (0.6 + 0.4 * Math.sin(N.rot));
+    if (this.motorT <= 0 && Math.random() < 0.03 * (0.5 + mood) / sr) { this.motorGoal = 0.0006 + 0.0016 * Math.random(); this.motorT = Math.round((1 + 3 * Math.random()) * sr); }
     if (this.motorT > 0 && --this.motorT === 0) this.motorGoal = 0;
     this.motor += (this.motorGoal - this.motor) * (1 / sr);
-    if (this.motor > 1e-6) {
-      this.motorPh += 2 * Math.PI * 41 * Math.max(0.2, speed) / sr; if (this.motorPh > 6.2832) this.motorPh -= 6.2832;
-      y += this.motor * (Math.sin(this.motorPh) + 0.4 * Math.sin(2 * this.motorPh));
+    if (this.motor > 1e-6) y += this.motor * Math.sin(N.hum * 0.5 + 0.3);
+    // dust: ticks and pops, sparse to busy as the mood goes; a crease crinkles as it passes
+    const dust = (5 + 16 * f) * (0.35 + 1.1 * mood) * (0.6 + 0.4 * N.dw.get() + 0.4) * (1 + 5 * (1 - c)) + 260 * cr * cr * (0.5 + 0.5 * f);
+    if (run > 0.2 && Math.random() < dust / sr && N.d.length < 12) {
+      const r = Math.random(), big = Math.pow(r, 6);
+      const amp = (cr > 0.3 && Math.random() < 0.7 ? 0.0012 * cr : 0.0016 * (1 + 10 * big)) * lvl;
+      const pan = Math.random();
+      N.d.push({ v: (Math.random() < 0.5 ? -1 : 1) * amp, k: 0.15 + 0.8 * Math.random(), dec: 0.55 + 0.4 * Math.random(), lp: 0,
+        n: 2 + Math.floor(Math.random() * Math.random() * 90), gl: Math.sqrt(1 - pan), gr: Math.sqrt(pan) });
     }
-    return y;
+    let dl = 0, dr = 0;
+    for (let k = N.d.length - 1; k >= 0; --k) {   // (each one a short burst, its own brightness and length)
+      const d = N.d[k]; d.lp += d.k * (d.v * (Math.random() * 0.6 + 0.4) - d.lp); d.v *= d.dec + (1 - d.dec) * Math.min(1, d.n / 60);
+      dl += d.lp * d.gl; dr += d.lp * d.gr;
+      if (--d.n <= 0 || Math.abs(d.v) < 1e-6) N.d.splice(k, 1);
+    }
+    ev += (dl + dr) * 0.5;
+    // the splice going past
+    let t = 0;
+    if (this.tick > 1e-6) { const v = this.tick * (Math.random() * 2 - 1); this.tickLp += 0.35 * (v - this.tickLp); t = this.tickLp; this.tick *= 0.992; }
+    ev += t;
+    this.printed = ev;
+    const B = 1.8;   // (how present the bed is, all of it: about 50 dB under a full level, rising and falling)
+    return [B * (y + dl * 1.2) + t, B * (y + dr * 1.2) + t];
   }
 }
 
@@ -712,8 +745,8 @@ class TapeMachine extends AudioWorkletProcessor {
         const y0 = this.ch[t].process(t === st ? smp : 0), y = y0 + this.ch[t].echo(y0);
         l += y * this.ch[t].panL; r += y * this.ch[t].panR; send += y * sends[t];
       }
-      const mech = lt && this.noises ? lt.noises(this.speed) : 0;
-      l += mech; r += mech;
+      let mech = 0;
+      if (lt && this.noises) { const [nl, nr] = lt.noises(this.speed); l += nl; r += nr; mech = lt.printed; }
       // the plate on the master
       const [pl, pr] = this.plate.process(send);
       l += pl * plateRet; r += pr * plateRet;
