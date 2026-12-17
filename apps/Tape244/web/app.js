@@ -341,6 +341,7 @@ async function pressKey(id) {
   if (page === 5) {
     if (id === 'sample') { if (sampling) stopSampling(); else startSampling(); return; }
     if (id === 'loop') { smp.loop = !smp.loop; saveSmp(); sendSmp(); return; }
+    if (id.startsWith('dir-')) { smp.dir = (smp.dir + 1) % 3; saveSmp(); sendSmp(); return; }   // FWD, REV, ALT, round
     if (id === 'octdn' || id === 'octup') { smp.octave = Math.max(-2, Math.min(2, smp.octave + (id === 'octup' ? 1 : -1))); saveSmp(); return; }
     if (id[0] === 't' && id.length === 2) { smp.track = +id[1]; saveSmp(); sendSmp(); armed = smp.track; send({ type: 'arm', track: smp.track }); return; }
     if (id === 'rec') {   // (straight from the sampler: no microphone needed)
@@ -405,8 +406,10 @@ function meterBeside(f, level, dx) {   // clear of the cap, and only the lower t
   const top = f.y + layout.thumb, len = f.h - 2 * layout.thumb, h = len * 0.66;
   drawMeter(f.x + dx, top + len - h, h, level);
 }
+const DIRS = ['dir-fwd', 'dir-rev', 'dir-alt'];
 function drawKey(p, k) {
-  const pressed = pointerKey === k.id;
+  if (k.id.startsWith('dir-') && k.id !== DIRS[smp.dir]) return;   // (one key, drawn as the mode it is in)
+  const pressed = pointerKey === k.id || (k.id.startsWith('dir-') && pointerKey && pointerKey.startsWith('dir-'));
   const s = img[`key-${p}-${k.id}-${(keyLit(k.id) || pressed) ? 'down' : 'up'}.png`];
   ctx.drawImage(s, k.r[0] - k.pad, k.r[1] - k.pad, s.width / 3, s.height / 3);
 }
@@ -878,7 +881,7 @@ function rackTouch(pt, Pg) {
 // pitch finder, so the keys play in tune. The keys play it (up to 8 notes); what is played is heard through the
 // chosen track's channel (so its reverb and echo too, which are that track's own and not printed), and REC puts it on
 // that track, straight from the sampler (no delay to take out). The sound is kept on this phone between visits.
-const smp = Object.assign({ attack: 0.1, release: 0.45, tune: 0.5, start: 0, end: 1, loop: false, octave: 0, root: 57, track: 0 },
+const smp = Object.assign({ attack: 0.1, release: 0.45, tune: 0.5, start: 0, end: 1, loop: false, dir: 0, octave: 0, root: 57, track: 0 },
   (() => { try { return JSON.parse(localStorage.getItem('tape244.sampler')) || {}; } catch (e) { return {}; } })());
 const saveSmp = () => localStorage.setItem('tape244.sampler', JSON.stringify(smp));
 let smpBuf = null, smpPeaks = null, smpSr = 48000, sampling = false, samplingTimer = 0, smpMicOpened = false;
@@ -889,9 +892,9 @@ function restoreSampler(port) {
   smpResentAt = performance.now();
   const post = port ? (m) => port.postMessage(m) : send;
   if (smpBuf) post({ type: 'sample-buf', data: smpBuf, sr: smpSr });
-  if (page === 5) post({ type: 'sampler', on: true, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, attack: smp.attack, release: smp.release, tune: smp.tune });
+  if (page === 5) post({ type: 'sampler', on: true, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, dir: smp.dir, attack: smp.attack, release: smp.release, tune: smp.tune });
 }
-const sendSmp = () => send({ type: 'sampler', on: page === 5, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, attack: smp.attack, release: smp.release, tune: smp.tune });
+const sendSmp = () => send({ type: 'sampler', on: page === 5, track: smp.track, root: smp.root, start: smp.start, end: smp.end, loop: smp.loop, dir: smp.dir, attack: smp.attack, release: smp.release, tune: smp.tune });
 function peaksOf(b) { const n = 200, out = new Float32Array(n), step = b.length / n; for (let i = 0; i < n; ++i) { let a = 0; for (let k = Math.floor(i * step); k < Math.floor((i + 1) * step); ++k) a = Math.max(a, Math.abs(b[k])); out[i] = a; } return out; }
 // the root: the pitch of the steady part of the sound, by the tuner's method (YIN), as the nearest note
 function rootOf(b, sr) {

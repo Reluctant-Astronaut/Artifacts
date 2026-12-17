@@ -1261,11 +1261,16 @@ static Page page5()
         paintSampleDisplay (g, win, "A2", 0.04f, 0.82f);
         paintPianoKeys (g, { 22.0f, 252.0f, 792.0f, 112.0f }, 15, { 10, 14, 18 });   // (an A minor chord held: A3, C4, E4)
     };
-    L.keys.push_back (mk ("sample", { 62.0f, 196.0f, 88.0f, 34.0f }, "SAMPLE", "", false, false));
+    L.keys.push_back (mk ("sample", { 62.0f, 196.0f, 62.0f, 34.0f }, "SAMPLE", "", false, false));
     P.lit.insert ("sample");
-    L.keys.push_back (mk ("loop", { 156.0f, 196.0f, 52.0f, 34.0f }, "LOOP", "", false, true));
-    L.keys.push_back (mk ("octdn", { 214.0f, 196.0f, 42.0f, 34.0f }, "OCT -", "", false, true));
-    L.keys.push_back (mk ("octup", { 262.0f, 196.0f, 42.0f, 34.0f }, "OCT +", "", false, true));
+    L.keys.push_back (mk ("loop", { 128.5f, 196.0f, 50.0f, 34.0f }, "LOOP", "", false, true));
+    P.lit.insert ("loop");
+    // the direction: one key, its label the mode it is in (FWD, REV, ALT); each press the next. The three are
+    // the same key, drawn as the mode it is in (the app shows one)
+    for (auto [id, lab] : { std::pair<const char*, const char*> { "dir-fwd", "FWD" }, { "dir-rev", "REV" }, { "dir-alt", "ALT" } })
+        L.keys.push_back (mk (id, { 183.0f, 196.0f, 50.0f, 34.0f }, lab, "", false, true));
+    L.keys.push_back (mk ("octdn", { 237.5f, 196.0f, 31.0f, 34.0f }, "OCT-", "", false, true));
+    L.keys.push_back (mk ("octup", { 273.0f, 196.0f, 31.0f, 34.0f }, "OCT+", "", false, true));
     // the sound: four knobs
     L.brackets.push_back ({ "SOUND", Rectangle<int> (322, 80, 258, 10) });
     // (two rows: the sound itself; then its tuning and the track's own reverb and echo, which are not printed)

@@ -40,6 +40,12 @@ async def main():
         held = await pg.evaluate('__t244.held'); await pg.screenshot(path='/tmp/smp-2.png')
         await cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}); await pg.wait_for_timeout(200)
         check(sorted(held or []) == [57, 60], f'two keys held at once: {held}')
+        # the direction key: FWD, REV, ALT, round again
+        for want in (1, 2, 0):
+            await pg.mouse.click(*P(183 + 25, 196 + 17)); await pg.wait_for_timeout(250)
+            d = await pg.evaluate('__t244.smp.dir')
+            if want == 2: await pg.screenshot(path='/tmp/smp-alt.png')
+            check(d == want, f'the direction key steps to {["FWD", "REV", "ALT"][want]}')
         # trim: drag the end marker to the middle
         W = [82.0, 118.0, 202.0, 36.0]
         await pg.mouse.move(*P(W[0] + W[2] - 1, W[1] + 10)); await pg.mouse.down(); await pg.mouse.move(*P(W[0] + W[2] * 0.5, W[1] + 10), steps=5); await pg.mouse.up()

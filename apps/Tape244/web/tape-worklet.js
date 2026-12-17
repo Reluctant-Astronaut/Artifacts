@@ -316,15 +316,17 @@ class LoopTape {
 class Sampler {
   constructor(sr) {
     this.sr = sr; this.on = false; this.track = 0; this.buf = null; this.bufSr = sr; this.root = 57;
-    this.start = 0; this.end = 1; this.loop = false; this.attack = 0.1; this.release = 0.45; this.tune = 0.5;
+    this.start = 0; this.end = 1; this.loop = false; this.dir = 0; this.attack = 0.1; this.release = 0.45; this.tune = 0.5;
     this.voices = []; this.cap = null;
   }
-  set(m) { for (const k of ['start', 'end', 'loop', 'attack', 'release', 'tune', 'root', 'track', 'on']) if (m[k] !== undefined) this[k] = m[k]; }
+  set(m) { for (const k of ['start', 'end', 'loop', 'dir', 'attack', 'release', 'tune', 'root', 'track', 'on']) if (m[k] !== undefined) this[k] = m[k]; }
   noteOn(note) {
     if (!this.buf) return;
     if (this.voices.length >= 8) this.voices.shift();   // (the oldest note gives way)
-    const S = this.start * this.buf.length;
-    this.voices.push({ note, pos: S, env: 0, held: true });
+    // (the direction: 0 FWD from the start marker; 1 REV from the end marker, backwards; 2 ALT forward, then back
+    // and forth between the markers while held)
+    const len = this.buf.length, S = this.start * len, E = Math.max(S + 64, this.end * len) - 1;
+    this.voices.push({ note, pos: this.dir === 1 ? E : S, d: this.dir === 1 ? -1 : 1, env: 0, held: true });
   }
   noteOff(note) { for (const v of this.voices) if (v.note === note) v.held = false; }
   allOff() { for (const v of this.voices) v.held = false; }
@@ -343,6 +345,21 @@ class Sampler {
       const rate = Math.pow(2, (v.note - this.root + cents / 100) / 12) * this.bufSr / sr;
       const at = (p) => { const k = Math.floor(p), f = p - k; return (b[k] || 0) * (1 - f) + (b[k + 1] || 0) * f; };
       let x = at(v.pos);
+      if (this.dir === 2) {   // ALT: back and forth between the markers, turning at each (always going round)
+        out += x * v.env;
+        v.pos += rate * v.d;
+        if (v.pos >= E - 1) { v.pos = 2 * (E - 1) - v.pos; v.d = -1; }
+        else if (v.pos <= S) { v.pos = 2 * S - v.pos; v.d = 1; }
+        continue;
+      }
+      if (v.d < 0) {          // REV: backwards from the end marker
+        if (this.loop && v.pos < S + xf) { const a = (S + xf - v.pos) / xf; x = x * (1 - a) + at(v.pos + (E - S - xf)) * a; }   // (into the end again, smoothly)
+        else if (!this.loop) x *= Math.min(1, (v.pos - S) / (0.005 * this.bufSr));
+        out += x * v.env;
+        v.pos -= rate;
+        if (v.pos <= S) { if (this.loop) v.pos += E - S - xf; else { this.voices.splice(i, 1); continue; } }
+        continue;
+      }
       if (this.loop && v.pos > E - xf) { const a = (v.pos - (E - xf)) / xf; x = x * (1 - a) + at(v.pos - (E - S - xf)) * a; }   // (into the start again, smoothly)
       else if (!this.loop) x *= Math.min(1, (E - v.pos) / (0.005 * this.bufSr));   // (no click at the end)
       out += x * v.env;

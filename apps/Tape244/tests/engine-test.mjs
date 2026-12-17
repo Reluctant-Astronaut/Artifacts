@@ -150,6 +150,20 @@ send({ type: 'rec' }); run(0.5); send({ type: 'note-on', note: 57 }); const at =
 let first = -1; for (let i = 0; i < 2 * sr; ++i) if (Math.abs(m.tracks[1].get(i)) > 300) { first = i; break; }
 check('the sampler goes to tape on time', first >= 0 && Math.abs(first - at) < 0.006 * sr, ((first - at) / sr * 1000).toFixed(1) + ' ms');
 send({ type: 'sampler', on: false }); send({ type: 'arm', track: -1 }); send({ type: 'latency', seconds: 0 });
+// the direction: FWD plays the trimmed sound from the start marker, REV from the end marker backwards, ALT back and forth
+{
+  const S = new m.sampler.constructor(sr); const ramp = new Float32Array(sr); for (let i = 0; i < sr; ++i) ramp[i] = i / sr;
+  S.buf = ramp; S.bufSr = sr; S.root = 60; S.attack = 0; S.release = 0; S.start = 0.2; S.end = 0.8;
+  const play = (dir, loop, secs) => { S.dir = dir; S.loop = loop; S.voices = []; S.noteOn(60); const o = []; for (let i = 0; i < secs * sr; ++i) o.push(Math.atanh(Math.min(0.999, S.render())) / 0.6); return o; };
+  const f = play(0, false, 0.3), r = play(1, false, 0.3);
+  check('FWD plays from the start marker, forward', Math.abs(f[100] - 0.2) < 0.01 && f[sr * 0.2] > f[100], f[100].toFixed(3));
+  check('REV plays from the end marker, backwards', Math.abs(r[100] - 0.8) < 0.01 && r[sr * 0.2] < r[100], r[100].toFixed(3));
+  const rr = play(1, false, 0.8);
+  check('REV without LOOP ends at the start marker', Math.abs(rr[Math.round(0.7 * sr)]) < 1e-3);
+  const a = play(2, false, 2.0); let turns = 0, prev = 0;
+  for (let i = 1000; i < a.length; i += 1000) { const d = Math.sign(a[i] - a[i - 1000]); if (prev && d && d !== prev) ++turns; if (d) prev = d; }
+  check('ALT goes back and forth between the markers while held', turns >= 2 && Math.max(...a) < 0.81 && Math.min(...a.slice(200)) > 0.19, turns + ' turns');
+}
 
 // time per second of audio
 const t0 = performance.now(); send({ type: 'play' }); run(5); const ms = performance.now() - t0;
