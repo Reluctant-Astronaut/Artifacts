@@ -46,6 +46,17 @@ async def main():
             d = await pg.evaluate('__t244.smp.dir')
             if want == 2: await pg.screenshot(path='/tmp/smp-alt.png')
             check(d == want, f'the direction key steps to {["FWD", "REV", "ALT"][want]}')
+        # the playhead moves the way the sound plays: backwards in REV, forward in FWD
+        for want, name in ((1, 'REV'), (0, 'FWD')):
+            while await pg.evaluate('__t244.smp.dir') != want:
+                await pg.mouse.click(*P(183 + 25, 196 + 17)); await pg.wait_for_timeout(150)
+            await pg.mouse.move(*P(22 + ww * 2.5, 252 + 90)); await pg.mouse.down(); await pg.wait_for_timeout(250)
+            a = await pg.evaluate('__t244.tape.smpV'); await pg.wait_for_timeout(200)
+            b2 = await pg.evaluate('__t244.tape.smpV')
+            if want == 1: await pg.screenshot(path='/tmp/smp-head.png')
+            await pg.mouse.up(); await pg.wait_for_timeout(100)
+            moved = a and b2 and (b2[0][0] - a[0][0])
+            check(bool(moved) and (moved < 0) == (want == 1), f'{name}: the playhead moves {"backwards" if want else "forward"} ({moved and round(moved, 3)})')
         # trim: drag the end marker to the middle
         W = [82.0, 118.0, 202.0, 36.0]
         await pg.mouse.move(*P(W[0] + W[2] - 1, W[1] + 10)); await pg.mouse.down(); await pg.mouse.move(*P(W[0] + W[2] * 0.5, W[1] + 10), steps=5); await pg.mouse.up()

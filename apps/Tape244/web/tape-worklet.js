@@ -342,7 +342,7 @@ class Sampler {
       const v = this.voices[i];
       if (v.held) v.env = Math.min(1, v.env + aStep); else v.env *= rK;
       if (!v.held && v.env < 0.0005) { this.voices.splice(i, 1); continue; }
-      const rate = Math.pow(2, (v.note - this.root + cents / 100) / 12) * this.bufSr / sr;
+      const rate = v.rate = Math.pow(2, (v.note - this.root + cents / 100) / 12) * this.bufSr / sr;
       const at = (p) => { const k = Math.floor(p), f = p - k; return (b[k] || 0) * (1 - f) + (b[k + 1] || 0) * f; };
       let x = at(v.pos);
       if (this.dir === 2) {   // ALT: back and forth between the markers, turning at each (always going round)
@@ -840,6 +840,9 @@ class TapeMachine extends AudioWorkletProcessor {
     if (this.offline) return true;
     if (++this.tick % 6 === 0) {   // ~30 times a second
       this.port.postMessage({
+        // (the sampler's voices, for the playheads over the waveform: where, which way and how fast (share of the
+        // sound per second), and how loud)
+        smpV: this.sampler.on && this.sampler.buf ? this.sampler.voices.map((v) => [v.pos / this.sampler.buf.length, (v.d || 1) * (v.rate || 0) * sr / this.sampler.buf.length, v.env]) : null,
         type: 'state', pos: this.pos / sr, playing: this.playing, recording: this.recording, wind: this.wind,
         side: this.side, undo: this.undo.length, length: this.songLength() / sr, loop: this.loopLen / sr, passes: this.passes,
         inPeak: this.inPeak, smp: this.sampler.on && !!this.sampler.buf, peaks: this.ch.map((c) => c.peak), master: this.mPeak.slice(), speed: this.speed,
