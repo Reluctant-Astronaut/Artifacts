@@ -41,6 +41,7 @@ public:
     void startHiFi (int outLeft, int outRight) { hifiL = outLeft; hifiR = outRight; mode = Mode::HiFi; }
 
     void stop() { mode = Mode::Idle; }
+    void setPeakGuard (bool on) { peakGuard = on; }
     Mode getMode() const { return mode.load(); }
 
     // Mic meter (dBFS), for the level check and the clip warning.
@@ -106,6 +107,18 @@ public:
                     else scratch.clear (c, 0, n);
                 }
                 hifi.process (scratch, n);
+                // Peak guard: when the volume is turned up, very loud peaks are rounded off softly just
+                // below full scale instead of clipping the SSL 18's outputs. Quieter music passes untouched.
+                if (peakGuard.load())
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        auto* d = scratch.getWritePointer (c);
+                        for (int i = 0; i < n; ++i)
+                        {
+                            const float a = std::abs (d[i]);
+                            if (a > 0.84f) d[i] = std::copysign (0.84f + 0.14f * std::tanh ((a - 0.84f) / 0.14f), d[i]);
+                        }
+                    }
                 float pk = 0;
                 for (int c = 0; c < 2; ++c)
                 {
@@ -135,7 +148,7 @@ private:
     std::atomic<Mode> mode { Mode::Idle };
     std::atomic<int> outCh { 0 }, micCh { 0 }, hifiL { 0 }, hifiR { 1 };
     std::atomic<size_t> pos { 0 };
-    std::atomic<bool> done { false };
+    std::atomic<bool> done { false }, peakGuard { false };
     std::atomic<float> micPeakDb { -120 }, micRmsDb { -120 }, outPeakDb { -120 };
     std::atomic<double> sampleRate { 48000 };
     int blockSize = 512;

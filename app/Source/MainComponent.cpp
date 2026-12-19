@@ -295,6 +295,15 @@ MainComponent::MainComponent()
     hifiAmount.setValue (settings->getDoubleValue ("hifiAmount", 100), juce::dontSendNotification);
     hifiAmount.onValueChange = [this] { pushHiFiSettings(); };
     hifiPage.addAndMakeVisible (hifiAmount);
+    label (hifiVolumeL, "Volume", hifiPage);
+    hifiVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    hifiVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 64, 20);
+    hifiVolume.setRange (-12, 12, 0.5); hifiVolume.setTextValueSuffix (" dB");
+    hifiVolume.setValue (settings->getDoubleValue ("hifiVolume", 0), juce::dontSendNotification);
+    hifiVolume.setTooltip ("Makes up for the level the correction takes away (its headroom). Above 0 dB a peak guard rounds off "
+                           "the loudest peaks just below full scale, so nothing clips.");
+    hifiVolume.onValueChange = [this] { pushHiFiSettings(); };
+    hifiPage.addAndMakeVisible (hifiVolume);
     label (hifiLowL, "Correct down to", hifiPage);
     hifiLowBox.addItemList (lowLimitNames(), 1);
     hifiLowBox.setSelectedItemIndex (settings->getIntValue ("hifiLowLimit", 0), juce::dontSendNotification);
@@ -356,6 +365,7 @@ MainComponent::~MainComponent()
         s->setValue ("checkLow", checkLowBox.getSelectedItemIndex());
         s->setValue ("checkPhase", checkPhaseBox.getSelectedItemIndex());
         s->setValue ("hifiLowLimit", hifiLowBox.getSelectedItemIndex());
+        s->setValue ("hifiVolume", hifiVolume.getValue());
         saveHiFiTweaks();
         s->setValue ("hifiOutLeft", hifiOutLeft.getSelectedItemIndex());
         s->setValue ("hifiOutRight", hifiOutRight.getSelectedItemIndex());
@@ -969,6 +979,8 @@ void MainComponent::pushHiFiSettings()
     audio.hifi.setSettings (s);
     refreshHiFiPlot();
     audio.hifi.setEnabled (listenMode != ListenMode::Bypass && hifiCorrection.getToggleState());
+    audio.hifi.setOutputGainDb ((float) hifiVolume.getValue());
+    audio.setPeakGuard (hifiVolume.getValue() > 0.0);
     audio.hifi.setProfile (loadProfile (profilesDirectory().getChildFile (hifiProfileBox.getText() + ".json")));
 }
 
@@ -1259,6 +1271,7 @@ void MainComponent::resized()
         row (&hifiTiltL, { &hifiTilt });
         row (&hifiAmountL, { &hifiAmount });
         row (&hifiLowL, { &hifiLowBox });
+        row (&hifiVolumeL, { &hifiVolume });
         auto st = r.removeFromTop (28);
         hifiStatus.setBounds (st.removeFromLeft (560));
         hifiMeter.setBounds (st.removeFromLeft (300).reduced (2, 4));

@@ -172,8 +172,8 @@ private:
     // ---- Hi-Fi page
     juce::Label hifiInfo, hifiOutL, hifiProfileL, hifiTargetL, hifiStatus, hifiBassL, hifiTiltL;
     juce::ComboBox hifiOutLeft, hifiOutRight, hifiProfileBox, hifiTargetBox, hifiModeBox;
-    juce::Slider hifiBass, hifiTilt, hifiAmount;
-    juce::Label hifiAmountL, hifiTweakL, hifiLowL;
+    juce::Slider hifiBass, hifiTilt, hifiAmount, hifiVolume;
+    juce::Label hifiAmountL, hifiTweakL, hifiLowL, hifiVolumeL;
     juce::ComboBox hifiLowBox;
     juce::TextButton hifiResetTweaks { "Reset tweaks" };
     obp::ResponsePlot hifiPlot;
