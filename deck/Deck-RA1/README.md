@@ -72,6 +72,33 @@ Lower Zone > MIDI Remote > Reload Scripts.
 
 **LINK lamp:** off = the bridge can't be reached; amber = the bridge is there, Cubase isn't answering; green = all talking.
 
+## KEYS: the Deck's own Stream Deck (iPad)
+**KEYS** (beside SLEEP) opens three pages of 15 keys you set up yourself; **1 2 3** switch pages, **CLOSE** goes back.
+A key runs at once when you touch it. It can do one thing or several in a row (a small ×2, ×3 in its corner):
+- **a Cubase command**, from the list in the Cubase script (Studio > Key Commands' own names);
+- **open an app** on the Mac (TIDAL, for instance);
+- **run a shortcut** from the Mac's Shortcuts app: that is how the Hue lights are reached (see below).
+
+The pages it starts with: **Session** (Instr Track, Group Track, Duplicate, TIDAL, Unsolo All, Unmute All, Master,
+Bounce: select all, locators to the selection, Export Audio Mixdown), **Edit** (Split, Mute Event, Reverse, Render)
+and **Lights** (Bright, Record, Mix, Evening, Lights Off).
+
+**EDIT** turns the page into its own setup. Tap a key (or an empty place, then MAKE A KEY HERE): a panel opens with its
+label, colour (red or cream) and symbol, and its steps. Tap a step, or + ADD STEP, then choose what it does on the right:
+CUBASE, OPEN APP or SHORTCUT, searched by typing. Tap the page's name to rename it. DONE, then EDIT again, to finish.
+The setup is kept on the Mac (`~/Library/Application Support/Deck RA-1/keys.json`), so every Deck shows the same.
+
+If a step can't run (a shortcut or app that isn't there), the Deck says so where the page's name is, for a few seconds.
+Not every command in Cubase's list can be run by a controller: if a Cubase key does nothing, tell Claude which one.
+
+### The Lights page: one shortcut per light setting (once, about 5 minutes)
+On the Mac, open **Shortcuts** and make one shortcut per setting, named exactly as the keys expect:
+**Studio Bright**, **Studio Record**, **Studio Mix**, **Studio Evening**, **Studio Lights Off**.
+In each: add the action **Control Home** (search "Home"), choose your home, then either a **scene** you have in the
+Home app or the studio's lights with their brightness and colour. That's all: the keys work from then on.
+Want other names, or more settings? Make the shortcut, then point a key at it in EDIT (SHORTCUT tab).
+The first time a key runs a shortcut, macOS may ask whether the bridge may use Shortcuts: click **Allow**.
+
 ## The iPad panel
 - **Channel** (always the track selected in Cubase): **Pan** knob, **Volume** fader, **Solo**, **Mute**, **Arm**, **Monitor**,
   **Channel** (opens the Deck's own channel screen, below), **Track ◀ ▶** (select the previous / next track), and the brass **Connections** button

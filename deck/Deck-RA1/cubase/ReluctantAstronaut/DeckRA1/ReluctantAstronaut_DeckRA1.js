@@ -9,7 +9,7 @@
 // Every button can be remapped later in Cubase's Mapping Assistant without touching this file.
 
 var midiremote_api = require('midiremote_api_v1')
-var SCRIPT_VERSION = '2026-12-04a'   // shown in the iPad's meter check, to see which script Cubase runs
+var SCRIPT_VERSION = '2026-12-29a'   // shown in the iPad's meter check, to see which script Cubase runs
 
 var deviceDriver = midiremote_api.makeDeviceDriver('ReluctantAstronaut', 'DeckRA1', 'One Bright Pearl')
 
@@ -363,6 +363,116 @@ cmd(k.zFull,  'Zoom', 'Zoom Full')
 cmd(k.zIn,    'Zoom', 'Zoom In')
 cmd(k.zOut,   'Zoom', 'Zoom Out')
 cmd(k.timeFmt, 'Transport', 'Exchange Time Formats')
+
+// ---------------------------------------------------------------------------
+// KEYS: the iPad's own Stream Deck. Every Cubase command a KEYS key can run, each on a note of its own:
+// the place in this list is the note, on MIDI channel 15 (the first 128) and 16 (the next). The bridge reads this
+// list from this very file, so the two never disagree. To offer another command, add a line here: category and
+// command exactly as Studio > Key Commands names them, then what the Deck shows. Then Reload Scripts in Cubase.
+// ---------------------------------------------------------------------------
+// DECK-CATALOGUE-START
+var CATALOGUE = [
+    ['Add Track', 'Audio', 'Add Audio Track'],
+    ['Add Track', 'Instrument', 'Add Instrument Track'],
+    ['Add Track', 'MIDI', 'Add MIDI Track'],
+    ['Add Track', 'Group Channel', 'Add Group Track'],
+    ['Add Track', 'FX Channel', 'Add FX Track'],
+    ['Add Track', 'Folder', 'Add Folder Track'],
+    ['Add Track', 'Marker', 'Add Marker Track'],
+    ['Project', 'Duplicate Tracks', 'Duplicate Tracks'],
+    ['Project', 'Remove Selected Tracks', 'Remove Selected Tracks'],
+    ['Edit', 'Select All', 'Select All'],
+    ['Edit', 'Select None', 'Select None'],
+    ['Edit', 'Split At Cursor', 'Split at Cursor'],
+    ['Edit', 'Split Range', 'Split Range'],
+    ['Edit', 'Mute/Unmute Objects', 'Mute / Unmute Events'],
+    ['Edit', 'Delete', 'Delete'],
+    ['Edit', 'Duplicate', 'Duplicate'],
+    ['Edit', 'Repeat', 'Repeat'],
+    ['Edit', 'Cut', 'Cut'],
+    ['Edit', 'Copy', 'Copy'],
+    ['Edit', 'Paste', 'Paste'],
+    ['Edit', 'Undo', 'Undo'],
+    ['Edit', 'Redo', 'Redo'],
+    ['Edit', 'Deactivate All Solo States', 'Unsolo All'],
+    ['Edit', 'Deactivate All Mute States', 'Unmute All'],
+    ['Edit', 'Snap On/Off', 'Snap On / Off'],
+    ['Edit', 'Auto-Scroll', 'Auto-Scroll'],
+    ['Edit', 'Group', 'Group Events'],
+    ['Edit', 'Ungroup', 'Ungroup Events'],
+    ['Edit', 'Lock', 'Lock'],
+    ['Edit', 'Unlock', 'Unlock'],
+    ['Audio', 'Crossfade', 'Crossfade'],
+    ['Audio', 'Adjust Fades to Range', 'Fades to Range'],
+    ['Process', 'Reverse', 'Reverse'],
+    ['Process', 'Normalize', 'Normalize'],
+    ['Process', 'Fade In', 'Fade In'],
+    ['Process', 'Fade Out', 'Fade Out'],
+    ['Render in Place', 'Render (with Current Settings)', 'Render in Place'],
+    ['Render in Place', 'Render Settings...', 'Render in Place Settings'],
+    ['Quantize Category', 'Quantize', 'Quantize'],
+    ['Transport', 'Locators to Selection', 'Locators to Selection'],
+    ['Transport', 'Locate Selection', 'Locate Selection'],
+    ['Transport', 'Return to Zero', 'Go to Start'],
+    ['Transport', 'Goto End', 'Go to End'],
+    ['Transport', 'Locate Previous Marker', 'Previous Marker'],
+    ['Transport', 'Locate Next Marker', 'Next Marker'],
+    ['Transport', 'Insert Marker', 'Add Marker'],
+    ['Transport', 'Set Left Locator', 'Set Left Locator'],
+    ['Transport', 'Set Right Locator', 'Set Right Locator'],
+    ['Transport', 'Pre-roll on/off', 'Pre-roll On / Off'],
+    ['Transport', 'Post-roll on/off', 'Post-roll On / Off'],
+    ['Transport', 'Precount On/Off', 'Count-in On / Off'],
+    ['Transport', 'Auto Punch In', 'Punch In'],
+    ['Transport', 'Auto Punch Out', 'Punch Out'],
+    ['Transport', 'Exchange Time Formats', 'Swap Time Formats'],
+    ['Zoom', 'Zoom Full', 'Zoom Full'],
+    ['Zoom', 'Zoom In', 'Zoom In'],
+    ['Zoom', 'Zoom Out', 'Zoom Out'],
+    ['Zoom', 'Zoom to Selection', 'Zoom to Selection'],
+    ['Devices', 'MixConsole', 'MixConsole'],
+    ['Devices', 'MixConsole 2', 'MixConsole 2'],
+    ['Devices', 'VST Instruments', 'VST Instruments'],
+    ['Devices', 'Audio Connections', 'Audio Connections'],
+    ['Window Zones', 'Show/Hide Left Zone', 'Left Zone'],
+    ['Window Zones', 'Show/Hide Lower Zone', 'Lower Zone'],
+    ['Window Zones', 'Show/Hide Right Zone', 'Right Zone'],
+    ['File', 'Save', 'Save'],
+    ['File', 'Save New Version', 'Save New Version'],
+    ['File', 'Export Audio Mixdown', 'Export Audio Mixdown'],
+    ['File', 'Back up Project', 'Back Up Project'],
+    ['Project', 'Open Markers', 'Markers Window'],
+    ['Project', 'Pool', 'Pool'],
+    ['Tool', 'Object Selection Tool', 'Object Tool'],
+    ['Tool', 'Range Tool', 'Range Tool'],
+    ['Tool', 'Split Tool', 'Split Tool'],
+    ['Tool', 'Comp Tool', 'Comp Tool'],
+    ['Deck', 'Master Channel Settings', 'Master Bus Channel']
+]
+// DECK-CATALOGUE-END
+// the master bus: the first output channel, its channel settings window opened and closed
+var masterCh = null
+try {
+    var outZone = host.mMixConsole.makeMixerBankZone('Deck Master')
+    var ex = ['excludeAudioChannels', 'excludeInstrumentChannels', 'excludeSamplerChannels', 'excludeMIDIChannels', 'excludeFXChannels',
+              'excludeGroupChannels', 'excludeVCAChannels', 'excludeInputChannels', 'excludeWindowZoneLeftChannels', 'excludeWindowZoneRightChannels']
+    for (var xi = 0; xi < ex.length; xi++) if (typeof outZone[ex[xi]] === 'function') outZone = outZone[ex[xi]]() || outZone
+    masterCh = outZone.makeMixerBankChannel()
+} catch (e) {}
+var catOk = 0
+for (var ci = 0; ci < CATALOGUE.length; ci++) {
+    (function (i) {
+        var c = CATALOGUE[i]
+        var b = surface.makeButton(24 + (i % 16), 12 + Math.floor(i / 16), 1, 1)
+        b.mSurfaceValue.mMidiBinding.setInputPort(midiInput).bindToNote(14 + (i >> 7), i & 127)
+        try {
+            if (c[0] === 'Deck') {
+                if (c[1] === 'Master Channel Settings' && masterCh) { page.makeValueBinding(b.mSurfaceValue, masterCh.mValue.mEditorOpen).setTypeToggle(); catOk++ }
+            } else { page.makeCommandBinding(b.mSurfaceValue, c[0], c[1]); catOk++ }
+        } catch (e) {}
+    })(ci)
+}
+report.push('KEYS' + catOk)
 
 // Time display: the song position as the Transport's primary time display shows it (sysex 01), and its format (sysex 08).
 // Tapping the counter on the iPad sends CC 65: Exchange Time Formats, so the secondary format becomes the primary one.

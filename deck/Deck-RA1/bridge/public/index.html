@@ -40,6 +40,56 @@
   .zone { position: absolute; z-index: 5; touch-action: none; }
   canvas.vfd { position: absolute; z-index: 1; pointer-events: none; }
   .sheen { position: absolute; z-index: 2; pointer-events: none; }
+  /* the iPad's KEYS screen: its own Stream Deck. The keys are the user's: blank caps, with the label and symbol on them here */
+  #stage3 { position: absolute; left: 0; top: 0; transform-origin: 0 0; background-repeat: no-repeat; display: none; }
+  .ukey { position: absolute; touch-action: none; }
+  .ukey img.cap { position: absolute; z-index: 0; pointer-events: none; -webkit-user-drag: none; }
+  .ukey .lbl, .ukey .ico, .ukey .badge, .ukey .plus, .ukey .ring { z-index: 2; }
+  .ukey img.capLit { visibility: hidden; }
+  .ukey.on img.capLit { visibility: visible; }
+  .ukey.on img.capUp { visibility: hidden; }
+  .ukey .lbl { position: absolute; left: 0; width: 100%; text-align: center; font-family: 'RA Serif', serif; font-weight: 700;
+    white-space: nowrap; pointer-events: none; text-transform: uppercase; }
+  .ukey.red .lbl { color: rgba(234, 225, 196, 0.92); text-shadow: 0.5px 0.7px 0 rgba(0, 0, 0, 0.4); }
+  .ukey.cream .lbl { color: #2a2218; text-shadow: 0.5px 0.7px 0 rgba(255, 255, 255, 0.45); }
+  .ukey.on .lbl { color: #2a1208; text-shadow: none; }
+  .ukey .ico { position: absolute; pointer-events: none; -webkit-mask-size: contain; mask-size: contain; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    -webkit-mask-position: center; mask-position: center; }
+  .ukey.red .ico { background: rgba(234, 225, 196, 0.92); } .ukey.cream .ico { background: #2a2218; } .ukey.on .ico { background: #2a1208; }
+  .ukey.red .ico.rec { background: #e8573f; } .ukey.on .ico.rec { background: #2a1208; }
+  .ukey .badge { position: absolute; font: 700 10px 'RA Serif', serif; padding: 2px 5px; border-radius: 3px; background: rgba(0, 0, 0, 0.35);
+    color: rgba(233, 225, 195, 0.9); pointer-events: none; }
+  .ukey.empty { border: 1.2px dashed rgba(233, 225, 195, 0.16); border-radius: 7px; box-sizing: border-box; }
+  .editing .ukey.empty { border-color: rgba(233, 225, 195, 0.35); }
+  .ukey.empty .plus { display: none; position: absolute; inset: 0; text-align: center; color: rgba(233, 225, 195, 0.45); font: 400 26px 'RA Serif', serif; }
+  .editing .ukey.empty .plus { display: flex; align-items: center; justify-content: center; }
+  .ukey .ring { position: absolute; border: 1px solid rgba(255, 179, 71, 0.3); border-radius: 8px; pointer-events: none; display: none; }
+  .editing .ukey .ring { display: block; } .ukey.sel .ring { border: 2px solid rgba(255, 179, 71, 0.9); }
+  .ktitle { position: absolute; height: 16px; pointer-events: auto; }
+  .ktitle .line { position: absolute; top: 0; height: 1.2px; background: rgba(233, 225, 195, 0.85); }
+  .ktitle .tick { position: absolute; top: 0; width: 1.2px; height: 8px; background: rgba(233, 225, 195, 0.85); }
+  .ktitle .txt { position: absolute; top: -8px; height: 16px; line-height: 16px; text-align: center; font: 700 12px 'RA Serif', serif; letter-spacing: 0.3em;
+    color: rgba(233, 225, 195, 0.85); white-space: nowrap; }
+  .ktitle .txt.err { color: #ffb347; letter-spacing: 0.12em; }
+  /* the setup panel: a display, amber on black glass */
+  #kpanel { position: absolute; display: none; z-index: 10; }
+  #kpanel > img { position: absolute; pointer-events: none; }
+  #kpanel .v { position: absolute; color: #ffb347; font-family: 'RA Serif', serif; text-shadow: 0 0 3px rgba(255, 179, 71, 0.35); white-space: nowrap; overflow: hidden; }
+  #kpanel .dim { opacity: 0.55; } #kpanel .faint { opacity: 0.4; }
+  #kpanel .box { border: 1px solid rgba(255, 179, 71, 0.35); border-radius: 3px; box-sizing: border-box; }
+  #kpanel .btn { border: 1px solid rgba(255, 179, 71, 0.5); border-radius: 3px; box-sizing: border-box; text-align: center; font-weight: 700; }
+  #kpanel .row.selrow { background: rgba(255, 179, 71, 0.16); }
+  #kpanel input { position: absolute; background: transparent; border: 1px solid rgba(255, 179, 71, 0.35); border-radius: 3px; box-sizing: border-box;
+    color: #ffb347; font-family: 'RA Serif', serif; font-weight: 700; padding: 0 10px; outline: none; -webkit-user-select: text; user-select: text;
+    text-shadow: 0 0 3px rgba(255, 179, 71, 0.35); caret-color: #ffb347; border-radius: 3px; }
+  #kpanel .sw { position: absolute; border-radius: 4px; }
+  #kpanel .sw.on { outline: 1.6px solid #ffb347; outline-offset: 3px; }
+  #kpanel .icn { position: absolute; border: 1px solid rgba(255, 179, 71, 0.3); border-radius: 3px; box-sizing: border-box; }
+  #kpanel .icn.on { border: 1.6px solid rgba(255, 179, 71, 0.9); }
+  #kpanel .icn i { position: absolute; inset: 6px; background: rgba(255, 179, 71, 0.85); -webkit-mask-size: contain; mask-size: contain;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-position: center; mask-position: center; }
+  #kpanel .tab { position: absolute; text-align: center; border-bottom: 1.5px solid transparent; font-weight: 700; }
+  #kpanel .tab.on { border-bottom-color: #ffb347; }
   /* SLEEP: the screen saver. Black, with the maker's mark faint and moving, so nothing stays in one place */
   #saver { position: fixed; inset: 0; z-index: 100; background: #000; opacity: 0; transition: opacity 0.8s; display: none; touch-action: none; }
   #saver.on { opacity: 1; }
@@ -53,11 +103,12 @@
 <body>
 <div id="stage"></div>
 <div id="stage2"></div>
+<div id="stage3"></div>
 <div id="saver"><div class="mark"><div class="r">RELUCTANT</div><div class="a">ASTRONAUT</div></div></div>
 <script>
 (function () {
   'use strict';
-  var stage = document.getElementById('stage'), stage2 = document.getElementById('stage2');
+  var stage = document.getElementById('stage'), stage2 = document.getElementById('stage2'), stage3 = document.getElementById('stage3');
   var saver = document.getElementById('saver'), mark = saver.firstChild, asleep = false, markTimer = 0, lastTouch = Date.now();
   var SLEEP_CC = 99, AUTO_SLEEP_MIN = 15;   // the SLEEP key is the Deck's own: never sent to Cubase
   // iPhone: the 852 x 393 panel; iPad: its own 1080 x 810 panel (larger keys, square corners)
@@ -74,7 +125,8 @@
   // (and Solo / Mute of the selected track)
   var FOLLOWS_CUBASE = { 20: 1, 21: 1, 23: 1, 24: 1, 25: 1, 26: 1, 41: 1, 58: 1, 59: 1, 63: 1, 64: 1,
     107: 1, 108: 1, 109: 1, 110: 1, 111: 1, 112: 1 };   // the channel screen: inserts bypassed, sends on
-  var CHANNEL_CC = 41, CLOSE_CC = 100;   // the iPad: CHANNEL opens the Deck's own channel screen, CLOSE goes back (neither is sent)
+  var CHANNEL_CC = 41, CLOSE_CC = 100, KEYS_CC = 98;   // KEYS (98) opens the Deck's own Stream Deck screen
+  var kdeck = null;   // the KEYS screen, when the iPad has one   // the iPad: CHANNEL opens the Deck's own channel screen, CLOSE goes back (neither is sent)
   var chan = null;   // the channel screen, when the iPad has one
   var strip = null;   // the iPad's fader, pan knob and display, when the panel has them
   // channels that can't be armed or monitored (Cubase names the selected channel's kind): Arm and Monitor are greyed out there
@@ -92,7 +144,7 @@
     var s = Math.min(sw / W, sh / H);
     view.s = s; view.portrait = portrait;
     var ox = (sw - W * s) / 2, oy = (sh - H * s) / 2;
-    stage.style.transform = stage2.style.transform = portrait
+    stage.style.transform = stage2.style.transform = stage3.style.transform = portrait
       ? 'translate(' + vw + 'px,0) rotate(90deg) translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')'
       : 'translate(' + ox + 'px,' + oy + 'px) scale(' + s + ')';
   }
@@ -101,7 +153,7 @@
 
   // ------------------------------------------------------------------ no scrolling, no zoom, no long-press menus
   ['touchstart', 'touchmove', 'touchend', 'gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu'].forEach(function (t) {
-    document.addEventListener(t, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false });
+    document.addEventListener(t, function (e) { if (e.target && e.target.tagName === 'INPUT') return; if (e.cancelable) e.preventDefault(); }, { passive: false });
   });
 
   // ------------------------------------------------------------------ talking to the bridge
@@ -139,6 +191,8 @@
       else if (m.t === 'text') { if (strip) strip.text(m.k, m.s); if (chan) chan.text(m.k, m.s); }
       else if (strip && m.t === 'time') strip.text(1, m.s);
       else if (m.t === 'cal') { if (strip) strip.cal(m.pts); if (chan) chan.cal(m.pts); }
+      else if (m.t === 'keys') { if (kdeck) kdeck.setup(m); }
+      else if (m.t === 'keyerr') { if (kdeck) kdeck.error(m.s); }
     };
     ws.onclose = function () { wsOpen = false; cubase = false; refreshAll(); releaseAll(); schedule(); };
     ws.onerror = function () { try { ws.close(); } catch (e) {} };
@@ -211,6 +265,8 @@
       if (!keys[k.cc]) keys[k.cc] = { els: [], on: false, releases: [] };
       keys[k.cc].els.push(el);
       if (k.cc === SLEEP_CC) attachLocal(hit, k.cc, goSleep);
+      else if (name === 'ipadkeys') attachLocal(hit, k.cc, function () { kdeck.local(k.id); });   // CLOSE, EDIT and the pages: the Deck's own
+      else if (k.cc === KEYS_CC) attachLocal(hit, k.cc, openKeys);
       else if (k.cc === CLOSE_CC) attachLocal(hit, k.cc, closeChannel);
       else if (k.cc === CHANNEL_CC && ALLP.ipadch) attachLocal(hit, k.cc, openChannel);
       else attach(hit, k.cc);
@@ -248,6 +304,14 @@
       buildKeys(stage2, L2, 'ipadch', V);
       chan = makeChannel(stage2, L2, V);
     }
+    if (ALLP.ipadkeys) {
+      var L3 = ALL.ipadkeys;
+      stage3.style.width = W + 'px'; stage3.style.height = H + 'px';
+      stage3.style.backgroundImage = 'url(assets/bg-ipadkeys.jpg' + V + ')';
+      stage3.style.backgroundSize = W + 'px ' + H + 'px';
+      buildKeys(stage3, L3, 'ipadkeys', V);
+      kdeck = makeKeysScreen(stage3, L3, V);
+    }
     fit(); refreshAll(); connect();
   };
   x.send();
@@ -262,6 +326,13 @@
   function closeChannel() {
     onChannel = false; releaseAll(); stage2.style.display = 'none'; stage.style.display = 'block'; if (strip) strip.dirty();
     if (feedback[CHANNEL_CC] > 63) pulse(CHANNEL_CC);
+  }
+
+  function openKeys() {
+    if (!kdeck) return; releaseAll(); stage.style.display = 'none'; stage2.style.display = 'none'; stage3.style.display = 'block'; kdeck.shown();
+  }
+  function closeKeys() {
+    releaseAll(); kdeck.hidden(); stage3.style.display = 'none'; stage.style.display = 'block'; if (strip) strip.dirty();
   }
 
   // ------------------------------------------------------------------ a fader and a pan knob (the iPad's main screen and its channel screen each have one)
@@ -582,7 +653,7 @@
     var AMBER = '255,179,71';
     var T = {}, check = false, fine = false;
     var NEED_SCRIPT = '2026-12-04a';
-    var PAGE_VERSION = '2026-12-04a';   // this page's own version: shown in the band menus and the check line   // the oldest Cubase script that has the channel screen's part
+    var PAGE_VERSION = '2026-12-29a';   // this page's own version: shown in the band menus and the check line   // the oldest Cubase script that has the channel screen's part
     var eqOff = {};   // per track: the EQ bypassed from the Deck
     function track() { return T[3] || ''; }
 
@@ -1086,6 +1157,250 @@
         if (k >= 0x2C && k <= 0x2F) band[k - 0x2C].type = s;
         dirty();
       }
+    };
+  }
+
+  // ------------------------------------------------------------------ KEYS: the iPad's own Stream Deck
+  // Three pages of 15 keys the user sets up: each runs one or more steps (a Cubase command, opening an app on the Mac,
+  // or one of the Mac's shortcuts, such as a Hue scene). The setup lives on the Mac (the bridge keeps it), so every Deck
+  // shows the same. EDIT turns the page into its own setup: tap a key, then choose what it does.
+  var ICONS = ['rec', 'play', 'stop', 'rew', 'ffw', 'cycle', 'click', 'mixer', 'zero', 'prev', 'next', 'addm', 'up', 'down', 'left', 'right'];
+  function makeKeysScreen(stg, L, V) {
+    var px = L.plate[0], py = L.plate[1], G = L.grid, pad = L.blankPad;
+    var setup = null, catalogue = [], apps = [], shortcuts = [], pageNo = 0, editing = false, sel = -1, selStep = -1, tab = 'cmd', query = '';
+    var cells = [], saveTimer = 0, errTimer = 0;
+    // the page's name over the grid, between printed lines, as the plate's brackets are
+    var title = document.createElement('div'); title.className = 'ktitle';
+    var tx0 = px + 40, tw = L.plate[2] - 80;
+    title.style.left = tx0 + 'px'; title.style.top = (py + L.titleY) + 'px'; title.style.width = tw + 'px';
+    var lineL = document.createElement('div'), lineR = document.createElement('div'), tickL = document.createElement('div'), tickR = document.createElement('div'), ttxt = document.createElement('div');
+    lineL.className = lineR.className = 'line'; tickL.className = tickR.className = 'tick'; ttxt.className = 'txt';
+    tickL.style.left = '0px'; tickR.style.right = '0px';
+    [lineL, lineR, tickL, tickR, ttxt].forEach(function (e) { title.appendChild(e); });
+    stg.appendChild(title);
+    function setTitle(text, err) {
+      ttxt.textContent = text; ttxt.className = 'txt' + (err ? ' err' : '');
+      var w = Math.min(tw - 80, text.length * (err ? 9.5 : 12) + 40);
+      ttxt.style.left = ((tw - w) / 2) + 'px'; ttxt.style.width = w + 'px';
+      lineL.style.left = '0px'; lineL.style.width = ((tw - w) / 2 - 12) + 'px';
+      lineR.style.left = ((tw + w) / 2 + 12) + 'px'; lineR.style.width = ((tw - w) / 2 - 12) + 'px';
+    }
+    title.addEventListener('pointerup', function () {   // in EDIT, the page's name can be changed
+      if (!editing || !setup) return;
+      var n = prompt('Name of page ' + (pageNo + 1) + ':', setup.pages[pageNo].name || '');
+      if (n !== null) { setup.pages[pageNo].name = n.trim().slice(0, 24); changed(); }
+    });
+    // the 15 places
+    for (var i = 0; i < 15; i++) (function (i) {
+      var r = G[i], el = document.createElement('div');
+      el.style.left = (px + r[0]) + 'px'; el.style.top = (py + r[1]) + 'px'; el.style.width = r[2] + 'px'; el.style.height = r[3] + 'px';
+      var up = document.createElement('img'), lit = document.createElement('img'); up.className = 'cap capUp'; lit.className = 'cap capLit'; up.draggable = lit.draggable = false; el.appendChild(up); el.appendChild(lit);
+      [up, lit].forEach(function (c) { c.style.left = (-pad) + 'px'; c.style.top = (-pad) + 'px'; c.style.width = (r[2] + 2 * pad) + 'px'; c.style.height = (r[3] + 2 * pad) + 'px'; });
+      var ico = document.createElement('div'); ico.className = 'ico'; el.appendChild(ico);
+      var lbl = document.createElement('div'); lbl.className = 'lbl'; el.appendChild(lbl);
+      var lt = document.createElement('span'); lbl.appendChild(lt);
+      var badge = document.createElement('div'); badge.className = 'badge'; badge.style.right = '9px'; badge.style.top = '9px'; el.appendChild(badge);
+      var plus = document.createElement('div'); plus.className = 'plus'; plus.textContent = '+'; el.appendChild(plus);
+      var ring = document.createElement('div'); ring.className = 'ring'; ring.style.left = ring.style.top = '-4px'; ring.style.right = ring.style.bottom = '-4px'; el.appendChild(ring);
+      stg.appendChild(el);
+      var c = { el: el, up: up, lit: lit, ico: ico, lbl: lbl, lt: lt, badge: badge, r: r, shown: '' };
+      cells.push(c);
+      var pointers = 0;
+      el.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (!setup) return;
+        if (editing) { choose(i); return; }
+        var k = setup.pages[pageNo].keys[i]; if (!k) return;
+        try { el.setPointerCapture(e.pointerId); } catch (x) {}
+        pointers++; el.classList.add('on');
+        if (pointers === 1 && wsOpen) { try { ws.send(JSON.stringify({ t: 'run', steps: k.steps })); } catch (x) {} }   // on the way down: at once
+      }, { passive: false });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (t) {
+        el.addEventListener(t, function () { if (pointers > 0) { pointers--; if (!pointers) el.classList.remove('on'); } });
+      });
+    })(i);
+    function drawKey(i) {
+      var c = cells[i], k = setup ? setup.pages[pageNo].keys[i] : null;
+      c.el.className = 'ukey' + (k ? ' ' + (k.colour === 'cream' ? 'cream' : 'red') : ' empty') + (editing && i === sel ? ' sel' : '');
+      c.up.style.display = c.lit.style.display = k ? '' : 'none';
+      c.ico.style.display = c.lbl.style.display = c.badge.style.display = k ? '' : 'none';
+      if (!k) return;
+      var col = k.colour === 'cream' ? 'cream' : 'red';
+      if (c.shown !== col) { c.up.src = 'assets/keyblank-' + col + '-up.png' + V; c.lit.src = 'assets/keyblank-' + col + '-down.png' + V; c.shown = col; }
+      var w = c.r[2], h = c.r[3], hasIcon = k.icon && ICONS.indexOf(k.icon) >= 0;
+      c.ico.className = 'ico' + (k.icon === 'rec' ? ' rec' : '');
+      if (hasIcon) {
+        var is = 46; c.ico.style.width = c.ico.style.height = is + 'px';
+        c.ico.style.left = ((w - is) / 2) + 'px'; c.ico.style.top = ((h - 26) / 2 - is / 2) + 'px';
+        c.ico.style.webkitMaskImage = c.ico.style.maskImage = 'url(assets/icon-' + k.icon + '.png' + V + ')';
+        c.ico.style.display = '';
+      } else c.ico.style.display = 'none';
+      // the label: as on the suite's keys, letter-spaced; a long one made smaller until it fits
+      var size = hasIcon ? 15 : 20, kern = hasIcon ? 0.2 : 0.22;
+      c.lt.textContent = k.label || '';
+      for (var tries = 0; tries < 12; tries++) {
+        c.lbl.style.fontSize = size + 'px'; c.lbl.style.letterSpacing = kern + 'em';
+        if (c.lt.offsetWidth <= w - 16 || size <= 10) break;   // (hidden, nothing measures: it is drawn again when shown)
+        size -= 1;
+      }
+      c.lbl.style.top = hasIcon ? (h - 36) + 'px' : ((h - size * 1.2) / 2) + 'px';
+      c.lbl.style.lineHeight = (size * 1.2) + 'px';
+      var n = (k.steps || []).length;
+      c.badge.style.display = n > 1 ? '' : 'none'; c.badge.textContent = '\u00d7' + n;
+    }
+    function drawAll() {
+      if (!setup) { setTitle('WAITING FOR THE MAC'); return; }
+      stg.classList.toggle('editing', editing);
+      for (var i = 0; i < 15; i++) drawKey(i);
+      var p = setup.pages[pageNo];
+      setTitle('PAGE ' + (pageNo + 1) + '  \u00b7  ' + (p.name || '').toUpperCase());
+      ['pg1', 'pg2', 'pg3'].forEach(function (id, j) { var cc = 102 + j; held[cc] = j === pageNo; refreshKey(cc); });
+      held[101] = editing; refreshKey(101);
+      drawPanel();
+    }
+    function changed() {   // the setup changed here: shown at once, sent to the Mac a moment later (it keeps it, and tells the other Decks)
+      drawAll();
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(function () { if (wsOpen) { try { ws.send(JSON.stringify({ t: 'keys', setup: setup })); } catch (e) {} } }, 300);
+    }
+
+    // ---- the setup panel
+    var P = L.panel, A = L.panelArea, Gl = L.glass;
+    var panel = document.createElement('div'); panel.id = 'kpanel';
+    panel.style.left = (px + A[0]) + 'px'; panel.style.top = (py + A[1]) + 'px'; panel.style.width = A[2] + 'px'; panel.style.height = A[3] + 'px';
+    var pimg = img('assets/keys-panel.png' + V, '', panel); pimg.style.left = '0px'; pimg.style.top = '0px'; pimg.style.width = A[2] + 'px'; pimg.style.height = A[3] + 'px';
+    var body = document.createElement('div'); body.style.position = 'absolute';
+    var gx = Gl[0] - A[0], gy = Gl[1] - A[1];
+    body.style.left = gx + 'px'; body.style.top = gy + 'px'; body.style.width = Gl[2] + 'px'; body.style.height = Gl[3] + 'px';
+    panel.appendChild(body);
+    var sheen = img('assets/keys-sheen.png' + V, '', panel); sheen.style.left = gx + 'px'; sheen.style.top = gy + 'px'; sheen.style.width = Gl[2] + 'px'; sheen.style.height = Gl[3] + 'px';
+    stg.appendChild(panel);
+    function el(tag, cls, x, y, w, h, text, size, parent) {
+      var e = document.createElement(tag); if (cls) e.className = cls;
+      e.style.position = 'absolute'; e.style.left = x + 'px'; e.style.top = y + 'px';
+      if (w) e.style.width = w + 'px'; if (h) { e.style.height = h + 'px'; e.style.lineHeight = h + 'px'; }
+      if (size) e.style.fontSize = size + 'px';
+      if (text !== undefined && text !== null) e.textContent = text;
+      (parent || body).appendChild(e); return e;
+    }
+    function tap(e, fn) { e.style.pointerEvents = 'auto'; e.addEventListener('pointerup', function (ev) { ev.preventDefault(); fn(); }); return e; }
+    // the panel's three columns: the key itself, its steps, and what a step does
+    var c1 = 10, c2 = 300, c3 = 640, cw3 = Gl[2] - c3 - 8;
+    var labelIn, searchIn;
+    function drawPanel() {
+      panel.style.display = editing && sel >= 0 ? 'block' : 'none';
+      if (!editing || sel < 0 || !setup) return;
+      var k = setup.pages[pageNo].keys[sel];
+      var keepLabel = document.activeElement === labelIn, keepSearch = document.activeElement === searchIn;
+      if (!keepLabel && !keepSearch) body.innerHTML = '';
+      else Array.prototype.slice.call(body.children).forEach(function (ch) { if (ch !== labelIn && ch !== searchIn) body.removeChild(ch); });
+      el('div', 'v dim', c1, 4, 260, 16, 'KEY ' + (sel + 1) + '  \u00b7  PAGE ' + (pageNo + 1), 10);
+      if (!k) {   // an empty place: what to make of it
+        el('div', 'v', c1, 34, 260, 20, 'AN EMPTY KEY', 15).style.fontWeight = '700';
+        tap(el('div', 'v btn', c1, 66, 170, 32, '+ MAKE A KEY HERE', 11), function () {
+          setup.pages[pageNo].keys[sel] = { label: 'NEW KEY', colour: 'red', icon: '', steps: [] }; selStep = -1; changed();
+        });
+        tap(el('div', 'v btn', c1, Gl[3] - 44, 100, 32, 'DONE', 11), function () { sel = -1; drawAll(); });
+        return;
+      }
+      el('div', 'v dim', c1, 30, 200, 14, 'LABEL', 9.5);
+      if (!keepLabel) {
+        labelIn = document.createElement('input'); labelIn.type = 'text'; labelIn.maxLength = 24; labelIn.autocapitalize = 'characters'; labelIn.spellcheck = false;
+        labelIn.style.left = c1 + 'px'; labelIn.style.top = '46px'; labelIn.style.width = '250px'; labelIn.style.height = '32px'; labelIn.style.fontSize = '15px';
+        labelIn.addEventListener('input', function () { var kk = setup.pages[pageNo].keys[sel]; if (kk) { kk.label = labelIn.value.toUpperCase(); drawKey(sel); clearTimeout(saveTimer); saveTimer = setTimeout(function () { changed(); }, 600); } });
+        labelIn.addEventListener('keydown', function (e) { if (e.key === 'Enter') labelIn.blur(); });
+        labelIn.addEventListener('blur', function () { changed(); });
+        body.appendChild(labelIn);
+      }
+      if (!keepLabel) labelIn.value = k.label || '';
+      el('div', 'v dim', c1, 92, 200, 14, 'COLOUR', 9.5);
+      [['red', '#8f3126'], ['cream', '#f6efd8']].forEach(function (s, j) {
+        var sw = el('div', 'sw' + (k.colour === s[0] ? ' on' : ''), c1 + j * 60, 110, 50, 30); sw.style.background = s[1];
+        tap(sw, function () { k.colour = s[0]; changed(); });
+      });
+      el('div', 'v dim', c1, 152, 200, 14, 'SYMBOL', 9.5);
+      [''].concat(ICONS).forEach(function (n, j) {
+        var x = c1 + (j % 9) * 29, y = 170 + Math.floor(j / 9) * 29;
+        var b = el('div', 'icn' + ((k.icon || '') === n ? ' on' : ''), x, y, 26, 26);
+        if (n) { var ii = document.createElement('i'); ii.style.webkitMaskImage = ii.style.maskImage = 'url(assets/icon-' + n + '.png' + V + ')'; b.appendChild(ii); }
+        else { var d = el('div', 'v', 0, 0, 24, 24, '\u2014', 11, b); d.style.textAlign = 'center'; }
+        tap(b, function () { k.icon = n; changed(); });
+      });
+      tap(el('div', 'v btn faint', c1, Gl[3] - 44, 120, 32, 'CLEAR KEY', 11), function () {
+        if (confirm('Clear this key?')) { setup.pages[pageNo].keys[sel] = null; changed(); }
+      });
+      tap(el('div', 'v btn', c1 + 132, Gl[3] - 44, 100, 32, 'DONE', 11), function () { if (labelIn) labelIn.blur(); sel = -1; drawAll(); });
+      // the steps: what the key does, in order
+      el('div', 'v dim', c2, 4, 200, 16, 'STEPS', 10);
+      var steps = k.steps || (k.steps = []);
+      steps.forEach(function (st, j) {
+        var y = 26 + j * 36;
+        var row = el('div', 'v box row' + (j === selStep ? ' selrow' : ''), c2, y, 310, 32);
+        el('div', 'v faint', 8, 0, 14, 32, String(j + 1), 11, row).style.fontWeight = '700';
+        var kind = st.k === 'cmd' ? (st.id.split('/')[0] === 'Deck' ? 'CUBASE' : 'CUBASE \u00b7 ' + st.id.split('/')[0].toUpperCase()) : st.k === 'app' ? 'OPEN APP' : 'SHORTCUT';
+        el('div', 'v faint', 28, 2, 240, 12, kind, 8, row).style.lineHeight = '12px';
+        var nm = st.k === 'cmd' ? cmdLabel(st.id) : st.name;
+        var t = el('div', 'v', 28, 13, 250, 18, nm, 12, row); t.style.lineHeight = '18px'; t.style.fontWeight = '700';
+        tap(row, function () { selStep = j; tab = st.k; query = ''; if (searchIn) searchIn.value = ''; drawPanel(); });
+        var x = tap(el('div', 'v faint', 284, 0, 24, 32, '\u2715', 11, row), function () { steps.splice(j, 1); selStep = -1; changed(); });
+        x.style.textAlign = 'center';
+        x.addEventListener('pointerup', function (ev) { ev.stopPropagation(); });
+      });
+      if (steps.length < 6) tap(el('div', 'v btn', c2, 26 + steps.length * 36, 150, 30, '+ ADD STEP', 11), function () { selStep = steps.length; drawPanel(); });
+      el('div', 'v faint', c2, Gl[3] - 22, 320, 14, steps.length > 1 ? 'The steps run one after another, a moment apart.' : 'Tap a step to change it; + ADD STEP for more.', 9);
+      // what a step does: Cubase, an app, a shortcut; searched by typing
+      var adding = selStep >= steps.length, target = selStep >= 0;
+      el('div', 'v dim', c3, 4, cw3, 16, !target ? 'CHOOSE A STEP' : adding ? 'STEP ' + (selStep + 1) + ' (NEW)' : 'STEP ' + (selStep + 1), 10);
+      if (!target) { if (!keepSearch) searchIn = null; return; }
+      [['cmd', 'CUBASE'], ['app', 'OPEN APP'], ['sc', 'SHORTCUT']].forEach(function (t, j) {
+        tap(el('div', 'v tab' + (tab === t[0] ? ' on' : ''), c3 + j * (cw3 / 3), 22, cw3 / 3 - 6, 22, t[1], 10), function () { tab = t[0]; query = ''; if (searchIn) searchIn.value = ''; drawPanel(); });
+      });
+      if (!keepSearch) {
+        searchIn = document.createElement('input'); searchIn.type = 'text'; searchIn.placeholder = 'type to search'; searchIn.spellcheck = false; searchIn.autocapitalize = 'off';
+        searchIn.style.left = c3 + 'px'; searchIn.style.top = '50px'; searchIn.style.width = cw3 + 'px'; searchIn.style.height = '30px'; searchIn.style.fontSize = '12px';
+        searchIn.addEventListener('input', function () { query = searchIn.value; drawPanel(); });
+        body.appendChild(searchIn);
+      }
+      var list = tab === 'cmd' ? catalogue.map(function (c) { return { label: c.label, sub: c.cat === 'Deck' ? 'DECK' : c.cat.toUpperCase(), step: { k: 'cmd', id: c.id } }; })
+        : tab === 'app' ? apps.map(function (a) { return { label: a, sub: 'APP', step: { k: 'app', name: a } }; })
+        : shortcuts.map(function (s) { return { label: s, sub: 'SHORTCUT', step: { k: 'sc', name: s } }; });
+      var q = query.trim().toLowerCase();
+      if (q) list = list.filter(function (it) { return (it.label + ' ' + it.sub).toLowerCase().indexOf(q) >= 0; });
+      if (!list.length) el('div', 'v faint', c3 + 4, 90, cw3, 20, tab === 'sc' ? 'No shortcuts found on the Mac' + (q ? ' with that name' : '') : 'Nothing found', 10);
+      list.slice(0, 6).forEach(function (it, j) {
+        var y = 86 + j * 30;
+        var row = el('div', 'v row', c3 - 4, y, cw3 + 4, 28);
+        el('div', 'v', 8, 0, cw3 - 110, 28, it.label, 12, row);
+        var sb = el('div', 'v faint', cw3 - 104, 0, 100, 28, it.sub, 8, row); sb.style.textAlign = 'right';
+        tap(row, function () {
+          if (selStep >= steps.length) steps.push(it.step); else steps[selStep] = it.step;
+          if (!k.label || k.label === 'NEW KEY') k.label = it.label.toUpperCase().slice(0, 24);
+          selStep = -1; query = ''; if (searchIn) { searchIn.value = ''; searchIn.blur(); } changed();
+        });
+      });
+      if (list.length > 6) el('div', 'v faint', c3 + 4, 86 + 6 * 30, cw3, 14, (list.length - 6) + ' more: type to narrow it down', 9);
+    }
+    function cmdLabel(id) { for (var i = 0; i < catalogue.length; i++) if (catalogue[i].id === id) return catalogue[i].label; return id.split('/').slice(1).join('/'); }
+    function choose(i) { sel = i; selStep = -1; tab = 'cmd'; query = ''; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); drawAll(); }
+    drawAll();
+    return {
+      setup: function (m) {
+        catalogue = m.catalogue || []; apps = m.apps || []; shortcuts = m.shortcuts || [];
+        if (document.activeElement === labelIn && setup) return;   // (typing here: the Mac's echo of another Deck waits)
+        setup = m.setup; if (pageNo >= setup.pages.length) pageNo = 0;
+        drawAll();
+      },
+      error: function (s) {   // a step that couldn't run: said where the page's name is, for a few seconds
+        setTitle(s, true); clearTimeout(errTimer);
+        errTimer = setTimeout(drawAll, 4000);
+      },
+      local: function (id) {
+        if (id === 'close') { if (labelIn) labelIn.blur(); editing = false; sel = -1; closeKeys(); }
+        else if (id === 'edit') { editing = !editing; sel = -1; if (editing && wsOpen) { try { ws.send(JSON.stringify({ t: 'keys?' })); } catch (e) {} } drawAll(); }
+        else if (/^pg\d$/.test(id)) { pageNo = +id.slice(2) - 1; sel = -1; drawAll(); }
+      },
+      shown: function () { drawAll(); },
+      hidden: function () { editing = false; sel = -1; }
     };
   }
 

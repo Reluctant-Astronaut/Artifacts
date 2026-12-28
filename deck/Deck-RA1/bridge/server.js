@@ -18,6 +18,11 @@
  *                       0x33-0x35 send names, 0x36-0x38 send levels, 0x39 the script's report
  *   {t:'status', midi, cubase}
  *   {t:'cal', pts}      the fader's scale as Cubase really has it: [[position 0..16383, dB], ...], learned as the fader moves
+ *   {t:'keys', setup, catalogue, apps, shortcuts}   the iPad's KEYS screen: its pages of keys (both ways: the iPad sends a changed
+ *                       setup back, the bridge keeps it and tells every other Deck), and what a key can do
+ *   {t:'run', steps}    a KEYS key pressed: its steps, run here one after another ({k:'cmd', id} a Cubase command,
+ *                       {k:'app', name} open an app, {k:'sc', name} run a shortcut from the Shortcuts app)
+ *   {t:'keyerr', s}     a step that couldn't run (a shortcut or an app that isn't there)
  */
 'use strict';
 
@@ -212,6 +217,115 @@ if (DEMO) {
   }, 50);
 }
 
+// ---------- KEYS: the iPad's own Stream Deck ----------
+// The Cubase commands a key can run are listed in the Cubase script itself (between DECK-CATALOGUE-START and -END), each
+// on a note of its own: its place in the list is the note, on MIDI channel 15 for the first 128 and 16 for the next.
+const { execFile } = require('child_process');
+const SCRIPT_FILE = path.join(__dirname, '..', 'cubase', 'ReluctantAstronaut', 'DeckRA1', 'ReluctantAstronaut_DeckRA1.js');
+let catalogue = [];
+function loadCatalogue() {
+  try {
+    const src = fs.readFileSync(SCRIPT_FILE, 'utf8');
+    const m = /DECK-CATALOGUE-START([\s\S]*?)DECK-CATALOGUE-END/.exec(src);
+    const list = new Function(m[1].replace(/^\s*var\s+CATALOGUE\s*=\s*/m, 'return ').replace(/\]\s*$/, ']'))();
+    catalogue = list.map((c, i) => ({ id: c[0] + '/' + c[1], cat: c[0], label: c[2] || c[1], note: i }));
+  } catch (e) { console.error('  ! The KEYS command list could not be read from the Cubase script: ' + e.message); }
+}
+loadCatalogue();
+// The apps a key can open, and the shortcuts it can run, as this Mac has them (looked up again now and then)
+let apps = [], shortcuts = [];
+function lookAround() {
+  const found = new Set();
+  ['/Applications', '/Applications/Utilities', '/System/Applications', path.join(os.homedir(), 'Applications')].forEach(dir => {
+    try { fs.readdirSync(dir).forEach(f => { if (f.endsWith('.app')) found.add(f.slice(0, -4)); }); } catch (e) {}
+  });
+  apps = Array.from(found).sort((a, b) => a.localeCompare(b));
+  execFile('shortcuts', ['list'], { timeout: 8000 }, (err, out) => {
+    if (!err) shortcuts = out.split('\n').map(s => s.trim()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  });
+}
+lookAround();
+setInterval(lookAround, 60000);
+// The setup: three pages of 15 keys. Kept on the Mac, so every Deck shows the same and nothing is lost with the iPad.
+const KEYS_FILE = path.join(CAL_DIR, 'keys.json');
+const cmd = (id) => ({ k: 'cmd', id });
+const DEFAULT_KEYS = {
+  pages: [
+    { name: 'Session', keys: [
+      { label: 'INSTR TRACK', colour: 'cream', steps: [cmd('Add Track/Instrument')] },
+      { label: 'GROUP TRACK', colour: 'cream', steps: [cmd('Add Track/Group Channel')] },
+      { label: 'DUPLICATE', colour: 'cream', steps: [cmd('Project/Duplicate Tracks')] },
+      { label: 'TIDAL', colour: 'cream', steps: [{ k: 'app', name: 'TIDAL' }] },
+      null,
+      { label: 'UNSOLO ALL', colour: 'red', steps: [cmd('Edit/Deactivate All Solo States')] },
+      { label: 'UNMUTE ALL', colour: 'red', steps: [cmd('Edit/Deactivate All Mute States')] },
+      { label: 'MASTER', colour: 'red', icon: 'mixer', steps: [cmd('Deck/Master Channel Settings')] },
+      { label: 'BOUNCE', colour: 'red', steps: [cmd('Edit/Select All'), cmd('Transport/Locators to Selection'), cmd('File/Export Audio Mixdown')] },
+      null, null, null, null, null, null] },
+    { name: 'Edit', keys: [
+      { label: 'SPLIT', colour: 'red', steps: [cmd('Edit/Split At Cursor')] },
+      { label: 'MUTE EVENT', colour: 'red', steps: [cmd('Edit/Mute/Unmute Objects')] },
+      { label: 'REVERSE', colour: 'red', steps: [cmd('Process/Reverse')] },
+      { label: 'RENDER', colour: 'red', steps: [cmd('Render in Place/Render (with Current Settings)')] },
+      null, null, null, null, null, null, null, null, null, null, null] },
+    { name: 'Lights', keys: [
+      { label: 'BRIGHT', colour: 'cream', steps: [{ k: 'sc', name: 'Studio Bright' }] },
+      { label: 'RECORD', colour: 'cream', steps: [{ k: 'sc', name: 'Studio Record' }] },
+      { label: 'MIX', colour: 'cream', steps: [{ k: 'sc', name: 'Studio Mix' }] },
+      { label: 'EVENING', colour: 'cream', steps: [{ k: 'sc', name: 'Studio Evening' }] },
+      { label: 'LIGHTS OFF', colour: 'red', steps: [{ k: 'sc', name: 'Studio Lights Off' }] },
+      null, null, null, null, null, null, null, null, null, null] }
+  ]
+};
+let keysSetup = null;
+try { keysSetup = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8')); } catch (e) {}
+function cleanSetup(s) {   // what the iPad sends back is checked: three pages of 15, each key a label, a colour, a symbol and its steps
+  if (!s || !Array.isArray(s.pages)) return null;
+  const str = (v, n) => String(v === undefined || v === null ? '' : v).slice(0, n);
+  return { pages: s.pages.slice(0, 3).map(p => ({ name: str(p && p.name, 24), keys: Array.from({ length: 15 }, (_, i) => {
+    const k = p && Array.isArray(p.keys) ? p.keys[i] : null;
+    if (!k) return null;
+    const steps = (Array.isArray(k.steps) ? k.steps : []).slice(0, 8).map(st => st && (st.k === 'cmd' ? { k: 'cmd', id: str(st.id, 120) }
+      : st.k === 'app' ? { k: 'app', name: str(st.name, 120) } : st.k === 'sc' ? { k: 'sc', name: str(st.name, 120) } : null)).filter(Boolean);
+    return { label: str(k.label, 24), colour: k.colour === 'cream' ? 'cream' : 'red', icon: str(k.icon, 16), steps };
+  }) })) };
+}
+keysSetup = cleanSetup(keysSetup) || DEFAULT_KEYS;
+while (keysSetup.pages.length < 3) keysSetup.pages.push(DEFAULT_KEYS.pages[keysSetup.pages.length]);
+function keysMessage() { return { t: 'keys', setup: keysSetup, catalogue: catalogue.map(c => ({ id: c.id, cat: c.cat, label: c.label })), apps, shortcuts }; }
+function saveKeys() { fs.mkdir(CAL_DIR, { recursive: true }, () => fs.writeFile(KEYS_FILE, JSON.stringify(keysSetup, null, 1), () => {})); }
+// A key's steps, one after another, a moment apart (Cubase finishes one command before the next arrives)
+let running = Promise.resolve();
+function runSteps(steps) {
+  running = running.then(async () => {
+    for (const st of steps) {
+      await runStep(st);
+      await new Promise(r => setTimeout(r, 300));
+    }
+  }).catch(() => {});
+}
+function runStep(st) {
+  return new Promise(resolve => {
+    if (st.k === 'cmd') {
+      const c = catalogue.find(x => x.id === st.id);
+      if (!c) { broadcast({ t: 'keyerr', s: 'NOT IN THE LIST: ' + st.id }); return resolve(); }
+      if (DEMO) { console.log('  KEYS: ' + c.id); return resolve(); }
+      if (!midiOk) return resolve();
+      const ch = 14 + (c.note >> 7), n = c.note & 127;
+      midiOut.sendMessage([0x90 | ch, n, 127]);
+      setTimeout(() => { midiOut.sendMessage([0x80 | ch, n, 0]); resolve(); }, 60);
+    } else if (st.k === 'app') {
+      if (apps.indexOf(st.name) < 0) { broadcast({ t: 'keyerr', s: 'NO APP CALLED ' + st.name.toUpperCase() }); return resolve(); }
+      if (DEMO) { console.log('  KEYS: open ' + st.name); return resolve(); }
+      execFile('open', ['-a', st.name], () => resolve());
+    } else if (st.k === 'sc') {
+      if (shortcuts.indexOf(st.name) < 0) { broadcast({ t: 'keyerr', s: 'NO SHORTCUT CALLED ' + st.name.toUpperCase() }); lookAround(); return resolve(); }
+      if (DEMO) { console.log('  KEYS: shortcut ' + st.name); return resolve(); }
+      execFile('shortcuts', ['run', st.name], { timeout: 30000 }, (err) => { if (err) broadcast({ t: 'keyerr', s: 'THE SHORTCUT ' + st.name.toUpperCase() + ' FAILED' }); resolve(); });
+    } else resolve();
+  });
+}
+
 // ---------- HTTP ----------
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript', '.css': 'text/css',
@@ -250,10 +364,19 @@ wss.on('connection', ws => {
   Object.keys(cc14State).forEach(cc => ws.send(JSON.stringify({ t: 'cc14', cc: Number(cc), v: cc14State[cc] })));
   ws.send(JSON.stringify({ t: 'cal', pts: calPoints() }));
   Object.keys(texts).forEach(k => ws.send(JSON.stringify({ t: 'text', k: Number(k), s: texts[k] })));
+  ws.send(JSON.stringify(keysMessage()));
   ws.on('message', data => {
     let m; try { m = JSON.parse(data); } catch (e) { return; }
     if (m.t === 'cc' && Number.isInteger(m.cc) && Number.isInteger(m.v)) sendCC(m.cc, m.v);
     if (m.t === 'cc14' && Number.isInteger(m.cc) && m.cc >= 70 && m.cc <= 82 && Number.isInteger(m.v)) sendCC14(m.cc, m.v);
+    if (m.t === 'keys') {   // the iPad changed its keys: keep them, and show every other Deck
+      const s = cleanSetup(m.setup); if (!s) return;
+      keysSetup = s; saveKeys();
+      const out = JSON.stringify(keysMessage());
+      wss.clients.forEach(c => { if (c !== ws && c.readyState === 1) c.send(out); });
+    }
+    if (m.t === 'keys?') ws.send(JSON.stringify(keysMessage()));   // (the iPad asks again: the Mac's apps and shortcuts, looked up afresh)
+    if (m.t === 'run' && Array.isArray(m.steps)) runSteps(m.steps.slice(0, 8));
   });
   ws.on('close', () => console.log('  iPhone disconnected'));
 });

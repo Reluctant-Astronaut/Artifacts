@@ -61,7 +61,7 @@ static KeyInfo info (const String& id)
         { "trkup", { 61, "UP", "up" } }, { "trkdown", { 62, "DOWN", "down" } },
         { "solo", { 63, "SOLO", "" } }, { "playstop", { 23, "PLAY  \xc2\xb7  STOP", "playstop" } }, { "mute", { 64, "MUTE", "" } }, { "trkleft", { 61, "", "left" } }, { "trkright", { 62, "", "right" } },
         { "newver", { 53, "NEW VERSION", "" } }, { "arm", { 58, "ARM", "" } }, { "monitor", { 59, "MONITOR", "" } },
-        { "sleep", { 99, "SLEEP", "" } } };   // 99: never sent to Cubase; the Deck darkens its own screen
+        { "sleep", { 99, "SLEEP", "" } }, { "keys", { 98, "KEYS", "" } } };   // 98: the Deck's own, opens its KEYS screen   // 99: never sent to Cubase; the Deck darkens its own screen
     return m.at (id);
 }
 
@@ -949,6 +949,9 @@ static Layout ipadUF (UFExtras& X)
     {   // SLEEP: a small key in the header, left of LINK. It darkens the Deck (screen saver); tap anywhere to wake.
         const auto ki = info ("sleep");
         L.keys.push_back ({ "sleep", ki.cc, ki.label, "", { W - 84.0f - 56.0f - 104.0f, 23.0f, 104.0f, 40.0f }, false });
+        // KEYS, beside it: the Deck's own Stream Deck screen
+        const auto kk = info ("keys");
+        L.keys.push_back ({ "keys", kk.cc, kk.label, "", { W - 84.0f - 56.0f - 104.0f - 12.0f - 104.0f, 23.0f, 104.0f, 40.0f }, false, true });
     }
     auto bracket = [&] (const char* t, float x, float w, float y) { L.brackets.push_back ({ t, Rectangle<int> ((int) x - 8, (int) y, (int) w + 16, 10) }); };
     // ---- one grid for both halves: the display's top and bottom, the transport's rows
@@ -1554,6 +1557,166 @@ static Image composeChannel (float scale)
     }
     return img;
 }
+// ---- KEYS: the iPad's own Stream Deck. A page of 24 keys you set up yourself, four pages of them; each key runs a
+// Cubase command, or several in a row. EDIT turns the page into its own setup: tap a key, then choose what it does
+struct KeyCell { String label, icon; int colour; int steps; };   // colour: 0 red, 1 cream, 2 aged cream
+static Layout ipadKeys()
+{
+    Layout L; L.name = "ipadkeys"; L.screenW = 1080; L.screenH = 810;
+    L.fullScreen = true; L.cornerR = 0.0f; L.pxScale = 2.0f;
+    L.armrestH = 56.0f;
+    L.plate = { 10.0f, 10.0f, 1060.0f, (float) L.screenH - 10.0f - L.armrestH };
+    const float W = L.plate.getWidth();
+    L.title = { 50.0f, 22.0f }; L.titleSize = 36.0f;
+    L.lamps.push_back ({ "link", -1, "link", { W - 84.0f, 42.0f } });
+    L.linkScale = 1.6f; L.linkLabel = { W - 84.0f, 69.0f };
+    L.grooveY = 96.0f;
+    L.maker = {};
+    L.keys.push_back ({ "close", 100, "CLOSE", "", { W - 84.0f - 56.0f - 128.0f, 23.0f, 128.0f, 40.0f }, false });
+    L.keys.push_back ({ "edit", 101, "EDIT", "", { W - 84.0f - 56.0f - 128.0f - 12.0f - 104.0f, 23.0f, 104.0f, 40.0f }, false, true });
+    for (int i = 0; i < 3; ++i)   // the pages: Session, Edit, Lights
+        L.keys.push_back ({ "pg" + String (i + 1), 102 + i, String (i + 1), "", { 426.0f + (float) i * 60.0f, 23.0f, 52.0f, 40.0f }, false, true });
+    return L;
+}
+static Rectangle<float> keysGrid (const Layout& L, int c, int r)
+{
+    const float x0 = 40.0f, y0 = 136.0f, gw = L.plate.getWidth() - 80.0f, gh = 700.0f - y0, gx = 16.0f, gy = 18.0f;
+    const float kw = (gw - 4.0f * gx) / 5.0f, kh = (gh - 2.0f * gy) / 3.0f;
+    return { x0 + (float) c * (kw + gx), y0 + (float) r * (kh + gy), kw, kh };
+}
+static Image composeKeys (float scale, bool editing, int pageNo = 1)
+{
+    Layout L = ipadKeys();
+    Image img = renderBackground (L, scale);
+    Graphics g (img);
+    g.addTransform (AffineTransform::scale (scale));
+    g.addTransform (AffineTransform::translation (L.plate.getX(), L.plate.getY()));
+    const auto plateW = L.plate.getWidth();
+    // the page's name, printed beside the page keys, as the bracket over the grid
+    L.brackets.clear();
+    {
+        g.setColour (Colour (0xffe9e1c3).withAlpha (0.85f));
+        g.setFont (KintsugiFonts::serif (12.0f, true).withExtraKerningFactor (0.3f));
+        const float y = 114.0f;
+        const String t = String::fromUTF8 (pageNo == 1 ? "PAGE 1  \xc2\xb7  SESSION" : "PAGE 2  \xc2\xb7  EDIT");
+        const float tw = 260.0f, cx = plateW * 0.5f;
+        g.drawText (t, Rectangle<float> (cx - tw * 0.5f, y - 8.0f, tw, 16.0f), Justification::centred);
+        g.fillRect (40.0f, y, cx - tw * 0.5f - 52.0f, 1.2f); g.fillRect (40.0f, y, 1.2f, 8.0f);
+        g.fillRect (cx + tw * 0.5f + 12.0f, y, plateW - 40.0f - (cx + tw * 0.5f + 12.0f), 1.2f); g.fillRect (plateW - 41.2f, y, 1.2f, 8.0f);
+    }
+    // page 1, the session: tracks across the top, mixing in the middle, the master and the bounce below
+    const KeyCell page1[15] = {
+        { "AUDIO TRACK", "", 1, 0 },  { "INSTR TRACK", "", 1, 0 },  { "GROUP TRACK", "", 1, 0 },  { "FX TRACK", "", 1, 0 },     { "FOLDER", "", 1, 0 },
+        { "DUPLICATE", "", 1, 0 },    { "LANES", "", 1, 0 },        { "UNSOLO ALL", "", 0, 0 },   { "UNMUTE ALL", "", 0, 0 },   { "MASTER", "mixer", 0, 0 },
+        { "BOUNCE", "", 0, 3 },       { "", "", -1, 0 },            { "", "", -1, 0 },            { "", "", -1, 0 },            { "", "", -1, 0 } };
+    // page 2, editing: cut and print across the top, snap and grid below
+    const KeyCell page2[15] = {
+        { "SPLIT", "", 0, 0 },        { "MUTE EVENT", "", 0, 0 },   { "DELETE", "", 0, 0 },       { "REVERSE", "", 0, 0 },      { "RENDER", "", 0, 0 },
+        { "SNAP", "", 1, 0 },         { "GRID", "", 1, 0 },         { "", "", -1, 0 },            { "", "", -1, 0 },            { "", "", -1, 0 },
+        { "", "", -1, 0 },            { "", "", -1, 0 },            { "", "", -1, 0 },            { "", "", -1, 0 },            { "", "", -1, 0 } };
+    const KeyCell* cells = pageNo == 1 ? page1 : page2;
+    for (int i = 0; i < 15; ++i)
+    {
+        const auto& c = cells[i];
+        const auto r = keysGrid (L, i % 5, i / 5);
+        if (c.colour < 0)   // an empty place: a shallow printed outline, waiting
+        {
+            g.setColour (Colour (0xffe9e1c3).withAlpha (editing ? 0.35f : 0.16f));
+            const float d[] = { 5.0f, 4.0f };
+            Path p; p.addRoundedRectangle (r.reduced (4.0f), 6.0f);
+            Path dp; PathStrokeType (1.2f).createDashedStroke (dp, p, d, 2);
+            g.fillPath (dp);
+            if (editing) { g.setFont (KintsugiFonts::serif (22.0f, false)); g.drawText ("+", r, Justification::centred); }
+            continue;
+        }
+        KeyDef k { "k" + String (i), -1, c.label, c.icon, r, true, c.colour == 1, false, c.colour == 2 };
+        const bool sel = editing && i == 10;
+        paintKey (g, k, sel);
+        if (c.steps > 1)   // a multi-action: how many steps, small in the corner
+        {
+            const auto b = Rectangle<float> (r.getRight() - 30.0f, r.getY() + 9.0f, 22.0f, 15.0f);
+            g.setColour (Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (b, 3.0f);
+            g.setColour (Colour (0xffe9e1c3).withAlpha (0.9f)); g.setFont (KintsugiFonts::serif (9.5f, true));
+            g.drawText (String::fromUTF8 ("\xc3\x97") + String (c.steps), b, Justification::centred);
+        }
+        if (editing)   // every key wobbles a little in edit, as on a phone's home screen: here, a thin dashed ring
+        {
+            g.setColour (Colour (0xffffb347).withAlpha (sel ? 0.9f : 0.3f));
+            Path p; p.addRoundedRectangle (r.expanded (3.0f), 7.0f);
+            g.strokePath (p, PathStrokeType (sel ? 2.0f : 1.0f));
+        }
+    }
+    for (auto& k : L.keys) paintKey (g, k, (k.id == "pg" + String (pageNo)) || (editing && k.id == "edit"));
+    for (auto& l : L.lamps)
+    {
+        Graphics::ScopedSaveState ss (g);
+        g.addTransform (AffineTransform::scale (L.linkScale, L.linkScale, l.c.x, l.c.y));
+        paintLamp (g, l.c, "green", 1.0f);
+    }
+    if (! editing) return img;
+    // the setup panel: a display, over the lower two rows, for the key chosen (VOX TAKE)
+    const Rectangle<float> pan (40.0f, 316.0f, plateW - 80.0f, 254.0f);
+    g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (pan.expanded (10.0f).translated (0, 4), 10.0f);
+    paintVFDFrame (g, pan);
+    const auto gl = pan.reduced (14.0f);
+    const float c1 = gl.getX() + 10.0f, c2 = gl.getX() + 300.0f, c3 = gl.getX() + 640.0f;
+    vfdText (g, "KEY 11", { c1, gl.getY() + 4.0f, 200.0f, 16.0f }, 10.0f, Justification::centredLeft, false, 0.55f);
+    vfdText (g, "LABEL", { c1, gl.getY() + 30.0f, 200.0f, 14.0f }, 9.5f, Justification::centredLeft, false, 0.55f);
+    { Rectangle<float> f (c1, gl.getY() + 46.0f, 250.0f, 32.0f); g.setColour (Colour (0xffffb347).withAlpha (0.35f)); g.drawRoundedRectangle (f, 3.0f, 1.0f);
+      vfdText (g, "BOUNCE", f.reduced (10.0f, 0.0f), 15.0f, Justification::centredLeft, true); }
+    vfdText (g, "COLOUR", { c1, gl.getY() + 92.0f, 200.0f, 14.0f }, 9.5f, Justification::centredLeft, false, 0.55f);
+    {
+        const Colour sw[2] = { Colour (0xff8f3126), Colour (0xfff6efd8) };
+        for (int i = 0; i < 2; ++i)
+        {
+            Rectangle<float> b (c1 + (float) i * 60.0f, gl.getY() + 110.0f, 50.0f, 30.0f);
+            g.setColour (sw[i]); g.fillRoundedRectangle (b, 4.0f);
+            if (i == 0) { g.setColour (Colour (0xffffb347)); g.drawRoundedRectangle (b.expanded (3.0f), 5.0f, 1.6f); }   // (red)
+        }
+    }
+    vfdText (g, "ICON", { c1, gl.getY() + 154.0f, 200.0f, 14.0f }, 9.5f, Justification::centredLeft, false, 0.55f);
+    {
+        const char* ics[7] = { "", "rec", "play", "stop", "cycle", "click", "mixer" };
+        for (int i = 0; i < 7; ++i)
+        {
+            Rectangle<float> b (c1 + (float) i * 36.0f, gl.getY() + 172.0f, 30.0f, 30.0f);
+            g.setColour (Colour (0xffffb347).withAlpha (i == 0 ? 0.9f : 0.3f)); g.drawRoundedRectangle (b, 3.0f, i == 0 ? 1.6f : 1.0f);
+            if (i == 0) { vfdText (g, String::fromUTF8 ("\xe2\x80\x94"), b, 11.0f, Justification::centred, false, 0.6f); continue; }
+            Path ip = icon (ics[i]); ip.applyTransform (ip.getTransformToScaleToFit (b.reduced (8.0f), true));
+            g.setColour (Colour (0xffffb347).withAlpha (0.85f)); g.fillPath (ip);
+        }
+    }
+    // the steps: what the key does, in order
+    vfdText (g, "STEPS", { c2, gl.getY() + 4.0f, 200.0f, 16.0f }, 10.0f, Justification::centredLeft, false, 0.55f);
+    const char* steps[3][2] = { { "EDIT", "Select All" }, { "TRANSPORT", "Locators to Selection" }, { "FILE", "Export Audio Mixdown" } };
+    for (int i = 0; i < 3; ++i)
+    {
+        const float y = gl.getY() + 30.0f + (float) i * 40.0f;
+        Rectangle<float> row (c2, y, 310.0f, 34.0f);
+        g.setColour (Colour (0xffffb347).withAlpha (0.25f)); g.drawRoundedRectangle (row, 3.0f, 1.0f);
+        vfdText (g, String (i + 1), { c2 + 8.0f, y, 14.0f, 34.0f }, 11.0f, Justification::centredLeft, true, 0.6f);
+        vfdText (g, steps[i][0], { c2 + 28.0f, y + 3.0f, 200.0f, 13.0f }, 8.5f, Justification::centredLeft, false, 0.5f);
+        vfdText (g, steps[i][1], { c2 + 28.0f, y + 15.0f, 240.0f, 16.0f }, 12.5f, Justification::centredLeft, true);
+        vfdText (g, String::fromUTF8 ("\xe2\x9c\x95"), { row.getRight() - 26.0f, y, 20.0f, 34.0f }, 11.0f, Justification::centred, false, 0.45f);
+    }
+    { Rectangle<float> add (c2, gl.getY() + 152.0f, 150.0f, 30.0f); g.setColour (Colour (0xffffb347).withAlpha (0.5f)); g.drawRoundedRectangle (add, 3.0f, 1.0f);
+      vfdText (g, "+ ADD STEP", add, 11.0f, Justification::centred, true, 0.85f); }
+    vfdText (g, "Steps run one after another, a moment apart.", { c2, gl.getY() + 196.0f, 320.0f, 14.0f }, 9.0f, Justification::centredLeft, false, 0.45f);
+    // the commands: search, then Cubase's own list, by category
+    vfdText (g, "COMMAND FOR STEP 3", { c3, gl.getY() + 4.0f, 260.0f, 16.0f }, 10.0f, Justification::centredLeft, false, 0.55f);
+    { Rectangle<float> f (c3, gl.getY() + 26.0f, gl.getRight() - c3 - 4.0f, 30.0f); g.setColour (Colour (0xffffb347).withAlpha (0.35f)); g.drawRoundedRectangle (f, 3.0f, 1.0f);
+      vfdText (g, "export|", f.reduced (10.0f, 0.0f), 12.0f, Justification::centredLeft, false, 0.9f); }
+    const char* found[5][2] = { { "FILE", "Export Audio Mixdown" }, { "FILE", "Export MIDI File" }, { "FILE", "Export Selected Tracks" }, { "FILE", "Export Project Logical Editor" }, { "MACRO", "Export Stems" } };
+    for (int i = 0; i < 5; ++i)
+    {
+        const float y = gl.getY() + 64.0f + (float) i * 30.0f;
+        if (i == 0) { g.setColour (Colour (0xffffb347).withAlpha (0.16f)); g.fillRoundedRectangle (Rectangle<float> (c3 - 4.0f, y, gl.getRight() - c3, 28.0f), 3.0f); }
+        vfdText (g, found[i][1], { c3 + 4.0f, y, 200.0f, 28.0f }, 12.0f, Justification::centredLeft, i == 0);
+        vfdText (g, found[i][0], { gl.getRight() - 120.0f, y, 110.0f, 28.0f }, 8.5f, Justification::centredRight, false, 0.5f);
+    }
+    vfdGlassSheen (g, gl);
+    return img;
+}
 } // namespace Deck
 
 int main (int argc, char** argv)
@@ -1694,6 +1857,13 @@ int main (int argc, char** argv)
         std::cout << "screens written to " << out.getFullPathName() << std::endl;
         return 0;
     }
+    if (mode == "keys")   // the iPad's KEYS screen, its own Stream Deck (mock-up): in use, and in EDIT
+    {
+        savePNG (Deck::composeKeys (2.0f, false, 1), out.getChildFile ("Deck-RA1-iPad-Keys-1.png"));
+        savePNG (Deck::composeKeys (2.0f, false, 2), out.getChildFile ("Deck-RA1-iPad-Keys-2.png"));
+        savePNG (Deck::composeKeys (2.0f, true, 1), out.getChildFile ("Deck-RA1-iPad-Keys-Edit.png"));
+        return 0;
+    }
     if (mode == "channel")   // the iPad's CHANNEL screen (mock-up)
     {
         savePNG (composeChannel (2.0f), out.getChildFile ("Deck-RA1-iPad-Channel.png"));
@@ -1827,6 +1997,58 @@ int main (int argc, char** argv)
                  << ",\"eq\":" << rect (X.eq.reduced (8.0f))
                  << ",\"inserts\":[" << rect (X.inserts[0].reduced (8.0f)) << "," << rect (X.inserts[1].reduced (8.0f)) << "," << rect (X.inserts[2].reduced (8.0f)) << "]"
                  << ",\"sends\":[" << rect (X.sends[0].reduced (8.0f)) << "," << rect (X.sends[1].reduced (8.0f)) << "," << rect (X.sends[2].reduced (8.0f)) << "]}";
+        }
+        {   // ---- the iPad: the KEYS screen. Its keys are the user's own, so they're drawn blank here (red and cream,
+            // up and lit), with every symbol on its own as a mask: the page puts the label and the symbol on them
+            Deck::Layout L = Deck::ipadKeys();
+            const float s = L.pxScale;
+            savePNG (renderBackground (L, s), out.getChildFile ("bg-ipadkeys.png"));
+            for (auto& k : L.keys)
+                for (int lit = 0; lit < 2; ++lit)
+                {
+                    const float pad = keyPad (k);
+                    auto img = sprite (k.r.expanded (pad), s, [&] (Graphics& g) { paintKey (g, k, lit == 1); });
+                    savePNG (img, out.getChildFile ("key-ipadkeys-" + k.id + (lit ? "-down" : "-up") + ".png"));
+                }
+            const auto cell = keysGrid (L, 0, 0);
+            const Rectangle<float> kr (0.0f, 0.0f, cell.getWidth(), cell.getHeight());
+            for (int cream = 0; cream < 2; ++cream)
+                for (int lit = 0; lit < 2; ++lit)
+                {
+                    KeyDef k { "blank", -1, "", "", kr, true, cream == 1 };
+                    const float pad = keyPad (k);
+                    auto img = sprite (kr.expanded (pad), s, [&] (Graphics& g) { paintKey (g, k, lit == 1); });
+                    savePNG (img, out.getChildFile (String ("keyblank-") + (cream ? "cream" : "red") + (lit ? "-down" : "-up") + ".png"));
+                }
+            // the symbols, white on clear, 64 points square, as the page's masks
+            const char* icons[] = { "rec", "play", "stop", "rew", "ffw", "cycle", "click", "mixer", "zero", "prev", "next", "addm", "up", "down", "left", "right" };
+            for (auto n : icons)
+            {
+                auto img = sprite ({ 0.0f, 0.0f, 64.0f, 64.0f }, s, [&] (Graphics& g)
+                {
+                    Path ic = icon (n); ic.applyTransform (ic.getTransformToScaleToFit ({ 4.0f, 4.0f, 56.0f, 56.0f }, true));
+                    g.setColour (Colours::white); g.fillPath (ic);
+                });
+                savePNG (img, out.getChildFile (String ("icon-") + n + ".png"));
+            }
+            // the setup panel: a display's frame and glass, filled in by the page
+            const Rectangle<float> pan (40.0f, 126.0f, L.plate.getWidth() - 80.0f, 300.0f);
+            auto pf = sprite (pan.expanded (14.0f), s, [&] (Graphics& g)
+            {
+                g.setColour (Colours::black.withAlpha (0.55f)); g.fillRoundedRectangle (pan.expanded (10.0f).translated (0, 4), 10.0f);
+                paintVFDFrame (g, pan);
+            });
+            savePNG (pf, out.getChildFile ("keys-panel.png"));
+            const auto gl = pan.reduced (14.0f);
+            auto sh = sprite ({ 0.0f, 0.0f, gl.getWidth(), gl.getHeight() }, s, [&] (Graphics& g) { vfdGlassSheen (g, { 0.0f, 0.0f, gl.getWidth(), gl.getHeight() }); });
+            savePNG (sh, out.getChildFile ("keys-sheen.png"));
+            auto num = [] (float v) { return String (v, 2); };
+            auto rect = [&] (Rectangle<float> r) { return "[" + num (r.getX()) + "," + num (r.getY()) + "," + num (r.getWidth()) + "," + num (r.getHeight()) + "]"; };
+            json << ",\"ipadkeys\":" << layoutJSON (L).dropLastCharacters (1) << ",\"scale\":" << String (s, 0) << ",\"grid\":[";
+            for (int i = 0; i < 15; ++i) json << (i ? "," : "") << rect (keysGrid (L, i % 5, i / 5));
+            json << "],\"blankPad\":" << num (keyPad (KeyDef { "blank", -1, "", "", kr, true, false }))
+                 << ",\"panel\":" << rect (pan) << ",\"panelArea\":" << rect (pan.expanded (14.0f)) << ",\"glass\":" << rect (gl)
+                 << ",\"titleY\":114}";
         }
         for (auto c : { "amber", "red", "green" })
             for (int lit = 0; lit < 2; ++lit)
