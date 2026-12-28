@@ -3,7 +3,7 @@ name: Build Artifacts
 on:
   push:
     branches: [main]
-    paths-ignore: ['apps/Tape244/**', 'tools/Tape244/**', '.github/workflows/tape244.yml']   # (Tape-244 publishes itself)
+    paths-ignore: ['apps/Tape244/**', 'tools/Tape244/**', '.github/workflows/tape244.yml', 'deck/**', '.github/workflows/deck.yml']   # (Tape-244 and the Deck publish themselves)
   workflow_dispatch:
 
 jobs:

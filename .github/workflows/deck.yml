@@ -1,0 +1,41 @@
+name: Deck RA-1
+
+# The Deck alone: when only the Deck (or the Artifacts Button's script) changes, its package is made again and put in
+# the latest build in place of the old one, in a couple of minutes. The plug-ins in that build are left as they are.
+on:
+  push:
+    branches: [main]
+    paths: ['deck/**', 'tools/ArtifactsButton/press.sh', '.github/workflows/deck.yml']
+  workflow_dispatch:
+
+jobs:
+  deck:
+    runs-on: macos-15-intel
+    permissions:
+      contents: write   # to replace the Deck in the "latest-build" release
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Package the Deck - its own Node.js for Apple Silicon, and its MIDI module
+        run: |
+          set -e
+          NODEV=v22.23.5
+          mkdir -p out
+          cd deck/Deck-RA1/bridge
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+          ls node_modules/@julusian/midi/prebuilds/midi-darwin-arm64
+          for i in 1 2 3; do curl -fsSL --retry 3 -o node.tgz "https://nodejs.org/dist/$NODEV/node-$NODEV-darwin-arm64.tar.gz" && break; sleep 10; done
+          tar -xzf node.tgz "node-$NODEV-darwin-arm64/bin/node"
+          mkdir -p runtime && mv "node-$NODEV-darwin-arm64/bin/node" runtime/node && rm -rf node.tgz "node-$NODEV-darwin-arm64"
+          chmod +x runtime/node ../*.command autostart.sh
+          node --check server.js
+          cd "$GITHUB_WORKSPACE/deck"
+          ditto -c -k --keepParent Deck-RA1 "$GITHUB_WORKSPACE/out/Deck-RA1.zip"
+          cp "$GITHUB_WORKSPACE/tools/ArtifactsButton/press.sh" "$GITHUB_WORKSPACE/out/press.sh"
+          bash -n "$GITHUB_WORKSPACE/out/press.sh"
+
+      - name: Put it in the latest build
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload latest-build out/Deck-RA1.zip out/press.sh --clobber
