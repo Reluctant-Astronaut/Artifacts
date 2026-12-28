@@ -5,7 +5,7 @@ name: Deck RA-1
 on:
   push:
     branches: [main]
-    paths: ['deck/**', 'tools/ArtifactsButton/press.sh', '.github/workflows/deck.yml']
+    paths: ['deck/**', 'tools/ArtifactsButton/**', '.github/workflows/deck.yml']
   workflow_dispatch:
 
 jobs:
@@ -34,6 +34,13 @@ jobs:
           cp "$GITHUB_WORKSPACE/tools/ArtifactsButton/press.sh" "$GITHUB_WORKSPACE/out/press.sh"
           bash -n "$GITHUB_WORKSPACE/out/press.sh"
 
+      - name: The Artifacts Button again, with the newest script (it updates the Deck)
+        env:
+          ARTIFACTS_REPO: ${{ github.repository }}
+        run: |
+          bash tools/ArtifactsButton/build-app.sh out
+          (cd out && ditto -c -k --keepParent "Artifacts Button.app" Artifacts-Button.zip)
+
       - name: Put it in the latest build
         if: github.ref == 'refs/heads/main'
         env:
@@ -43,4 +50,4 @@ jobs:
           gh release download latest-build -p build-info.txt -O old-info.txt || true
           { head -n 2 old-info.txt 2>/dev/null | grep -v '^Deck'; printf 'Deck %s, %s\n' "$(git rev-parse --short HEAD)" "$(date -u '+%Y-%m-%d %H:%M UTC')"; } > out/build-info.txt
           cat out/build-info.txt
-          gh release upload latest-build out/Deck-RA1.zip out/press.sh out/build-info.txt --clobber
+          gh release upload latest-build out/Deck-RA1.zip out/press.sh out/build-info.txt out/Artifacts-Button.zip --clobber
