@@ -228,10 +228,89 @@ function loadCatalogue() {
     const src = fs.readFileSync(SCRIPT_FILE, 'utf8');
     const m = /DECK-CATALOGUE-START([\s\S]*?)DECK-CATALOGUE-END/.exec(src);
     const list = new Function(m[1].replace(/^\s*var\s+CATALOGUE\s*=\s*/m, 'return ').replace(/\]\s*$/, ']'))();
-    catalogue = list.map((c, i) => ({ id: c[0] + '/' + c[1], cat: c[0], label: c[2] || c[1], note: i }));
+    // a command is known by what the Deck shows (its label), so a corrected name never loses a key
+    catalogue = list.map((c, i) => ({ id: c[2] || c[1], cat: c[0], cmd: c[1], label: c[2] || c[1], note: i }));
   } catch (e) { console.error('  ! The KEYS command list could not be read from the Cubase script: ' + e.message); }
 }
 loadCatalogue();
+// Steps saved before commands were known by their labels ('Edit/Split At Cursor'): found again by the command's name
+function stepCommand(id) {
+  let c = catalogue.find(x => x.id === id);
+  if (c || id.indexOf('/') < 0) return c;
+  const norm = (t) => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const OLD = { 'selectall': 'Select All', 'selectnone': 'Select None', 'locatorstoselection': 'Locators to Selection', 'exportaudiomixdown': 'Export Audio Mixdown',
+    'groupchannel': 'Add Group Track', 'fxchannel': 'Add FX Track', 'instrument': 'Add Instrument Track', 'audio': 'Add Audio Track', 'rendercurrentsettings': 'Render in Place',
+    'renderwithcurrentsettings': 'Render in Place', 'mastechannelsettings': 'Master Bus Channel', 'masterchannelsettings': 'Master Bus Channel', 'deactivateallsolostates': 'Unsolo All',
+    'deactivateallmutestates': 'Unmute All', 'muteunmuteobjects': 'Mute / Unmute Events' };
+  const n = norm(id.slice(id.indexOf('/') + 1));
+  return catalogue.find(x => x.label === OLD[n]) || catalogue.find(x => norm(x.cmd) === n || norm(x.label) === n);
+}
+// Cubase knows its commands by names that are not always the ones its Key Commands window shows ("AddTrack", not
+// "Add Track"). Its own Key Commands.xml has them all: the names in the script are checked against it, and the copy of
+// the script Cubase runs is put right where they differ (Cubase then needs Reload Scripts, once).
+const INSTALLED_SCRIPT = path.join(os.homedir(), 'Documents', 'Steinberg', 'Cubase', 'MIDI Remote', 'Driver Scripts', 'Local', 'ReluctantAstronaut', 'DeckRA1', 'ReluctantAstronaut_DeckRA1.js');
+let scriptFixed = '';
+function cubaseCommands() {
+  const prefs = path.join(os.homedir(), 'Library', 'Preferences');
+  let best = null;
+  try {
+    fs.readdirSync(prefs).filter(d => /^(Cubase|Nuendo)/.test(d)).forEach(d => {
+      const f = path.join(prefs, d, 'Key Commands.xml');
+      try { const st = fs.statSync(f); if (!best || st.mtimeMs > best.t) best = { f, t: st.mtimeMs }; } catch (e) {}
+    });
+  } catch (e) {}
+  if (!best) return null;
+  const xml = fs.readFileSync(best.f, 'utf8');
+  // the categories, each with its commands: <item><string name="Name" value="AddTrack"/><list name="Commands">...
+  const cats = {};
+  const re = xml;
+  const tok = /<item>|<\/item>|<list name="([^"]+)"[^>]*>|<\/list>|<string name="Name" value="([^"]*)"\s*\/>/g;
+  let m, depth = 0, inCats = false, cat = null, lists = [];
+  while ((m = tok.exec(re))) {
+    const t = m[0];
+    if (t.startsWith('<list')) { lists.push(m[1]); if (m[1] === 'Categories') inCats = true; }
+    else if (t === '</list>') { const l = lists.pop(); if (l === 'Categories') inCats = false; }
+    else if (!inCats) continue;
+    else if (t === '<item>') depth++;
+    else if (t === '</item>') depth--;
+    else if (m[2] !== undefined) {
+      const v = m[2].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+      if (lists[lists.length - 1] === 'Categories' && depth === 1) { cat = v; cats[cat] = cats[cat] || []; }
+      else if (lists[lists.length - 1] === 'Commands' && cat) cats[cat].push(v);
+    }
+  }
+  return Object.keys(cats).length ? { file: best.f, cats } : null;
+}
+function fixScriptNames() {
+  try {
+    const kc = cubaseCommands(); if (!kc) { console.log('  KEYS: Cubase\'s Key Commands.xml not found; the command names are used as they are'); return; }
+    const norm = (t) => String(t).toLowerCase().replace(/\.\.\.|…/g, '').replace(/[^a-z0-9]/g, '');
+    const catByNorm = {}; Object.keys(kc.cats).forEach(c => { catByNorm[norm(c)] = c; });
+    let src = fs.readFileSync(SCRIPT_FILE, 'utf8'), changed = [], missing = [];
+    catalogue.forEach(c => {
+      if (c.cat === 'Deck') return;
+      const cat = catByNorm[norm(c.cat)];
+      const cmd = cat && (kc.cats[cat].find(x => x === c.cmd) || kc.cats[cat].find(x => norm(x) === norm(c.cmd)));
+      if (!cat || !cmd) { missing.push(c.cat + ' / ' + c.cmd); return; }
+      if (cat !== c.cat || cmd !== c.cmd) {
+        const q = (t) => "'" + t.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+        src = src.replace('[' + q(c.cat) + ', ' + q(c.cmd) + ', ' + q(c.label) + ']', '[' + q(cat) + ', ' + q(cmd) + ', ' + q(c.label) + ']');
+        changed.push(c.cat + ' / ' + c.cmd + '  ->  ' + cat + ' / ' + cmd);
+      }
+    });
+    if (missing.length) console.log('  KEYS: not in Cubase\'s list (these keys may do nothing): ' + missing.join(', '));
+    if (!changed.length) return;
+    console.log('  KEYS: command names put right from ' + kc.file + ':\n    ' + changed.join('\n    '));
+    let old = ''; try { old = fs.readFileSync(INSTALLED_SCRIPT, 'utf8'); } catch (e) {}
+    if (old !== src) {
+      fs.mkdirSync(path.dirname(INSTALLED_SCRIPT), { recursive: true });
+      fs.writeFileSync(INSTALLED_SCRIPT, src);
+      scriptFixed = 'CUBASE: RELOAD SCRIPTS ONCE (MIDI REMOTE), FOR THE KEYS';
+      setTimeout(() => { scriptFixed = ''; }, 30 * 60000);   // (said for half an hour after it was put right)
+    }
+  } catch (e) { console.error('  ! KEYS: the command names could not be checked: ' + e.message); }
+}
+fixScriptNames();
 // The apps a key can open, and the shortcuts it can run, as this Mac has them (looked up again now and then)
 let apps = [], shortcuts = [];
 function lookAround() {
@@ -252,21 +331,21 @@ const cmd = (id) => ({ k: 'cmd', id });
 const DEFAULT_KEYS = {
   pages: [
     { name: 'Session', keys: [
-      { label: 'INSTR TRACK', colour: 'cream', steps: [cmd('Add Track/Instrument')] },
-      { label: 'GROUP TRACK', colour: 'cream', steps: [cmd('Add Track/Group Channel')] },
-      { label: 'DUPLICATE', colour: 'cream', steps: [cmd('Project/Duplicate Tracks')] },
+      { label: 'INSTR TRACK', colour: 'cream', steps: [cmd('Add Instrument Track')] },
+      { label: 'GROUP TRACK', colour: 'cream', steps: [cmd('Add Group Track')] },
+      { label: 'DUPLICATE', colour: 'cream', steps: [cmd('Duplicate Tracks')] },
       { label: 'TIDAL', colour: 'cream', steps: [{ k: 'app', name: 'TIDAL' }] },
       null,
-      { label: 'UNSOLO ALL', colour: 'red', steps: [cmd('Edit/Deactivate All Solo States')] },
-      { label: 'UNMUTE ALL', colour: 'red', steps: [cmd('Edit/Deactivate All Mute States')] },
-      { label: 'MASTER', colour: 'red', icon: 'mixer', steps: [cmd('Deck/Master Channel Settings')] },
-      { label: 'BOUNCE', colour: 'red', steps: [cmd('Edit/Select All'), cmd('Transport/Locators to Selection'), cmd('File/Export Audio Mixdown')] },
+      { label: 'UNSOLO ALL', colour: 'red', steps: [cmd('Unsolo All')] },
+      { label: 'UNMUTE ALL', colour: 'red', steps: [cmd('Unmute All')] },
+      { label: 'MASTER', colour: 'red', icon: 'mixer', steps: [cmd('Master Bus Channel')] },
+      { label: 'BOUNCE', colour: 'red', steps: [cmd('Select All'), cmd('Locators to Selection'), cmd('Export Audio Mixdown')] },
       null, null, null, null, null, null] },
     { name: 'Edit', keys: [
-      { label: 'SPLIT', colour: 'red', steps: [cmd('Edit/Split At Cursor')] },
-      { label: 'MUTE EVENT', colour: 'red', steps: [cmd('Edit/Mute/Unmute Objects')] },
-      { label: 'REVERSE', colour: 'red', steps: [cmd('Process/Reverse')] },
-      { label: 'RENDER', colour: 'red', steps: [cmd('Render in Place/Render (with Current Settings)')] },
+      { label: 'SPLIT', colour: 'red', steps: [cmd('Split at Cursor')] },
+      { label: 'MUTE EVENT', colour: 'red', steps: [cmd('Mute / Unmute Events')] },
+      { label: 'REVERSE', colour: 'red', steps: [cmd('Reverse')] },
+      { label: 'RENDER', colour: 'red', steps: [cmd('Render in Place')] },
       null, null, null, null, null, null, null, null, null, null, null] },
     { name: 'Lights', keys: [
       { label: 'BRIGHT', colour: 'cream', steps: [{ k: 'sc', name: 'Studio Bright' }] },
@@ -286,13 +365,92 @@ function cleanSetup(s) {   // what the iPad sends back is checked: three pages o
     const k = p && Array.isArray(p.keys) ? p.keys[i] : null;
     if (!k) return null;
     const steps = (Array.isArray(k.steps) ? k.steps : []).slice(0, 8).map(st => st && (st.k === 'cmd' ? { k: 'cmd', id: str(st.id, 120) }
-      : st.k === 'app' ? { k: 'app', name: str(st.name, 120) } : st.k === 'sc' ? { k: 'sc', name: str(st.name, 120) } : null)).filter(Boolean);
+      : st.k === 'app' ? { k: 'app', name: str(st.name, 120) } : st.k === 'sc' ? { k: 'sc', name: str(st.name, 120) }
+      : st.k === 'hue' ? Object.assign({ k: 'hue', group: str(st.group, 8), name: str(st.name, 120) }, st.scene ? { scene: str(st.scene, 40) } : { on: !!st.on }) : null)).filter(Boolean);
     return { label: str(k.label, 24), colour: k.colour === 'cream' ? 'cream' : 'red', icon: str(k.icon, 16), steps };
   }) })) };
 }
 keysSetup = cleanSetup(keysSetup) || DEFAULT_KEYS;
+keysSetup.pages.forEach(p => p.keys.forEach(k => k && k.steps.forEach(st => { if (st.k === 'cmd') { const c = stepCommand(st.id); if (c) st.id = c.id; } })));
 while (keysSetup.pages.length < 3) keysSetup.pages.push(DEFAULT_KEYS.pages[keysSetup.pages.length]);
-function keysMessage() { return { t: 'keys', setup: keysSetup, catalogue: catalogue.map(c => ({ id: c.id, cat: c.cat, label: c.label })), apps, shortcuts }; }
+// ---------- Hue: the lights, straight from the Hue Bridge on the home network (no Home app, no Shortcuts) ----------
+// Linked once: the round button on the Hue Bridge pressed, then LINK on the Deck. The bridge's address and its key for
+// the Deck are kept beside the KEYS setup. A Hue step recalls a room's scene, or turns a room on or off.
+const HUE_FILE = path.join(CAL_DIR, 'hue.json');
+let hue = {}; try { hue = JSON.parse(fs.readFileSync(HUE_FILE, 'utf8')) || {}; } catch (e) {}
+let hueItems = [], hueRooms = {};
+function hueReq(method, p, body) {
+  return new Promise((resolve, reject) => {
+    if (!hue.ip) return reject(new Error('no bridge'));
+    const data = body ? JSON.stringify(body) : null;
+    const req = http.request({ host: hue.ip, port: 80, path: p, method, timeout: 5000, headers: data ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } : {} }, res => {
+      let out = ''; res.on('data', d => out += d); res.on('end', () => { try { resolve(JSON.parse(out)); } catch (e) { reject(e); } });
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout'))); req.on('error', reject);
+    if (data) req.write(data); req.end();
+  });
+}
+async function hueFind() {   // the Hue Bridge's address: Philips' discovery service, then the Mac's own Bonjour
+  try { const r = await fetch('https://discovery.meethue.com', { signal: AbortSignal.timeout(6000) }); const l = await r.json(); if (l && l[0] && l[0].internalipaddress) return l[0].internalipaddress; } catch (e) {}
+  return await new Promise(resolve => {
+    const p = require('child_process').spawn('dns-sd', ['-G', 'v4', 'Philips-hue.local']);
+    let done = false; const fin = (v) => { if (!done) { done = true; try { p.kill(); } catch (e) {} resolve(v); } };
+    p.stdout.on('data', d => { const m = /(\d+\.\d+\.\d+\.\d+)/.exec(String(d)); if (m) fin(m[1]); });
+    p.on('error', () => fin(null)); setTimeout(() => fin(null), 4000);
+  });
+}
+async function hueLink() {
+  if (!hue.ip) hue.ip = await hueFind();
+  if (!hue.ip) return 'NO HUE BRIDGE FOUND ON THE NETWORK';
+  try {
+    const r = await hueReq('POST', '/api', { devicetype: 'deck_ra1#mac' });
+    if (r[0] && r[0].success) {
+      hue.user = r[0].success.username;
+      fs.mkdir(CAL_DIR, { recursive: true }, () => fs.writeFile(HUE_FILE, JSON.stringify(hue), () => {}));
+      await hueLoad(true);
+      return 'HUE LINKED';
+    }
+    return r[0] && r[0].error && r[0].error.type === 101 ? 'PRESS THE ROUND BUTTON ON THE HUE BRIDGE, THEN LINK' : 'THE HUE BRIDGE SAID NO';
+  } catch (e) { hue.ip = null; return 'THE HUE BRIDGE DID NOT ANSWER'; }
+}
+async function hueLoad(fill) {   // its rooms and zones, and their scenes, as keys can use them
+  if (!hue.ip || !hue.user) return;
+  try {
+    const groups = await hueReq('GET', '/api/' + hue.user + '/groups'), scenes = await hueReq('GET', '/api/' + hue.user + '/scenes');
+    if (Array.isArray(groups)) { if (groups[0] && groups[0].error && groups[0].error.type === 1) { hue.user = null; } return; }
+    const items = []; hueRooms = {};
+    Object.keys(groups).forEach(g => {
+      const G = groups[g]; if (G.type !== 'Room' && G.type !== 'Zone') return;
+      hueRooms[g] = G.name;
+      Object.keys(scenes).filter(sc => scenes[sc].group === g).sort((a, b) => scenes[a].name.localeCompare(scenes[b].name)).forEach(sc =>
+        items.push({ label: G.name + ' \u00b7 ' + scenes[sc].name, scene: scenes[sc].name, room: G.name, step: { k: 'hue', group: g, scene: sc, name: G.name + ' \u00b7 ' + scenes[sc].name } }));
+      items.push({ label: G.name + ' \u00b7 On', room: G.name, step: { k: 'hue', group: g, on: true, name: G.name + ' \u00b7 On' } });
+      items.push({ label: G.name + ' \u00b7 Off', room: G.name, step: { k: 'hue', group: g, on: false, name: G.name + ' \u00b7 Off' } });
+    });
+    hueItems = items;
+    if (fill) fillLights();
+    broadcast(keysMessage());
+  } catch (e) {}
+}
+// Just linked, with the Lights page still as it came: it fills itself with the studio's scenes (a room called studio,
+// or One Bright Pearl), then the room's On and Off
+function fillLights() {
+  const page = keysSetup.pages[2]; if (!page) return;
+  const untouched = page.keys.every(k => !k || k.steps.every(st => st.k === 'sc' && /^Studio /.test(st.name)));
+  if (!untouched) return;
+  const room = Object.values(hueRooms).find(n => /studio|pearl|obp|kama/i.test(n)); if (!room) return;
+  const mine = hueItems.filter(it => it.room === room);
+  const scenes = mine.filter(it => it.scene).slice(0, 13), on = mine.find(it => it.step.on === true), off = mine.find(it => it.step.on === false);
+  const keys = scenes.map(it => ({ label: it.scene.toUpperCase().slice(0, 24), colour: 'cream', icon: '', steps: [it.step] }));
+  if (on) keys.push({ label: 'LIGHTS ON', colour: 'cream', icon: '', steps: [on.step] });
+  if (off) keys.push({ label: 'LIGHTS OFF', colour: 'red', icon: '', steps: [off.step] });
+  while (keys.length < 15) keys.push(null);
+  page.keys = keys.slice(0, 15); saveKeys();
+}
+hueLoad(false);
+setInterval(() => hueLoad(false), 120000);
+function keysMessage() { return { t: 'keys', setup: keysSetup, catalogue: catalogue.map(c => ({ id: c.id, cat: c.cat, label: c.label })), apps, shortcuts,
+  hue: { linked: !!(hue.ip && hue.user), items: hueItems.map(it => ({ label: it.label, step: it.step })) } }; }
 function saveKeys() { fs.mkdir(CAL_DIR, { recursive: true }, () => fs.writeFile(KEYS_FILE, JSON.stringify(keysSetup, null, 1), () => {})); }
 // A key's steps, one after another, a moment apart (Cubase finishes one command before the next arrives)
 let running = Promise.resolve();
@@ -307,7 +465,7 @@ function runSteps(steps) {
 function runStep(st) {
   return new Promise(resolve => {
     if (st.k === 'cmd') {
-      const c = catalogue.find(x => x.id === st.id);
+      const c = stepCommand(st.id);
       if (!c) { broadcast({ t: 'keyerr', s: 'NOT IN THE LIST: ' + st.id }); return resolve(); }
       if (DEMO) { console.log('  KEYS: ' + c.id); return resolve(); }
       if (!midiOk) return resolve();
@@ -322,6 +480,12 @@ function runStep(st) {
       if (shortcuts.indexOf(st.name) < 0) { broadcast({ t: 'keyerr', s: 'NO SHORTCUT CALLED ' + st.name.toUpperCase() }); lookAround(); return resolve(); }
       if (DEMO) { console.log('  KEYS: shortcut ' + st.name); return resolve(); }
       execFile('shortcuts', ['run', st.name], { timeout: 30000 }, (err) => { if (err) broadcast({ t: 'keyerr', s: 'THE SHORTCUT ' + st.name.toUpperCase() + ' FAILED' }); resolve(); });
+    } else if (st.k === 'hue') {
+      if (!hue.ip || !hue.user) { broadcast({ t: 'keyerr', s: 'HUE IS NOT LINKED: EDIT, A KEY, HUE, LINK' }); return resolve(); }
+      if (DEMO) { console.log('  KEYS: hue ' + st.name); return resolve(); }
+      hueReq('PUT', '/api/' + hue.user + '/groups/' + st.group + '/action', st.scene ? { scene: st.scene } : { on: !!st.on })
+        .then(r => { if (r && r[0] && r[0].error) broadcast({ t: 'keyerr', s: 'HUE: ' + String(r[0].error.description || 'NO').toUpperCase().slice(0, 40) }); resolve(); })
+        .catch(() => { broadcast({ t: 'keyerr', s: 'THE HUE BRIDGE DID NOT ANSWER' }); resolve(); });
     } else resolve();
   });
 }
@@ -365,6 +529,7 @@ wss.on('connection', ws => {
   ws.send(JSON.stringify({ t: 'cal', pts: calPoints() }));
   Object.keys(texts).forEach(k => ws.send(JSON.stringify({ t: 'text', k: Number(k), s: texts[k] })));
   ws.send(JSON.stringify(keysMessage()));
+  if (scriptFixed) setTimeout(() => { try { ws.send(JSON.stringify({ t: 'keyerr', s: scriptFixed })); } catch (e) {} }, 1500);
   ws.on('message', data => {
     let m; try { m = JSON.parse(data); } catch (e) { return; }
     if (m.t === 'cc' && Number.isInteger(m.cc) && Number.isInteger(m.v)) sendCC(m.cc, m.v);
@@ -375,7 +540,8 @@ wss.on('connection', ws => {
       const out = JSON.stringify(keysMessage());
       wss.clients.forEach(c => { if (c !== ws && c.readyState === 1) c.send(out); });
     }
-    if (m.t === 'keys?') ws.send(JSON.stringify(keysMessage()));   // (the iPad asks again: the Mac's apps and shortcuts, looked up afresh)
+    if (m.t === 'keys?') { ws.send(JSON.stringify(keysMessage())); hueLoad(false); }
+    if (m.t === 'hueLink') hueLink().then(msg => { ws.send(JSON.stringify({ t: 'keyerr', s: msg })); ws.send(JSON.stringify(keysMessage())); });   // (the iPad asks again: the Mac's apps and shortcuts, looked up afresh)
     if (m.t === 'run' && Array.isArray(m.steps)) runSteps(m.steps.slice(0, 8));
   });
   ws.on('close', () => console.log('  iPhone disconnected'));

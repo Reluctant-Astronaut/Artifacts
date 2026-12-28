@@ -77,7 +77,8 @@ Lower Zone > MIDI Remote > Reload Scripts.
 A key runs at once when you touch it. It can do one thing or several in a row (a small ×2, ×3 in its corner):
 - **a Cubase command**, from the list in the Cubase script (Studio > Key Commands' own names);
 - **open an app** on the Mac (TIDAL, for instance);
-- **run a shortcut** from the Mac's Shortcuts app: that is how the Hue lights are reached (see below).
+- **the Hue lights**: a room's scene, or the room on or off, straight from the Hue Bridge (see below);
+- **run a shortcut** from the Mac's Shortcuts app.
 
 The pages it starts with: **Session** (Instr Track, Group Track, Duplicate, TIDAL, Unsolo All, Unmute All, Master,
 Bounce: select all, locators to the selection, Export Audio Mixdown), **Edit** (Split, Mute Event, Reverse, Render)
@@ -91,13 +92,18 @@ The setup is kept on the Mac (`~/Library/Application Support/Deck RA-1/keys.json
 If a step can't run (a shortcut or app that isn't there), the Deck says so where the page's name is, for a few seconds.
 Not every command in Cubase's list can be run by a controller: if a Cubase key does nothing, tell Claude which one.
 
-### The Lights page: one shortcut per light setting (once, about 5 minutes)
-On the Mac, open **Shortcuts** and make one shortcut per setting, named exactly as the keys expect:
-**Studio Bright**, **Studio Record**, **Studio Mix**, **Studio Evening**, **Studio Lights Off**.
-In each: add the action **Control Home** (search "Home"), choose your home, then either a **scene** you have in the
-Home app or the studio's lights with their brightness and colour. That's all: the keys work from then on.
-Want other names, or more settings? Make the shortcut, then point a key at it in EDIT (SHORTCUT tab).
-The first time a key runs a shortcut, macOS may ask whether the bridge may use Shortcuts: click **Allow**.
+### The Lights page: straight to the Hue Bridge (once, a minute)
+The Deck talks to the Hue Bridge on the home network itself (no Home app, no Shortcuts). Link it once:
+**KEYS > 3 > EDIT**, tap any key, **+ ADD STEP**, the **HUE** tab; press the round button on top of the Hue Bridge,
+then **LINK** within 30 seconds. If the studio's room in the Hue app is called something with Studio or One Bright Pearl,
+the Lights page fills itself with that room's scenes, then LIGHTS ON and LIGHTS OFF. Otherwise point each key at a
+scene in EDIT (HUE tab: every room's scenes, and each room On and Off). A new scene made in the Hue app shows up there
+within two minutes.
+
+### When a Cubase key does nothing
+Cubase knows its commands by names that differ here and there from what its Key Commands window shows. The bridge reads
+Cubase's own list (Key Commands.xml) when it starts and puts right the copy of the script Cubase runs; the Deck then says
+**CUBASE: RELOAD SCRIPTS ONCE**: Lower Zone > MIDI Remote > Reload Scripts (or restart Cubase).
 
 ## The iPad panel
 - **Channel** (always the track selected in Cubase): **Pan** knob, **Volume** fader, **Solo**, **Mute**, **Arm**, **Monitor**,

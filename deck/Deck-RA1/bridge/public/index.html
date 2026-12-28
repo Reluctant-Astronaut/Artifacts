@@ -653,7 +653,7 @@
     var AMBER = '255,179,71';
     var T = {}, check = false, fine = false;
     var NEED_SCRIPT = '2026-12-04a';
-    var PAGE_VERSION = '2026-12-29a';   // this page's own version: shown in the band menus and the check line   // the oldest Cubase script that has the channel screen's part
+    var PAGE_VERSION = '2026-12-29b';   // this page's own version: shown in the band menus and the check line   // the oldest Cubase script that has the channel screen's part
     var eqOff = {};   // per track: the EQ bypassed from the Deck
     function track() { return T[3] || ''; }
 
@@ -1167,7 +1167,7 @@
   var ICONS = ['rec', 'play', 'stop', 'rew', 'ffw', 'cycle', 'click', 'mixer', 'zero', 'prev', 'next', 'addm', 'up', 'down', 'left', 'right'];
   function makeKeysScreen(stg, L, V) {
     var px = L.plate[0], py = L.plate[1], G = L.grid, pad = L.blankPad;
-    var setup = null, catalogue = [], apps = [], shortcuts = [], pageNo = 0, editing = false, sel = -1, selStep = -1, tab = 'cmd', query = '';
+    var setup = null, catalogue = [], apps = [], shortcuts = [], hue = { linked: false, items: [] }, pageNo = 0, editing = false, sel = -1, selStep = -1, tab = 'cmd', query = '';
     var cells = [], saveTimer = 0, errTimer = 0;
     // the page's name over the grid, between printed lines, as the plate's brackets are
     var title = document.createElement('div'); title.className = 'ktitle';
@@ -1337,9 +1337,9 @@
         var y = 26 + j * 36;
         var row = el('div', 'v box row' + (j === selStep ? ' selrow' : ''), c2, y, 310, 32);
         el('div', 'v faint', 8, 0, 14, 32, String(j + 1), 11, row).style.fontWeight = '700';
-        var kind = st.k === 'cmd' ? (st.id.split('/')[0] === 'Deck' ? 'CUBASE' : 'CUBASE \u00b7 ' + st.id.split('/')[0].toUpperCase()) : st.k === 'app' ? 'OPEN APP' : 'SHORTCUT';
+        var kind = st.k === 'cmd' ? 'CUBASE' : st.k === 'app' ? 'OPEN APP' : st.k === 'hue' ? 'HUE' : 'SHORTCUT';
         el('div', 'v faint', 28, 2, 240, 12, kind, 8, row).style.lineHeight = '12px';
-        var nm = st.k === 'cmd' ? cmdLabel(st.id) : st.name;
+        var nm = st.k === 'cmd' ? cmdLabel(st.id) : st.name;   // (a Hue step: its room and scene)
         var t = el('div', 'v', 28, 13, 250, 18, nm, 12, row); t.style.lineHeight = '18px'; t.style.fontWeight = '700';
         tap(row, function () { selStep = j; tab = st.k; query = ''; if (searchIn) searchIn.value = ''; drawPanel(); });
         var x = tap(el('div', 'v faint', 284, 0, 24, 32, '\u2715', 11, row), function () { steps.splice(j, 1); selStep = -1; changed(); });
@@ -1352,9 +1352,17 @@
       var adding = selStep >= steps.length, target = selStep >= 0;
       el('div', 'v dim', c3, 4, cw3, 16, !target ? 'CHOOSE A STEP' : adding ? 'STEP ' + (selStep + 1) + ' (NEW)' : 'STEP ' + (selStep + 1), 10);
       if (!target) { if (!keepSearch) searchIn = null; return; }
-      [['cmd', 'CUBASE'], ['app', 'OPEN APP'], ['sc', 'SHORTCUT']].forEach(function (t, j) {
-        tap(el('div', 'v tab' + (tab === t[0] ? ' on' : ''), c3 + j * (cw3 / 3), 22, cw3 / 3 - 6, 22, t[1], 10), function () { tab = t[0]; query = ''; if (searchIn) searchIn.value = ''; drawPanel(); });
+      [['cmd', 'CUBASE'], ['hue', 'HUE'], ['app', 'APP'], ['sc', 'SHORTCUT']].forEach(function (t, j) {
+        tap(el('div', 'v tab' + (tab === t[0] ? ' on' : ''), c3 + j * (cw3 / 4), 22, cw3 / 4 - 6, 22, t[1], 10), function () { tab = t[0]; query = ''; if (searchIn) searchIn.value = ''; drawPanel(); });
       });
+      if (tab === 'hue' && !hue.linked) {   // the lights: linked once to the Hue Bridge
+        if (searchIn && searchIn.parentNode) { searchIn.parentNode.removeChild(searchIn); searchIn = null; }
+        el('div', 'v', c3 + 4, 56, cw3, 18, 'Link the Deck to the Hue Bridge, once:', 11);
+        el('div', 'v dim', c3 + 4, 78, cw3, 16, '1. Press the round button on top of the Hue Bridge.', 10);
+        el('div', 'v dim', c3 + 4, 96, cw3, 16, '2. Within 30 seconds, tap LINK here.', 10);
+        tap(el('div', 'v btn', c3 + 4, 124, 120, 32, 'LINK', 12), function () { if (wsOpen) { try { ws.send(JSON.stringify({ t: 'hueLink' })); } catch (e) {} } });
+        return;
+      }
       if (!keepSearch) {
         searchIn = document.createElement('input'); searchIn.type = 'text'; searchIn.placeholder = 'type to search'; searchIn.spellcheck = false; searchIn.autocapitalize = 'off';
         searchIn.style.left = c3 + 'px'; searchIn.style.top = '50px'; searchIn.style.width = cw3 + 'px'; searchIn.style.height = '30px'; searchIn.style.fontSize = '12px';
@@ -1362,6 +1370,7 @@
         body.appendChild(searchIn);
       }
       var list = tab === 'cmd' ? catalogue.map(function (c) { return { label: c.label, sub: c.cat === 'Deck' ? 'DECK' : c.cat.toUpperCase(), step: { k: 'cmd', id: c.id } }; })
+        : tab === 'hue' ? hue.items.map(function (h) { return { label: h.label, sub: 'HUE', step: h.step }; })
         : tab === 'app' ? apps.map(function (a) { return { label: a, sub: 'APP', step: { k: 'app', name: a } }; })
         : shortcuts.map(function (s) { return { label: s, sub: 'SHORTCUT', step: { k: 'sc', name: s } }; });
       var q = query.trim().toLowerCase();
@@ -1374,7 +1383,7 @@
         var sb = el('div', 'v faint', cw3 - 104, 0, 100, 28, it.sub, 8, row); sb.style.textAlign = 'right';
         tap(row, function () {
           if (selStep >= steps.length) steps.push(it.step); else steps[selStep] = it.step;
-          if (!k.label || k.label === 'NEW KEY') k.label = it.label.toUpperCase().slice(0, 24);
+          if (!k.label || k.label === 'NEW KEY') k.label = (it.step.k === 'hue' && it.label.indexOf(' \u00b7 ') > 0 ? it.label.split(' \u00b7 ').pop() : it.label).toUpperCase().slice(0, 24);
           selStep = -1; query = ''; if (searchIn) { searchIn.value = ''; searchIn.blur(); } changed();
         });
       });
@@ -1385,7 +1394,7 @@
     drawAll();
     return {
       setup: function (m) {
-        catalogue = m.catalogue || []; apps = m.apps || []; shortcuts = m.shortcuts || [];
+        catalogue = m.catalogue || []; apps = m.apps || []; shortcuts = m.shortcuts || []; hue = m.hue || hue;
         if (document.activeElement === labelIn && setup) return;   // (typing here: the Mac's echo of another Deck waits)
         setup = m.setup; if (pageNo >= setup.pages.length) pageNo = 0;
         drawAll();
